@@ -1,0 +1,62 @@
+name: Bug report
+description: Report a reproducible defect without sharing private data.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Remove cookies, account IDs, course content, API keys and personal data
+        from logs and screenshots before submitting.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Problem
+      description: What happened, and what did you expect?
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: CxStudy version
+      placeholder: 0.0.132
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: Windows 11, Python 3.12, release ZIP or source build
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs
+      description: Remove credentials, cookies, personal information and course data.
+      render: text
+
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmations
+      options:
+        - label: I removed credentials, cookies and personal data.
+          required: true
+        - label: I have read DISCLAIMER.md.
+          required: true

@@ -1,47 +1,39 @@
-# CxStudy · 学习通自动化桌面工具
+# CxStudy
 
-Windows 桌面端独立程序：官方页面登录、多账号调度、课程同步与任务点自动化。
+Windows 桌面端学习通课程管理工具，支持多账号调度、课程同步、媒体任务处理、
+进度追踪与本地题库。
 
-技术栈：Python 3.12 · PySide6 6.12（含 QtWebEngine / QtWebChannel）· SQLite · requests · cryptography
+[![Latest Release](https://img.shields.io/github/v/release/inkborne/cxstudy?display_name=tag&label=release)](https://github.com/inkborne/cxstudy/releases/latest)
+[![Windows CI](https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml/badge.svg?branch=main)](https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml)
+[![License](https://img.shields.io/github/license/inkborne/cxstudy)](LICENSE)
 
-> **执行策略**：登录、课程/章节/任务点同步、进度统计走 API；媒体和文档任务使用
-> 随包无窗口 Chromium 页面，让学习通前端自行上报。完成状态必须由服务端字段确认，
-> 请求失败或字段未知时不会再把任务标成完成。2026-11-08 起还会识别
-> `attachment.job=false` 的非任务点文档，避免对它们反复发送无效上报。
-> HTTP 视频单包是否完成只以服务端 `isPassed` 为准。页面能拖动不代表服务端
-> 接受 `isdrag=4` 直接完成包；被拒绝时会自动回退真实播放器。普通 403 会先
-> 刷新该视频签名重试一次，仍被拒绝再进入页面连续播放；`doublespeed=0` 的
-> 受限视频保持 1×，其它可倍速视频才使用 2×。不能因为 `playTime=100%`
-> 就误判完成。普通 403 不会当成账号级验证码风控，401/404 仍只停止当前任务；
-> 只有明确出现 `antispider`、`9100`、操作异常或验证码文案时才会冷却账号。
-> 页面会区分两种课程结构：单页课程在同一 `cardid` 下直接定位目标任务；
-> `1教学目标 / 2微课视频 / ...` 多卡片课程才按任务 `cardid` 切换顶部标签。
-> 无 `job/jobid/jtoken` 的 `insertimage` 仅作为展示页，不再进入任务队列反复重试。
-> 日志中的“页面动作完成”只表示播放器动作结束，**不是任务点完成**；只有服务端
-> `filed/isPassed` 确认后才打印“任务点完成”，并且下次队列会自动跳过该任务。
-> 页面执行默认使用随包分发的无窗口 Chromium，保留 H.264/AAC，不创建任何外置
-> 浏览器窗口，也不要求目标电脑预装 Edge/Chrome。
-> 作业入口按 `workid` 精确匹配普通 iframe 的 `data/src/当前 URL`，不再依赖
-> 特定 class/module，也不会用第一个作业兜底导致答错作业。
-> 页面播放若检测到播放器强制 1×（2× 无法设置或连续被重置），当前视频立即
-> 改为 1×，同一课程后续视频也直接按 1× 播放，不再反复强设 2×。
-> 扫码登录后会异步读取当前页面 Cookie、LocalStorage 和 Profile Cookie，并可从
-> `p_auth_token` JWT 或 `DSSTASH_LOG` 恢复 UID，避免页面已登录却误报“没拿到登录态”。
-> 添加账号使用一次性浏览器 Profile，且不会因 URL 跳转自动提交；必须由用户点击
-> “我已登录，提取会话”后才添加账号，防止旧 Cookie 在未扫码时误加历史账号。
-> 账号姓名优先从个人空间 `i.mooc.chaoxing.com/space/index` 的
-> `personalName / user-name` 提取；用户备注优先显示，可在账号管理表直接编辑或清空。
+> [!WARNING]
+> **使用前必须阅读：[完整免责声明、风险提示与使用责任](DISCLAIMER.md)。**
+> 自动化操作可能违反平台规则、学校制度或适用法律，并可能导致账号处罚、
+> 数据回滚或学业处分。答案和完成状态不作准确性保证。首次运行程序时必须
+> 勾选同意该声明。
 
-> 本工程是把《学习通自动化桌面工具 完整功能设计思路》逐层落成可运行代码的实现。
-> 接口地址全部收敛在 `app/constants.py::API`，改版时只改这里。
+[**下载最新版本**](https://github.com/inkborne/cxstudy/releases/latest) ·
+[完整免责声明](DISCLAIMER.md) ·
+[更新日志](CHANGELOG.md) ·
+[技术执行说明](docs/technical-design.md)
 
-本项目以 [Apache License 2.0](LICENSE) 开源，版权与第三方组件说明见
+## 主要功能
+
+- 官方页面登录、扫码登录与多账号 Profile 隔离
+- 课程列表、章节树、任务点和进度同步
+- 视频、文档、课件和测验任务处理
+- 本地题库、在线搜题和 AI 作答
+- 运行监控、暂停/继续/停止、失败重试与账号熔断
+- 历史日志、CSV 导出、题库导入和配置中心
+
+技术栈：Python 3.12 · PySide6 6.12 · SQLite · Chromium ·
+requests · cryptography
+
+本项目以 [Apache License 2.0](LICENSE) 开源。第三方组件说明见
 [NOTICE](NOTICE) 和 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-> **使用前必须阅读：[CxStudy 完整免责声明、风险提示与使用责任](DISCLAIMER.md)。**
-> 本项目按“现状”提供，不保证答案、完成状态、学习记录或账号安全；自动化使用
-> 可能违反平台规则、学校制度或法律。用户必须自行确认合法合规并承担全部风险。
-> 首次运行程序时必须勾选同意该完整声明。
+![CxStudy 课程与主界面](docs/screenshots/gui_0_course.png)
 
 ---
 
@@ -77,10 +69,6 @@ pip install -r requirements-dev.txt
 ---
 
 ## 1.2 界面预览
-
-主界面采用账号工作区、胶囊式页签和独立进度卡；课程列表与任务明细保留上下分栏。
-
-![课程与主界面](docs/screenshots/gui_0_course.png)
 
 配置中心按“运行控制、视频与媒体、答题与提交、同步与浏览器”拆成双列卡片，参数说明与控制项分层展示，不再使用一条很长的纵向表单。
 
@@ -338,7 +326,7 @@ WebEngine 或浏览器插件。页面刷课与视频默认交给随包 Chrome he
 > 程序不再搜索或启动系统 Edge/Chrome；随包运行时缺失时会明确报发行包错误。
 
 更完整的缺陷、复现证据和修复优先级见
-[`PROJECT_REVIEW_2026-11-07.md`](PROJECT_REVIEW_2026-11-07.md)。
+[`PROJECT_REVIEW_2026-11-07.md`](docs/audits/PROJECT_REVIEW_2026-11-07.md)。
 
 ### 本轮修复
 

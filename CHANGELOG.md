@@ -29,6 +29,11 @@
 - 新增中英双语完整免责声明 `DISCLAIMER.md`；
 - 首次运行必须阅读并勾选同意，接受版本记录在本地配置中；
 - 免责声明随 EXE 和 Release ZIP 一起分发；
+- README 首屏改为下载、免责声明、功能概览和界面预览；
+- 技术执行细节迁入 `docs/technical-design.md`；
+- 历史验收与审计报告归档到 `docs/audits/`；
+- 新增贡献指南、安全策略、行为规范和 Issue/PR 模板；
+- GitHub 仓库补齐 Topics、发布主页和社区健康文件；
 - 版本 **0.0.132**。
 
 ---
@@ -2630,7 +2635,7 @@ GET /mooc-ans/job/document
 
 ### 背景：纠正一处误判
 
-此前 `README.md` / `ACCEPTANCE_2026-11-07.md` 记录「HTTP 秒刷返回 `isPassed=false`，
+此前 `README.md` / `docs/audits/ACCEPTANCE_2026-11-07.md` 记录「HTTP 秒刷返回 `isPassed=false`，
 签名被 `dm-enc.js` 拦截」。本次逐条复测后确认**该结论错误**：
 
 - 那两个视频（`2.5.2洗衣机` 977s、`2.5.1顺序控制指令` 1046s）服务端 `playTime=8000ms`、
@@ -2816,7 +2821,7 @@ run_task ok=True  用时=3.5s    课程进度 87 → 88/111
 - 完成确认增加 15 秒异步轮询；
 - 文档/PPT 支持以章节 `pending=0` 作为卡片字段滞后时的服务端完成证据。
 
-**验收报告**：`ACCEPTANCE_2026-11-07.md`
+**验收报告**：`docs/audits/ACCEPTANCE_2026-11-07.md`
 
 ---
 
@@ -2862,7 +2867,7 @@ run_task ok=True  用时=3.5s    课程进度 87 → 88/111
 - 预校对将 50 条任务全部校准为 done；再次启动课程得到 0 个待任务，没有重复提交；
 - 单文件 `dist/CxStudy.exe --smoke` 最终通过，WebEngine、PIL 字体和主窗口均正常。
 
-**新增审查报告**：`PROJECT_REVIEW_2026-11-07.md`
+**新增审查报告**：`docs/audits/PROJECT_REVIEW_2026-11-07.md`
 
 **已修复问题**：
 

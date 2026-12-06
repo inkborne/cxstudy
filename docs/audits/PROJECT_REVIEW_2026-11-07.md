@@ -1,4 +1,4 @@
-# CxStudy 工程审查报告
+# CxStudy 工程审查报告（历史归档）
 
 日期：2026-11-07  
 范围：`main.py`、`app/`、`tests/`、`README.md`、`CHANGELOG.md`  

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security report
+    url: https://github.com/inkborne/cxstudy/security/policy
+    about: Report vulnerabilities without publishing credentials or private data.
+  - name: Usage disclaimer
+    url: https://github.com/inkborne/cxstudy/blob/main/DISCLAIMER.md
+    about: Read the full risk and compliance notice before using the project.

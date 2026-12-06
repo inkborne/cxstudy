@@ -1,4 +1,4 @@
-# CxStudy 真实账号验收报告
+# CxStudy 真实账号验收报告（历史归档）
 
 日期：2026-11-07（初验）/ 2026-11-08（复核）  
 环境：Windows 11、Python 3.12.10、PySide6 6.12、Microsoft Edge  
