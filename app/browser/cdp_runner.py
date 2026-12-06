@@ -1,0 +1,2128 @@
+# -*- coding: utf-8 -*-
+"""用系统 Edge + CDP 执行页面任务（真实播放）。
+
+为什么不用 QtWebEngine
+--------------------
+实测：Qt 官方构建的 QtWebEngine **不含 H.264/AAC 解码器**
+（``canPlayType('video/mp4; codecs="avc1.42E01E"')`` 返回空串），
+而学习通视频全是 h264 mp4 —— 所以 ``<video>`` 的 ``duration`` 恒为 0、永远无法播放。
+这就是「页面加载成功但进度不动」的真正原因。
+
+改用系统 Edge（有 H.264）+ Chrome DevTools Protocol：
+
+- 纯标准库实现 WebSocket（不依赖 playwright/selenium，pip 装不上也不影响打包）
+- 默认使用 Edge ``--headless=new``：保留 H.264/AAC，但不创建可见浏览器窗口；
+  同时关闭后台节流，避免媒体加载卡在 ``readyState=0``
+- 完成条件按页面明示的规则：观看时长 ≥ 总时长 90%
+
+阻塞式同步实现，可直接在工作线程里调用，不需要 Qt 事件循环。
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import random
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+from .. import paths
+from ..core.bus import EV_FACE_VERIFY, EV_TASK, bus, emit_log
+
+MODULE = "cdp"
+
+def _bundled_candidates() -> list[str]:
+    out: list[str] = []
+    for parts in (
+        ("runtime", "chrome-headless-shell", "chrome-headless-shell.exe"),
+        ("vendor", "chrome-headless-shell", "chrome-headless-shell.exe"),
+    ):
+        try:
+            path = paths.resource(*parts)
+            if path.exists():
+                out.append(str(path))
+        except Exception:
+            continue
+    return out
+
+
+# 兼容旧诊断工具；列表只包含随包 Chromium，不包含任何系统浏览器。
+EDGE_CANDIDATES = _bundled_candidates()
+
+
+def bundled_browser_path() -> str:
+    """随包分发的 Chrome headless shell（不依赖目标电脑安装浏览器）。"""
+    return EDGE_CANDIDATES[0] if EDGE_CANDIDATES else ""
+
+
+def browser_path() -> str:
+    """只返回随包 Chromium；禁止回退到系统 Edge/Chrome。"""
+    bundled = bundled_browser_path()
+    if bundled:
+        return bundled
+    raise RuntimeError(
+        "发行包缺少随包 Chromium 运行时，无法执行页面任务；"
+        "请使用完整版 CxStudy.exe")
+
+
+def is_headless_shell(browser: str) -> bool:
+    return Path(browser).name.lower() == "chrome-headless-shell.exe"
+
+
+def browser_launch_args(browser: str, port: int, profile_dir: str) -> list[str]:
+    """构造随包 Chromium 的无窗口启动参数。"""
+    args = [
+        browser,
+        f"--remote-debugging-port={port}",
+        f"--user-data-dir={profile_dir}",
+        "--no-first-run", "--no-default-browser-check",
+        "--mute-audio", "--disable-blink-features=AutomationControlled",
+        "--autoplay-policy=no-user-gesture-required",
+        "--disable-background-timer-throttling",
+        "--disable-backgrounding-occluded-windows",
+        "--disable-renderer-backgrounding",
+        "--disable-background-media-suspend",
+        "--disable-features=CalculateNativeWinOcclusion",
+        "--disable-gpu", "--disable-gpu-compositing",
+        "--disable-dev-shm-usage", "--no-sandbox",
+        "--window-size=1280,860",
+        "--headless=new",
+        "about:blank",
+    ]
+    return args
+
+
+# ------------------------------------------------------------- 端口分配
+#: 进程内已分配端口注册表：socket.bind 取到的端口立刻释放后，可能被同进程
+#: 另一个线程取到同一个；注册表 + 锁保证并发分配不重复。
+_USED_PORTS: set[int] = set()
+_USED_PORTS_LOCK = threading.Lock()
+
+
+def pick_free_port() -> int:
+    """返回一个当前空闲的 TCP 端口并登记到注册表。
+
+    用 ``socket.bind(("127.0.0.1", 0))`` 让系统挑空闲端口并立即释放；
+    以前的 ``random.randint(9510, 9890)`` 会和残留实例、并发实例以及
+    quiz.py 的 9800-9899 区间撞端口——撞上后 attach 连到别人的浏览器，
+    把本账号 Cookie 灌进去。
+    """
+    while True:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            port = int(s.getsockname()[1])
+        with _USED_PORTS_LOCK:
+            if port not in _USED_PORTS:
+                _USED_PORTS.add(port)
+                return port
+
+
+def release_port(port: int) -> None:
+    """实例彻底关闭后归还端口（注册表只跟踪并发在用的端口）。"""
+    with _USED_PORTS_LOCK:
+        _USED_PORTS.discard(int(port))
+
+
+def _is_cdp_error(exc: BaseException) -> bool:
+    """CDP 通信链路类异常：需要关闭重建浏览器。
+
+    浏览器进程被强杀（OOM/杀软/任务管理器）后 socket RST，send/recv 抛的是
+    ConnectionResetError 等 OSError（文案不含 "CDP"），旧判定只认含 "CDP" 的
+    RuntimeError 会把死浏览器当瞬时空转到超时（账号冻结约 1 小时）。
+    """
+    if isinstance(exc, (ConnectionError, socket.timeout, TimeoutError)):
+        return True
+    if isinstance(exc, OSError):
+        return True
+    return isinstance(exc, RuntimeError) and "CDP" in str(exc)
+
+
+def terminate_process_tree(proc: subprocess.Popen, timeout: float = 8.0) -> None:
+    """终止本模块启动的浏览器及其子进程。"""
+    if proc is None or proc.poll() is not None:
+        return
+    kwargs: dict = {}
+    if os.name == "nt":
+        kwargs["creationflags"] = 0x08000000
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                timeout=timeout,
+                **kwargs,
+            )
+            proc.wait(timeout=timeout)
+            return
+        except Exception:
+            pass
+    try:
+        proc.terminate()
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=timeout)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+#: 页面要求的完成条件（截图里写明）：观看时长 ≥ 总时长 90%
+# 页面模式只在末尾仍未结束时才交付。受限视频在 92% 就可能被服务端拒绝，
+# 程序不能提前返回；留 0.5% 给末端心跳和 ended 事件即可。
+WATCH_RATIO = 0.995
+
+_COURSE_1X_LOCK = threading.Lock()
+_COURSE_1X: set[str] = set()
+
+
+def _course_key(course: dict) -> str:
+    ref = course.get("id") or course.get("course_ref")
+    if ref:
+        return f"ref:{ref}"
+    return f"course:{course.get('course_id') or ''}:{course.get('clazz_id') or ''}"
+
+
+def course_forced_1x(course: dict) -> bool:
+    with _COURSE_1X_LOCK:
+        return _course_key(course) in _COURSE_1X
+
+
+def force_course_1x(course: dict) -> bool:
+    """锁定本课程为 1×，返回是否首次锁定。"""
+    with _COURSE_1X_LOCK:
+        key = _course_key(course)
+        if key in _COURSE_1X:
+            return False
+        _COURSE_1X.add(key)
+        return True
+
+
+def clear_course_1x_cache() -> None:
+    """测试/重新同步使用；正常刷课不清空。"""
+    with _COURSE_1X_LOCK:
+        _COURSE_1X.clear()
+
+PROBE_JS = r"""
+(() => {
+  const TARGET = __TARGET__;
+  const entries = [];
+  function collect(doc, hint, depth) {
+    if (!doc || depth > 8) return;
+    entries.push({doc: doc, hint: hint || ''});
+    let frames = [];
+    try { frames = doc.querySelectorAll('iframe'); } catch (e) {}
+    for (const f of frames) {
+      try {
+        const d = f.contentDocument;
+        const data = f.getAttribute('data') || f.getAttribute('module') || '';
+        collect(d, data || hint, depth + 1);
+      } catch (e) {}
+    }
+  }
+  collect(document, '', 0);
+  const targeted = TARGET ? entries.filter(e => e.hint.indexOf(TARGET) >= 0) : [];
+  // TARGET 命中的 frame 里没视频时退回全量：顶层文档（hint=''）和无
+  // data/module 属性的 iframe 里的视频不能直接“不可见”（误报没有视频源）。
+  const pool = (TARGET && targeted.length) ? targeted : entries;
+  let found = null, scope = '';
+  for (let i = 0; i < pool.length && !found; i++) {
+    let vs = []; try { vs = pool[i].doc.querySelectorAll('video'); } catch (e) { continue; }
+    for (const v of vs) {
+      const src = v.currentSrc || v.src || '';
+      if (src.indexOf('http') !== 0) continue;
+      // 与 PLAY_JS 保持同一选择（时长最大的视频）：多视频页面错位会让
+      // dur/ended 来自 A、播放驱动作用于 B，提前报完成或停滞误判。
+      if (!found || (v.duration || 0) > (found.duration || 0)) {
+        found = v; scope = pool[i].hint ? 'target' : ('doc' + i);
+      }
+    }
+  }
+  if (!found) return JSON.stringify({media: null, scope: 'none', docs: entries.length, target: !!TARGET});
+  let overlays = [];
+  try {
+    const od = found.ownerDocument;
+    for (const sel of ['.mask', '.maskDiv', '.popWindow', '.AlertCon02',
+                       '.ans-videoquiz-submit', '.videoMaskDiv']) {
+      od.querySelectorAll(sel).forEach(el => {
+        const s = od.defaultView.getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        if (s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0)
+          overlays.push(sel);
+      });
+    }
+  } catch (e) {}
+  return JSON.stringify({media: {
+    src: (found.currentSrc || found.src || '').slice(0, 80),
+    dur: found.duration || 0, cur: found.currentTime || 0,
+    ready: found.readyState, paused: found.paused, ended: !!found.ended,
+    rate: found.playbackRate || 1, visibility: found.ownerDocument.visibilityState || '',
+    network: found.networkState,
+    error: found.error ? {code: found.error.code, message: found.error.message} : null,
+    overlays: overlays,
+  }, scope: scope, docs: entries.length, target: !!TARGET});
+})()
+"""
+
+CLICK_JS = r"""
+(() => {
+  const TARGET = __TARGET__;
+  const entries = [];
+  const chain = new Map();
+  function collect(doc, hint, depth) {
+    if (!doc || depth > 8) return;
+    entries.push({doc: doc, hint: hint || ''});
+    let frames = [];
+    try { frames = doc.querySelectorAll('iframe'); } catch (e) {}
+    for (const f of frames) {
+      try { const d = f.contentDocument;
+        const data = f.getAttribute('data') || f.getAttribute('module') || '';
+        if (d) { chain.set(d, f); collect(d, data || hint, depth + 1); }
+      } catch (e) {}
+    }
+  }
+  collect(document, '', 0);
+  const targeted = TARGET ? entries.filter(e => e.hint.indexOf(TARGET) >= 0) : [];
+  const clickPool = (TARGET && targeted.length) ? targeted : entries;
+  const docs = clickPool.map(e => e.doc);
+  function top(el) {
+    const r = el.getBoundingClientRect();
+    let x = r.left + r.width / 2, y = r.top + r.height / 2;
+    let doc = el.ownerDocument;
+    while (chain.get(doc)) {
+      const f = chain.get(doc), fr = f.getBoundingClientRect();
+      x += fr.left; y += fr.top; doc = f.ownerDocument;
+    }
+    return {x: Math.round(x), y: Math.round(y), w: Math.round(r.width), h: Math.round(r.height)};
+  }
+  // 只点「大播放按钮」——不要碰 .vjs-play-control（那是播放/暂停切换，
+  // 反复点会把已经在播的视频暂停掉，表现为进度卡死）
+  for (const sel of ['.vjs-big-play-button', '.prism-big-play-btn']) {
+    for (const d of docs) {
+      let el = null; try { el = d.querySelector(sel); } catch (e) {}
+      if (!el) continue;
+      let vis = true;
+      try {
+        const st = el.ownerDocument.defaultView.getComputedStyle(el);
+        vis = st.display !== 'none' && st.visibility !== 'hidden'
+              && parseFloat(st.opacity || '1') > 0.1;
+      } catch (e) {}
+      const p = top(el);
+      // 坐标必须落在视口内，否则点不到（之前出现过 y=-5731 这种）
+      const inView = p.x > 4 && p.y > 4 && p.x < 1280 && p.y < 860;
+      if (vis && inView && p.w > 4 && p.h > 4)
+        return JSON.stringify({btn: Object.assign({sel}, p)});
+    }
+  }
+  // 播放器中途自动暂停时，点控制栏的播放键（只在 video 确实 paused 时点，
+  // 避免把正在播放的视频误暂停）。
+  for (const d of docs) {
+    let v = null;
+    try {
+      for (const x of d.querySelectorAll('video')) {
+        const src = x.currentSrc || x.src || '';
+        if (src.indexOf('http') === 0) { v = x; break; }
+      }
+    } catch (e) {}
+    if (!v || !v.paused) continue;
+    let el = null;
+    try { el = d.querySelector('.vjs-play-control'); } catch (e) {}
+    if (!el) continue;
+    const p = top(el);
+    if (p.x > 4 && p.y > 4 && p.x < 1280 && p.y < 860 && p.w > 4 && p.h > 4)
+      return JSON.stringify({btn: Object.assign({sel: '.vjs-play-control'}, p)});
+  }
+  // 兜底：点视频区域中心（仅在视频处于暂停时才值得点）
+  for (const d of docs) {
+    let vs = []; try { vs = d.querySelectorAll('video'); } catch (e) {}
+    for (const v of vs) {
+      const src = v.currentSrc || v.src || '';
+      if (src.indexOf('http') !== 0) continue;
+      if (!v.paused) return JSON.stringify({btn: null, reason: 'already playing'});
+      const p = top(v);
+      if (p.x > 4 && p.y > 4 && p.x < 1280 && p.y < 860 && p.w > 4)
+        return JSON.stringify({video: Object.assign({sel: 'video'}, p)});
+    }
+  }
+  return JSON.stringify({btn: null});
+})()
+"""
+
+PLAY_JS = r"""
+(() => {
+  const TARGET = __TARGET__;
+  const entries = [];
+  function collect(doc, hint, depth) {
+    if (!doc || depth > 8) return;
+    entries.push({doc: doc, hint: hint || ''});
+    let frames = [];
+    try { frames = doc.querySelectorAll('iframe'); } catch (e) {}
+    for (const f of frames) {
+      try {
+        const d = f.contentDocument;
+        const data = f.getAttribute('data') || f.getAttribute('module') || '';
+        collect(d, data || hint, depth + 1);
+      } catch (e) {}
+    }
+  }
+  collect(document, '', 0);
+  const targeted = TARGET ? entries.filter(e => e.hint.indexOf(TARGET) >= 0) : [];
+  const playPool = (TARGET && targeted.length) ? targeted : entries;
+  const docs = playPool.map(e => e.doc);
+  let best = null;
+  for (const d of docs) {
+    let vs = []; try { vs = d.querySelectorAll('video'); } catch (e) {}
+    for (const v of vs) {
+      const src = v.currentSrc || v.src || '';
+      if (src.indexOf('http') !== 0) continue;
+      if (!best || (v.duration || 0) > (best.duration || 0)) best = v;
+    }
+  }
+  if (!best) return JSON.stringify({ok: false, reason: 'no video with src'});
+  best.muted = true;
+  let err = '';
+  try { const p = best.play(); if (p && p.catch) p.catch(e => { err = String(e); }); }
+  catch (e) { err = String(e); }
+  return JSON.stringify({ok: true, err: err, dur: best.duration || 0});
+})()
+"""
+
+RESUME_JS = r"""
+(() => {
+  const TARGET = __TARGET__;
+  const entries = [];
+  function collect(doc, hint, depth) {
+    if (!doc || depth > 8) return;
+    entries.push({doc: doc, hint: hint || ''});
+    try {
+      doc.querySelectorAll('iframe').forEach(f => {
+        let d = null;
+        try { d = f.contentDocument; } catch (e) {}
+        if (!d) return;
+        const data = f.getAttribute('data') || f.getAttribute('module') || '';
+        collect(d, data || hint, depth + 1);
+      });
+    } catch (e) {}
+  }
+  collect(document, '', 0);
+  const resumed = TARGET ? entries.filter(e => e.hint.indexOf(TARGET) >= 0) : [];
+  const docs = ((TARGET && resumed.length) ? resumed : entries).map(e => e.doc);
+  let state = null;
+  for (const d of docs) {
+    let v = null;
+    try {
+      for (const x of d.querySelectorAll('video')) {
+        const src = x.currentSrc || x.src || '';
+        if (src.indexOf('http') === 0) { v = x; break; }
+      }
+    } catch (e) {}
+    if (!v) continue;
+    try {
+      const players = d.defaultView.videojs && d.defaultView.videojs.getPlayers
+        ? d.defaultView.videojs.getPlayers() : {};
+      for (const key of Object.keys(players)) {
+        try { players[key].play(); } catch (e) {}
+      }
+    } catch (e) {}
+    try { v.play(); } catch (e) {}
+    try {
+      const ctrl = d.querySelector('.vjs-play-control');
+      if (ctrl && v.paused) ctrl.click();
+    } catch (e) {}
+    state = {
+      paused: !!v.paused, ended: !!v.ended, cur: v.currentTime || 0,
+      dur: v.duration || 0, rate: v.playbackRate || 1,
+    };
+    break;
+  }
+  return JSON.stringify(state || {ok: false});
+})()
+"""
+
+ACTIVATE_TARGET_JS = r"""
+(() => {
+  const TARGET = __TARGET__;
+  let hit = '';
+  function scan(doc, depth) {
+    if (!doc || depth > 8 || hit) return;
+    let frames = [];
+    try { frames = doc.querySelectorAll('iframe'); } catch (e) {}
+    for (const f of frames) {
+      const data = f.getAttribute('data') || f.getAttribute('module') || '';
+      if (TARGET && data.indexOf(TARGET) >= 0) {
+        try { f.scrollIntoView({block: 'center'}); } catch (e) {}
+        try {
+          const r = f.getBoundingClientRect();
+          const ev = new MouseEvent('click', {
+            bubbles: true, cancelable: true,
+            clientX: r.left + r.width / 2,
+            clientY: r.top + r.height / 2,
+          });
+          f.dispatchEvent(ev);
+          hit = data.slice(0, 120);
+          return;
+        } catch (e) {}
+      }
+      try { scan(f.contentDocument, depth + 1); } catch (e) {}
+      if (hit) return;
+    }
+  }
+  scan(document, 0);
+  return JSON.stringify({ok: !!hit, hit: hit});
+})()
+"""
+
+
+# ------------------------------------------------------------------ WebSocket
+class _WS:
+    def __init__(self, url: str, timeout: float = 20.0):
+        rest = url[5:] if url.startswith("ws://") else url
+        hostport, _, path = rest.partition("/")
+        host, _, port = hostport.partition(":")
+        self.sock = socket.create_connection((host, int(port or 80)), timeout=timeout)
+        key = base64.b64encode(os.urandom(16)).decode()
+        req = (f"GET /{path} HTTP/1.1\r\nHost: {hostport}\r\n"
+               "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+               f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n")
+        self.sock.sendall(req.encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise RuntimeError("ws handshake failed")
+            head += chunk
+        if b"101" not in head.split(b"\r\n")[0]:
+            raise RuntimeError("ws handshake rejected")
+        self._buf = head.split(b"\r\n\r\n", 1)[1]
+
+    def _read(self, n: int) -> bytes:
+        while len(self._buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise RuntimeError("ws closed")
+            self._buf += chunk
+        out, self._buf = self._buf[:n], self._buf[n:]
+        return out
+
+    def send(self, text: str) -> None:
+        payload = text.encode()
+        mask = os.urandom(4)
+        n = len(payload)
+        header = bytes([0x81])
+        if n < 126:
+            header += bytes([0x80 | n])
+        elif n < 65536:
+            header += bytes([0x80 | 126]) + struct.pack(">H", n)
+        else:
+            header += bytes([0x80 | 127]) + struct.pack(">Q", n)
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        self.sock.sendall(header + mask + masked)
+
+    def recv(self, timeout: float = 30.0) -> str:
+        self.sock.settimeout(timeout)
+        # ⚠️ 必须处理分片：CDP 的大消息（比如整页 innerText）会被拆成多个帧，
+        # 只读第一帧会得到半截 JSON，中文就变成乱码（之前题目"创新是科学"
+        # 显示成"岺新是睋科峧"就是这个原因）。
+        chunks: list[bytes] = []
+        try:
+            while True:
+                hdr = self._read(2)
+                fin = hdr[0] & 0x80
+                opcode = hdr[0] & 0x0F
+                masked = hdr[1] & 0x80
+                n = hdr[1] & 0x7F
+                if n == 126:
+                    n = struct.unpack(">H", self._read(2))[0]
+                elif n == 127:
+                    n = struct.unpack(">Q", self._read(8))[0]
+                mask = self._read(4) if masked else b""
+                data = self._read(n)
+                if mask:
+                    data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+                if opcode == 0x8:
+                    raise RuntimeError("ws close frame")
+                if opcode in (0x9, 0xA):          # ping/pong，忽略
+                    continue
+                chunks.append(data)
+                if fin:
+                    break
+        except Exception:
+            # 半截帧不能留在 _buf 里：下次 call 会从非帧边界续读，
+            # payload 长度被解析成天文数字，级联“CDP 读取失败”把整个
+            # 会话拆掉。超时/断链一律丢弃缓冲重新同步帧边界。
+            self._buf = b""
+            raise
+        return b"".join(chunks).decode("utf-8", "replace")
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+class CDP:
+    def __init__(self, port: int):
+        self.port = port
+        self.ws: _WS | None = None
+        self._id = 0
+
+    def attach(self, timeout: float = 25.0) -> None:
+        deadline = time.time() + timeout
+        target = None
+        while time.time() < deadline:
+            try:
+                with urllib.request.urlopen(
+                        f"http://127.0.0.1:{self.port}/json", timeout=5) as resp:
+                    pages = [t for t in json.loads(resp.read().decode("utf-8"))
+                             if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+                    # 优先挑已经有真实 URL 的页面，避免连到启动时那个 about:blank 标签
+                    real = [p for p in pages
+                            if str(p.get("url", "")).startswith("http")]
+                    target = (real or pages or [None])[-1]
+            except Exception:
+                pass
+            if target:
+                break
+            time.sleep(0.5)
+        if not target:
+            raise RuntimeError("没有可用的 CDP 页面目标")
+        self.ws = _WS(target["webSocketDebuggerUrl"])
+
+    def call(self, method: str, timeout: float = 12.0, **params):
+        if self.ws is None:
+            raise RuntimeError("CDP 未连接")
+        self._id += 1
+        mid = self._id
+        try:
+            self.ws.send(json.dumps({"id": mid, "method": method, "params": params}))
+        except OSError as exc:
+            # send 在 try 之外时 ConnectionResetError 不含 "CDP" 标记，
+            # 上层 _is_cdp_error 认不出链路故障（死浏览器空转到超时）。
+            raise RuntimeError(f"CDP {method} 发送失败：{str(exc)[:60]}") from exc
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                msg = json.loads(self.ws.recv(timeout=max(1.0, deadline - time.time())))
+            except Exception as exc:
+                raise RuntimeError(f"CDP {method} 读取失败：{str(exc)[:60]}") from exc
+            if msg.get("id") == mid:
+                if "error" in msg:
+                    raise RuntimeError(f"CDP {method} 失败：{msg['error']}")
+                return msg.get("result")
+        raise RuntimeError(f"CDP {method} 超时（{timeout:.0f}s）")
+
+    def evaluate(self, expr: str, timeout: float = 12.0, tries: int = 2):
+        """带重试的 evaluate——页面刚启动时 Runtime 上下文可能还没就绪。"""
+        last = None
+        for attempt in range(tries):
+            try:
+                res = self.call("Runtime.evaluate", timeout=timeout, expression=expr,
+                                returnByValue=True, awaitPromise=True)
+                if res.get("exceptionDetails"):
+                    raise RuntimeError(str(res["exceptionDetails"])[:180])
+                return (res.get("result") or {}).get("value")
+            except Exception as exc:
+                if _is_cdp_error(exc):
+                    # 链路故障没有重试意义，且必须保留“CDP”标记让上层重建浏览器
+                    raise
+                last = exc
+                time.sleep(0.8)
+        raise RuntimeError(f"evaluate 失败：{str(last)[:120]}")
+
+    def current_url(self) -> str:
+        """当前页面 URL —— 走 CDP 命令，不依赖页面 JS 上下文。
+
+        ``Runtime.evaluate('location.href')`` 在导航瞬间会失败（上下文被销毁），
+        而 ``Page.getNavigationHistory`` 是浏览器进程直接返回的，稳定得多。
+        """
+        try:
+            hist = self.call("Page.getNavigationHistory")
+        except Exception:
+            return ""
+        entries = (hist or {}).get("entries") or []
+        idx = (hist or {}).get("currentIndex", 0)
+        if 0 <= idx < len(entries):
+            return str(entries[idx].get("url", ""))
+        return ""
+
+    def close(self) -> None:
+        if self.ws:
+            self.ws.close()
+            self.ws = None
+
+
+# ------------------------------------------------------------------ 运行器
+NET_HOOK_JS = r"""
+(function(){
+  if (window.__cxNet) return 'already';
+  window.__cxNet = [];
+  try {
+    const oOpen = XMLHttpRequest.prototype.open;
+    const oSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function(m, u) { this.__cxUrl = u; return oOpen.apply(this, arguments); };
+    XMLHttpRequest.prototype.send = function(body) {
+      const self = this;
+      this.addEventListener('loadend', function(){
+        try {
+          window.__cxNet.push({u: String(self.__cxUrl||'').slice(0,200), s: self.status,
+                               body: body ? String(body).slice(0,120) : ''});
+        } catch(e) {}
+      });
+      return oSend.apply(this, arguments);
+    };
+  } catch(e) {}
+  try {
+    const oFetch = window.fetch;
+    window.fetch = function(input, init) {
+      const u = (typeof input === 'string') ? input : (input && input.url) || '';
+      return oFetch.apply(this, arguments).then(function(r){
+        try { window.__cxNet.push({u: String(u).slice(0,200), s: r.status, f: 1}); } catch(e) {}
+        return r;
+      });
+    };
+  } catch(e) {}
+  return 'installed';
+})()
+"""
+
+READ_NET_JS = r"""
+(function(){
+  const hits = (window.__cxNet || []).filter(x => /multimedia\/log|knowledge\/(cards|status)/.test(x.u));
+  return JSON.stringify({total: (window.__cxNet||[]).length, hits: hits.slice(-8)});
+})()
+"""
+
+
+SCROLL_POS_JS = r"""
+(function(){
+  const docs = [document];
+  for (let i = 0; i < docs.length && docs.length < 12; i++) {
+    try { docs[i].querySelectorAll('iframe').forEach(f => {
+      try { const d = f.contentDocument; if (d && docs.indexOf(d) < 0) docs.push(d); } catch (e) {}
+    }); } catch (e) {}
+  }
+  const out = [];
+  docs.forEach(function(d, i){
+    try {
+      const el = d.scrollingElement || d.documentElement;
+      out.push({i: i, top: Math.round(el.scrollTop || 0),
+                h: Math.round(el.scrollHeight || 0), ch: Math.round(el.clientHeight || 0)});
+    } catch (e) { out.push({i: i, err: 1}); }
+  });
+  return JSON.stringify(out);
+})()
+"""
+
+
+class CdpPlaybackRunner:
+    """一个账号一个 Edge 实例；任务串行执行（同一 Tab 导航）。"""
+
+    def __init__(self, session, port: int = 0):
+        self.session = session
+        self.uid = getattr(session, "uid", "")
+        self.account_id = getattr(session, "account_id", None)
+        # 端口每次动态分配：随机区间会和残留实例/并发实例以及 quiz.py 的
+        # 9800-9899 撞上，导致连到一个别人的浏览器实例
+        # （表现就是 Network.setCookie 成功、Runtime.evaluate 却一直 timeout）
+        self.port = port or pick_free_port()
+        self._edge: subprocess.Popen | None = None
+        self._cdp: CDP | None = None
+        self._ready = False
+        self._stopping = False
+        self._lock = threading.Lock()
+        # 每次启动都用全新的临时目录：复用旧目录时 Edge 可能把 URL 交给残留实例，
+        # 结果新进程立刻退出、我们连到的还是 about:blank。
+        # 放在 paths.TEMP_DIR（启动时清空），不要扔系统 TEMP——打包后 TEMP 就是
+        # exe 同级目录，一堆 cxedge_* 会堆在 dist 里。
+        self._profile_dir = self._new_profile_dir()
+        # 拖尾模式保持关闭（CHANGELOG 2026-11-09「秒刷失败后取消拖尾，直接 2×
+        # 播放」）。cdp_executor_factory 并不会打开它，_seek_and_finish 整段
+        # 是保留的休眠代码；谁要重新启用拖尾，把这里置 True 并回归验证即可。
+        # 以前注释说“工厂会临时打开”与实现矛盾，误导维护。
+        self._seek_tail = False
+
+    # ---------------------------------------------------------- 生命周期
+    def _new_profile_dir(self) -> str:
+        """在程序自己的 temp 目录下建一个一次性 profile 目录。"""
+        import uuid
+
+        base = Path(tempfile.gettempdir())
+        try:
+            from .. import paths as _paths
+
+            _paths.TEMP_DIR.mkdir(parents=True, exist_ok=True)
+            base = _paths.TEMP_DIR
+        except Exception:
+            pass
+        d = base / f"cxedge_{self.port}_{uuid.uuid4().hex[:8]}"
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return tempfile.mkdtemp(prefix=f"cxedge_{self.port}_")
+        return str(d)
+
+    def _drop_profile_dir(self) -> None:
+        """关掉浏览器后删掉 profile 目录，别在磁盘上留垃圾。"""
+        import shutil
+
+        d = getattr(self, "_profile_dir", "")
+        if not d:
+            return
+        try:
+            shutil.rmtree(d, ignore_errors=True)
+        except Exception:
+            pass
+
+    def _browser_path(self) -> str:
+        return browser_path()
+
+    def _verify_attach(self, cdp: "CDP") -> None:
+        """attach 成功后校验归属：必须是我们启动的那个浏览器进程。
+
+        撞上残留/别人的浏览器时会 attach 到别人的 /json 页面，
+        再把本账号 Cookie 灌进去——必须在这里拦下来。
+        """
+        if self._edge is not None and self._edge.poll() is not None:
+            cdp.close()
+            raise RuntimeError(
+                "CDP 归属校验失败：本实例启动的浏览器进程已退出"
+                "（端口可能被残留实例占用）")
+        try:
+            with urllib.request.urlopen(
+                    f"http://127.0.0.1:{cdp.port}/json/version", timeout=5) as resp:
+                info = json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:
+            cdp.close()
+            raise RuntimeError(
+                f"CDP 归属校验失败：读取 /json/version 失败：{str(exc)[:60]}") from exc
+        browser = str(info.get("Browser") or "")
+        if not browser or ("Headless" not in browser
+                           and not any(k in browser
+                                       for k in ("Chrome", "Chromium", "Edge"))):
+            cdp.close()
+            raise RuntimeError(
+                f"CDP 归属校验失败：/json/version Browser={browser!r} 不是浏览器进程")
+        emit_log("DEBUG", MODULE, f"CDP 归属校验通过：{browser}", self.account_id)
+
+    def ensure(self, initial_url: str = "") -> None:
+        if getattr(self, "_stopping", False):
+            raise RuntimeError("浏览器实例正在关闭，不再重建")
+        if self._cdp is not None and self._ready:
+            # 活性探测：浏览器崩溃/WS 断连后 _ready 仍是 True，若直接早退，
+            # 后续所有任务都会永久失败。探测失败就 close() 重建并重灌 Cookie。
+            try:
+                self._cdp.call("Page.getNavigationHistory", timeout=5)
+                return
+            except Exception as exc:
+                emit_log("WARN", MODULE,
+                         f"浏览器连接失效（{str(exc)[:60]}），重建浏览器并重灌 Cookie",
+                         self.account_id)
+                self.close()
+        try:
+            if self._cdp is not None or self._edge is not None:
+                self.close()
+            Path(self._profile_dir).mkdir(parents=True, exist_ok=True)
+            # 打包成 windowed 程序后没有控制台，直接 Popen 浏览器会让它的控制台
+            # 初始化卡住，因此必须显式给 DEVNULL + CREATE_NO_WINDOW。
+            kwargs: dict = {}
+            if os.name == "nt":
+                kwargs["creationflags"] = 0x08000000
+            self._edge_log = Path(self._profile_dir) / "edge.log"
+            try:
+                self._edge_fh = open(self._edge_log, "wb")
+            except OSError:
+                self._edge_fh = None
+            executable = self._browser_path()
+            bundled_shell = is_headless_shell(executable)
+            args = browser_launch_args(executable, self.port, self._profile_dir)
+            emit_log(
+                "INFO", MODULE,
+                ("浏览器模式：随包无窗口 Chromium（H.264/AAC）"
+                 if bundled_shell else
+                 "浏览器模式：随包 Chromium（无窗口）"),
+                self.account_id,
+            )
+            self._edge = subprocess.Popen(
+                args, stdin=subprocess.DEVNULL,
+                stdout=self._edge_fh or subprocess.DEVNULL,
+                stderr=self._edge_fh or subprocess.DEVNULL, **kwargs)
+
+            cdp = CDP(self.port)
+            cdp.attach()
+            self._verify_attach(cdp)   # 校验连的是本实例启动的浏览器
+            # 等 Edge 把 window/渲染进程初始化好，再开始导航。
+            time.sleep(4)
+            ready = False
+            for attempt in range(3):
+                try:
+                    cdp.evaluate("1+1", timeout=6, tries=1)
+                    ready = True
+                    emit_log("DEBUG", MODULE, "CDP 上下文就绪", self.account_id)
+                    break
+                except Exception as exc:
+                    emit_log("DEBUG", MODULE,
+                             f"CDP 上下文第 {attempt + 1} 次探测失败：{str(exc)[:60]}",
+                             self.account_id)
+                    time.sleep(2)
+            if not ready:
+                try:
+                    cdp.close()
+                    cdp.attach(timeout=10)
+                    self._verify_attach(cdp)
+                    cdp.evaluate("1+1", timeout=6, tries=1)
+                    ready = True
+                    emit_log("INFO", MODULE, "重新连接后 CDP 上下文就绪", self.account_id)
+                except Exception as exc:
+                    self._dump_edge_log()
+                    raise RuntimeError(f"CDP 上下文不可用：{str(exc)[:80]}") from exc
+
+            self._cdp = cdp
+            # 把 Cookie 灌进去（CDP 的 Network.setCookie 需要先有 target）
+            injected = 0
+            for name, value in (self.session.cookies() or {}).items():
+                try:
+                    cdp.call("Network.setCookie", name=str(name), value=str(value),
+                             domain=".chaoxing.com", path="/")
+                    injected += 1
+                except Exception:
+                    continue
+            self._ready = True
+            emit_log("INFO", MODULE,
+                     f"已启动浏览器（端口 {self.port}，Cookie {injected} 条）",
+                     self.account_id)
+        except Exception:
+            # 半初始化状态必须回滚，否则下一次 ensure() 会误以为浏览器可用。
+            self.close()
+            raise
+
+    def _dump_edge_log(self) -> None:
+        """把 Edge 自己的报错挑出来写进日志——这是排查「Runtime 不响应」的关键。"""
+        try:
+            if not getattr(self, "_edge_log", None) or not self._edge_log.exists():
+                return
+            text = self._edge_log.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            return
+        keys = ("ERROR", "FATAL", "crash", "failed", "refused", "sandbox")
+        picked = [ln.strip()[:200] for ln in text.splitlines()
+                  if any(k in ln for k in keys)]
+        if not picked:
+            picked = [ln.strip()[:200] for ln in text.splitlines()[-6:] if ln.strip()]
+        emit_log("WARN", MODULE,
+                 f"Edge 日志 {self._edge_log}（{len(picked)} 行）：", self.account_id)
+        for line in picked[-8:]:
+            emit_log("WARN", MODULE, f"  {line}", self.account_id)
+
+    def close(self) -> None:
+        self._ready = False
+        if self._cdp:
+            self._cdp.close()
+            self._cdp = None
+        if self._edge:
+            # 连同子进程一起杀，否则残留的 Edge 会占着下一次的端口/profile。
+            terminate_process_tree(self._edge)
+            self._edge = None
+        fh = getattr(self, "_edge_fh", None)
+        if fh:
+            try:
+                fh.close()
+            except Exception:
+                pass
+            self._edge_fh = None
+        # 浏览器彻底退出后删 profile，否则 dist 里会堆满 cxedge_*
+        self._drop_profile_dir()
+
+    def shutdown(self) -> None:
+        """退出清理：**限时**等播放锁，绝不无限阻塞调用方（通常是 GUI 线程）。
+
+        run_task 全程持锁（最长 3600s），无限等锁会把关窗卡死；
+        拿不到锁时先置停止标志、断开 CDP 通道让播放循环尽快退出，
+        真正的清理交给后台线程兜底。
+        """
+        self._stopping = True
+        # close() 里的 taskkill(/T) 最长 8s + rmtree，多账号逐个执行会把关窗
+        # 卡十几秒。统一丢后台线程：限时抢锁 → 抢到就关，抢不到等播放循环
+        # 释放后关。GUI 线程只置标志、打断 CDP，立即返回。
+        cdp = self._cdp
+        if cdp is not None:
+            try:
+                cdp.close()      # 打断播放循环里的 CDP 调用，让它尽快退出
+            except Exception:
+                pass
+
+        def _close_bg() -> None:
+            if self._lock.acquire(timeout=15):
+                try:
+                    self.close()
+                finally:
+                    self._lock.release()
+            else:
+                self._shutdown_bg()
+
+        threading.Thread(target=_close_bg, daemon=True,
+                         name=f"cx-shutdown-{self.port}").start()
+        release_port(self.port)
+
+    def _shutdown_bg(self) -> None:
+        """后台兜底：等播放循环释放锁后真正关掉浏览器。"""
+        with self._lock:
+            self.close()
+
+    # ---------------------------------------------------------- 执行
+    def run_task(self, course: dict, task: dict, enc: str, max_wait: float = 3600.0,
+                 should_stop=None) -> bool:
+        from .page_runner import chapter_url
+
+        url = chapter_url(course, task, enc)
+        with self._lock:
+            if should_stop and should_stop():
+                return False
+            try:
+                self.ensure(url)
+            except Exception as exc:
+                emit_log("ERROR", MODULE, f"浏览器启动失败：{exc}", self.account_id)
+                return False
+            try:
+                return self._play(course, task, url, max_wait, should_stop)
+            except Exception as exc:
+                emit_log("ERROR", MODULE, f"播放异常：{type(exc).__name__}: {exc}",
+                         self.account_id)
+                if _is_cdp_error(exc):
+                    # CDP 通信链路已断：关掉（置 _ready=False），下次 ensure 自动重建
+                    try:
+                        self.close()
+                    except Exception:
+                        pass
+                return False
+
+    def _click_video(self, target_object: str = "") -> bool:
+        """用 CDP 发**真实鼠标事件**点播放器。
+
+        为什么不用 JS 的 ``video.play()``：那样不是用户手势（isTrusted=false），
+        学习通播放器的上报逻辑不会正常启动，播放了也不记账（实测：播满 7 分钟，
+        服务端仍是 0/111）。
+        """
+        try:
+            script = CLICK_JS.replace("__TARGET__", json.dumps(target_object or ""))
+            data = json.loads(self._cdp.evaluate(script) or "{}")
+        except Exception as exc:
+            emit_log("DEBUG", MODULE, f"取点击坐标失败：{exc}", self.account_id)
+            return False
+        target = data.get("btn") or data.get("video")
+        if not target:
+            return False
+        x, y = int(target["x"]), int(target["y"])
+        try:
+            for kind in ("mousePressed", "mouseReleased"):
+                self._cdp.call("Input.dispatchMouseEvent", type=kind, x=x, y=y,
+                               button="left", clickCount=1, buttons=1)
+            emit_log("INFO", MODULE,
+                     f"点击播放器（{target.get('sel')} @{x},{y}）", self.account_id)
+            return True
+        except Exception as exc:
+            emit_log("WARN", MODULE, f"鼠标事件失败：{exc}", self.account_id)
+            return False
+
+    def _select_task_card(self, task: dict) -> bool:
+        """单页任务直接定位；多卡片任务先切换到目标顶部卡片。
+
+        新版课程会把同一知识点拆成 ``num=0..N`` 多张卡片，例如
+        ``1教学目标 / 2微课视频 / 3教学设计 / ...``。studentstudy 默认只加载
+        num=0，必须在主页面的 ``#prev_tab`` 上点击目标任务卡片，目标 iframe
+        才会出现。
+
+        另一类课程把视频/文档全部放在同一张页面里，不存在 ``#prev_tab``；
+        这种结构不能再按卡片序号等待或点击，直接在已加载页面里定位目标
+        iframe 即可。两种结构都通过运行时的顶部标签数量判定。
+        """
+        cardid = str((task.get("extra") or {}).get("cardid") or "")
+        if not cardid:
+            emit_log("DEBUG", MODULE, "任务卡未提供 cardid，按单页结构继续定位",
+                     self.account_id)
+            return True
+        js = r"""
+(function(){
+  const cardid = %CARDID%;
+  const root = document.querySelector('#prev_tab .prev_ul');
+  if (!root) return JSON.stringify({
+    ok:true, mode:'single', tabs:false, count:1, active:true
+  });
+  const lis = Array.from(root.querySelectorAll('li'));
+  if (lis.length <= 1) return JSON.stringify({
+    ok:true, mode:'single', tabs:true, count:lis.length, active:true
+  });
+  const li = lis.find(x => String(x.getAttribute('cardid') || '') === cardid);
+  if (!li) return JSON.stringify({
+    ok:false, mode:'multi', tabs:true, count:lis.length, cardid:cardid,
+    available:lis.map(x => String(x.getAttribute('cardid') || ''))
+  });
+  const index = lis.indexOf(li) + 1;
+  const r = li.getBoundingClientRect();
+  return JSON.stringify({
+    ok:true, mode:'multi', tabs:true, count:lis.length, index:index,
+    active:li.classList.contains('active'),
+    text:String(li.innerText || '').replace(/\s+/g,' ').trim(),
+    x:Math.round(r.left + r.width / 2),
+    y:Math.round(r.top + r.height / 2),
+    width:Math.round(r.width), height:Math.round(r.height)
+  });
+})()
+"""
+        try:
+            data = json.loads(self._cdp.evaluate(
+                js.replace("%CARDID%", json.dumps(cardid))) or "{}")
+        except Exception as exc:
+            emit_log("DEBUG", MODULE, f"读取顶部任务卡失败：{str(exc)[:60]}",
+                     self.account_id)
+            return False
+        mode = str(data.get("mode") or "single")
+        if mode == "single" or not data.get("tabs"):
+            emit_log("DEBUG", MODULE, "检测到单页任务结构，直接在当前页定位目标任务",
+                     self.account_id)
+            return True
+        if data.get("active"):
+            emit_log("DEBUG", MODULE,
+                     f"检测到多卡片结构，当前已在第 {data.get('index')}/"
+                     f"{data.get('count')} 张：{data.get('text') or cardid}",
+                     self.account_id)
+            return True
+        if not data.get("ok") or not data.get("width"):
+            emit_log("WARN", MODULE,
+                     f"未找到目标任务卡 cardid={cardid}", self.account_id)
+            return False
+        x, y = int(data["x"]), int(data["y"])
+        try:
+            self._cdp.call("Input.dispatchMouseEvent", type="mouseMoved",
+                           x=x, y=y, button="none", buttons=0)
+            for kind in ("mousePressed", "mouseReleased"):
+                self._cdp.call("Input.dispatchMouseEvent", type=kind,
+                               x=x, y=y, button="left",
+                               buttons=1 if kind == "mousePressed" else 0,
+                               clickCount=1)
+            emit_log("INFO", MODULE,
+                     f"切换顶部任务页（{data.get('index')}/{data.get('count')}）："
+                     f"{data.get('text') or cardid}",
+                     self.account_id)
+            time.sleep(3)
+            return True
+        except Exception as exc:
+            emit_log("WARN", MODULE, f"切换顶部任务页失败：{str(exc)[:60]}",
+                     self.account_id)
+            return False
+
+    def _finish_document_job(self) -> bool:
+        """调 PDF 模块的 finishJob()，真正把文档任务点标记完成。
+
+        滚动只是「看完」的前置动作，学习通只在 finishJob() 里发上报。
+        顺序：先把 panView（幻灯片容器）滚到底，再 finishJob()。
+        """
+        cdp = self._cdp
+        js = r"""
+(function(){
+  function findPdf(doc, depth) {
+    if (depth > 5) return null;
+    try {
+      for (const f of doc.querySelectorAll('iframe')) {
+        const s = (f.getAttribute('src') || '');
+        if (s.indexOf('/pdf/') >= 0 || s.indexOf('modules/pdf') >= 0) return f;
+      }
+    } catch (e) {}
+    try {
+      for (const f of doc.querySelectorAll('iframe')) {
+        let d = null; try { d = f.contentDocument; } catch (e) { continue; }
+        if (!d) continue;
+        const g = findPdf(d, depth + 1);
+        if (g) return g;
+      }
+    } catch (e) {}
+    return null;
+  }
+  const f = findPdf(document, 0);
+  if (!f) return JSON.stringify({ok: false, why: 'no pdf iframe'});
+  let w = null;
+  try { w = f.contentWindow; } catch (e) { return JSON.stringify({ok: false, why: 'no window'}); }
+  const steps = [];
+
+  // 1) 滚 panView（幻灯片容器）到底
+  try {
+    const pv = f.contentDocument.getElementById('panView');
+    if (pv && pv.contentWindow) {
+      const dd = pv.contentWindow.document;
+      const el = dd.documentElement || dd.body;
+      if (el) {
+        let last = -1, guard = 0;
+        while (el.scrollTop !== last && guard < 60) {
+          last = el.scrollTop;
+          el.scrollTop = el.scrollHeight;
+          guard++;
+        }
+        steps.push('scrollTop=' + el.scrollTop + '/' + el.scrollHeight);
+      }
+    }
+  } catch (e) { steps.push('scrollErr'); }
+
+  // 2) 调 bindScroll（内部会在内容不满屏时自动 finishJob）
+  try {
+    if (typeof w.bindScroll === 'function') { w.bindScroll(); steps.push('bindScroll'); }
+  } catch (e) { steps.push('bindScrollErr'); }
+
+  // 3) 直接 finishJob（最关键的一步）
+  let done = false;
+  try {
+    if (typeof w.finishJob === 'function') { w.finishJob(); done = true; steps.push('finishJob'); }
+  } catch (e) { steps.push('finishJobErr'); }
+
+  // 4) 兜底：关闭可能存在的遮罩（unMaskAndFinishJob 内部也会调 finishJob）
+  if (!done) {
+    try {
+      if (typeof w.unMaskAndFinishJob === 'function') {
+        w.unMaskAndFinishJob(); done = true; steps.push('unMaskAndFinishJob');
+      }
+    } catch (e) { steps.push('unMaskErr'); }
+  }
+  return JSON.stringify({ok: done, steps: steps});
+})()
+"""
+        try:
+            res = cdp.evaluate(js)
+        except Exception as exc:
+            emit_log("WARN", MODULE, f"finishJob 调用异常：{str(exc)[:70]}", self.account_id)
+            return False
+        emit_log("DEBUG", MODULE, f"文档完成步骤：{res}", self.account_id)
+        return '"ok":true' in str(res).replace(" ", "")
+
+    def _finish_insertbook_job(self, should_stop=None) -> bool:
+        """完成 Chaoxing ``insertbook`` 电子书任务。
+
+        真正的入口在 ``ananas/modules/innerbook/index.html``：
+        阅读器到达 ``end`` 页后调用 ``onchangepage(end, readstyle)``，
+        前端再请求 ``/mooc-ans/job/book``。
+        """
+        js = r"""
+(function(){
+  function findInnerbook(doc, depth) {
+    if (!doc || depth > 7) return null;
+    let frames = [];
+    try { frames = Array.from(doc.querySelectorAll('iframe')); } catch (e) {}
+    for (const f of frames) {
+      let w = null, d = null;
+      try { w = f.contentWindow; d = f.contentDocument; } catch (e) {}
+      if (!w) continue;
+      let href = '';
+      try { href = String(w.location.href || ''); } catch (e) {}
+      if (href.includes('/ananas/modules/innerbook/')) return w;
+      const found = findInnerbook(d, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  const w = findInnerbook(document, 0);
+  if (!w) return JSON.stringify({ok:false, why:'innerbook not found'});
+  const end = Number(w.frameElement && w.frameElement.getAttribute('end') || 0);
+  const readstyle = Number(w.readstyle || 4);
+  const result = {
+    ok:false, end:end, readstyle:readstyle, called:false,
+    type:typeof w.onchangepage, error:''
+  };
+  if (!end || typeof w.onchangepage !== 'function') {
+    result.error = 'missing end/onchangepage';
+    return JSON.stringify(result);
+  }
+  try {
+    w.onchangepage(end, readstyle);
+    result.called = true;
+    result.ok = true;
+  } catch (e) {
+    result.error = String(e);
+  }
+  return JSON.stringify(result);
+})()
+"""
+        try:
+            res = self._cdp.evaluate(js)
+            data = json.loads(res or "{}")
+        except Exception as exc:
+            emit_log("WARN", MODULE,
+                     f"电子书完成探测异常：{str(exc)[:70]}", self.account_id)
+            return False
+        emit_log("DEBUG", MODULE,
+                 f"电子书完成步骤：{json.dumps(data, ensure_ascii=False)[:500]}",
+                 self.account_id)
+        if not data.get("called"):
+            return False
+
+        # onchangepage 只发起 Ajax；等待前端把任务卡标成完成。
+        status_js = r"""
+(function(){
+  function findInnerbook(doc, depth) {
+    if (!doc || depth > 7) return null;
+    let frames = [];
+    try { frames = Array.from(doc.querySelectorAll('iframe')); } catch (e) {}
+    for (const f of frames) {
+      let w = null, d = null;
+      try { w = f.contentWindow; d = f.contentDocument; } catch (e) {}
+      if (!w) continue;
+      let href = '';
+      try { href = String(w.location.href || ''); } catch (e) {}
+      if (href.includes('/ananas/modules/innerbook/')) return w;
+      const found = findInnerbook(d, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  const w = findInnerbook(document, 0);
+  const finished = !!(w && w.frameElement
+      && w.frameElement.parentElement
+      && w.frameElement.parentElement.classList.contains('ans-job-finished'));
+  let noPending = null;
+  try { noPending = typeof checkJob === 'function' ? !checkJob() : null; } catch (e) {}
+  return JSON.stringify({finished:finished, noPending:noPending});
+})()
+"""
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            if should_stop and should_stop():
+                return False
+            time.sleep(1)
+            try:
+                status = json.loads(self._cdp.evaluate(
+                    status_js, timeout=8, tries=1) or "{}")
+            except Exception:
+                continue
+            if status.get("finished") or status.get("noPending") is True:
+                return True
+        return False
+
+    def _face_verification_state(self) -> dict:
+        """检测学习通视频前置的人脸采集遮罩，并提取二维码。"""
+        js = r"""
+(function(){
+  function scan(doc, depth) {
+    if (!doc || depth > 6) return null;
+    let roots = [];
+    try {
+      roots = Array.from(doc.querySelectorAll(
+        '.chapterVideoFaceQrMaskDiv,[class*=FaceQr],[class*=faceQr]'));
+    } catch (e) {}
+    for (const root of roots) {
+      let style = null;
+      try { style = getComputedStyle(root); } catch (e) {}
+      if (style && (style.display === 'none' || style.visibility === 'hidden')) {
+        continue;
+      }
+      const text = String(root.innerText || '').replace(/\s+/g,' ').trim();
+      if (!/人脸|采集|扫码/.test(text)) continue;
+      let img = null;
+      try {
+        img = root.querySelector('#fcqrimg')
+            || root.querySelector('img[src*="/qrc?"]');
+      } catch (e) {}
+      return {
+        required:true,
+        text:text.slice(0,500),
+        qr_url:img ? String(img.src || '') : '',
+        expired:!!root.querySelector('.qrCoverbar')
+      };
+    }
+    let frames = [];
+    try { frames = Array.from(doc.querySelectorAll('iframe')); } catch (e) {}
+    for (const f of frames) {
+      try {
+        if (f.contentDocument) {
+          const found = scan(f.contentDocument, depth + 1);
+          if (found) return found;
+        }
+      } catch (e) {}
+    }
+    return null;
+  }
+  return JSON.stringify(scan(document, 0) || {required:false});
+})()
+"""
+        try:
+            data = json.loads(self._cdp.evaluate(js, timeout=8, tries=1) or "{}")
+        except Exception:
+            return {"required": False}
+        return data if isinstance(data, dict) else {"required": False}
+
+    def _stop_for_face_verification(self, task: dict) -> bool:
+        """检测到人脸遮罩时写回任务原因，并通知界面弹二维码。"""
+        face = self._face_verification_state()
+        if not face.get("required"):
+            return False
+        if face.get("expired"):
+            try:
+                self._cdp.evaluate(
+                    "typeof getQRCodeURLShow1==='function'"
+                    " && getQRCodeURLShow1()", timeout=8, tries=1)
+                time.sleep(2)
+                refreshed = self._face_verification_state()
+                if refreshed.get("qr_url"):
+                    face = refreshed
+            except Exception:
+                pass
+        task["_face_verification_required"] = face
+        emit_log(
+            "ERROR", MODULE,
+            "检测到学习通人脸信息采集遮罩；当前任务需要账号本人"
+            "用手机 App 扫码完成验证，已停止继续尝试",
+            self.account_id,
+        )
+        bus.emit(EV_FACE_VERIFY, {
+            "account_id": self.account_id,
+            "task_title": str(task.get("title") or ""),
+            "qr_url": str(face.get("qr_url") or ""),
+            "text": str(face.get("text") or ""),
+        })
+        return True
+
+    def _scroll_to_bottom(self, rounds: int = 24, should_stop=None) -> int:
+        """用真实鼠标滚轮把阅读页滚到底。
+
+        文档/PPT 任务点的完成条件是「翻到最后一页」，学习通前端靠滚动事件记进度。
+        JS 改 scrollTop 不算用户操作，所以这里发 ``Input.dispatchMouseEvent``
+        的 mouseWheel（isTrusted=true）。
+        """
+        x, y = 640, 430          # 内容区中心（窗口 1280x860）
+        before_pos = ""
+        try:
+            before_pos = str(self._cdp.evaluate(SCROLL_POS_JS))[:300]
+            emit_log("DEBUG", MODULE, f"滚动前位置：{before_pos}", self.account_id)
+        except Exception:
+            pass
+        # 先挂网络钩子，看看前端到底有没有发上报、以及状态码
+        try:
+            self._cdp.evaluate(NET_HOOK_JS)
+        except Exception:
+            pass
+        # 先点一下内容区，确保焦点在阅读器上
+        try:
+            for kind in ("mousePressed", "mouseReleased"):
+                self._cdp.call("Input.dispatchMouseEvent", type=kind, x=x, y=y,
+                               button="left", clickCount=1, buttons=1)
+        except Exception:
+            pass
+        done = 0
+        for i in range(rounds):
+            if should_stop and should_stop():
+                break
+            try:
+                self._cdp.call("Input.dispatchMouseEvent", type="mouseWheel",
+                               x=x, y=y, deltaX=0, deltaY=900)
+                done += 1
+            except Exception:
+                break
+            # 每 3 屏停一下，模拟真实阅读节奏（学习通按停留时间记进度）
+            time.sleep(1.0 if i % 3 == 2 else 0.3)
+        time.sleep(4)
+        try:
+            after_pos = str(self._cdp.evaluate(SCROLL_POS_JS))[:300]
+            emit_log("DEBUG", MODULE, f"滚动后位置：{after_pos}", self.account_id)
+        except Exception:
+            pass
+        # 如果滚轮没让页面动，退化成在文档内部直接滚 + 派发 scroll 事件
+        # 把滚动期间发生的关键请求打出来（判断上报有没有发、成败如何）
+        try:
+            net = json.loads(self._cdp.evaluate(READ_NET_JS) or "{}")
+            emit_log("INFO", MODULE,
+                     f"滚动期间请求：总 {net.get('total')} 条，关键 "
+                     f"{len(net.get('hits') or [])} 条", self.account_id)
+            for h in (net.get("hits") or [])[-5:]:
+                emit_log("INFO", MODULE,
+                         f"  {h.get('s')} {str(h.get('u'))[-110:]}", self.account_id)
+        except Exception as exc:
+            emit_log("DEBUG", MODULE, f"读网络钩子失败：{exc}", self.account_id)
+        return done
+
+    # ---------------------------------------------------------- 秒刷
+    def _speed(self) -> float:
+        """读页面播放倍速；HTTP 倍速秒刷由 study.speed_mode 单独控制。"""
+        try:
+            from ..core.repo import ConfigRepo
+
+            if ConfigRepo.get("study.page_speed_mode", "1") != "1":
+                return 1.0
+            raw = ConfigRepo.get("study.video_speed", "1") or "1"
+            val = float(raw)
+        except Exception:
+            return 1.0
+        return max(1.0, min(val, 4.0))
+
+    def _seek_and_finish(self, duration: float, should_stop=None,
+                         target_object: str = "") -> bool:
+        """拖到接近尾部，让最后几秒真实播完。
+
+        ⚠️ 不能用 `v.currentTime = x` —— 学习通播放器会检测非用户拖动并
+        立刻把 currentTime 弹回 0 附近（实测设 561 秒后 2 秒就变回 3.8）。
+        必须用 CDP 的 Input.dispatchMouseEvent 模拟真实鼠标拖进度条
+        （isTrusted=true，前端才认）。
+        """
+        cdp = self._cdp
+        # 找进度条坐标
+        rect_js = r"""
+(function(){
+  function find(doc, depth, ox, oy) {
+    if (depth > 5) return null;
+    try {
+      const el = doc.querySelector('.vjs-progress-holder') ||
+                 doc.querySelector('.vjs-progress-control') ||
+                 doc.querySelector('.vjs-seek-bar');
+      if (el) {
+        // 播放器右侧的“写笔记”浮层会覆盖进度条 75%~100% 区域，
+        // 导致真实鼠标点到浮层而不是进度条。拖动前只关闭它的指针拦截，
+        // 不改变页面视觉和其它功能。
+        try {
+          doc.querySelectorAll('[class*="writeNote"]').forEach(x => {
+            x.style.pointerEvents = 'none';
+          });
+        } catch (e) {}
+        const r = el.getBoundingClientRect();
+        if (r.width > 50 && r.height > 0) {
+          return JSON.stringify({x:r.left+ox, y:r.top+oy, w:r.width, h:r.height});
+        }
+      }
+    } catch (e) {}
+    try {
+      for (const f of doc.querySelectorAll('iframe')) {
+        let d = null; try { d = f.contentDocument; } catch (e) { continue; }
+        if (!d) continue;
+        const fr = f.getBoundingClientRect();
+        const got = find(d, depth + 1, ox+fr.left, oy+fr.top); if (got) return got;
+      }
+    } catch (e) {}
+    return null;
+  }
+  return find(document, 0, 0, 0) || 'null';
+})()
+"""
+        try:
+            rect_raw = cdp.evaluate(rect_js)
+        except Exception as exc:
+            emit_log("WARN", MODULE, f"找进度条失败：{str(exc)[:60]}", self.account_id)
+            return False
+        if not rect_raw or rect_raw == "null":
+            emit_log("WARN", MODULE, "页面里没有进度条元素", self.account_id)
+            return False
+        try:
+            rect = json.loads(rect_raw)
+        except ValueError:
+            return False
+        x0 = float(rect["x"])
+        y = float(rect["y"]) + float(rect["h"]) / 2
+        w = float(rect["w"])
+        emit_log("INFO", MODULE,
+                 f"进度条 @({x0:.0f},{y:.0f}) 宽 {w:.0f}", self.account_id)
+
+        # 真实鼠标拖到 98%（留一点余量，避免正好卡在末尾不触发 ended）
+        # ⚠️ buttons 是位掩码：拖动过程中必须传 1（左键按住），否则 Chromium
+        #    只当成「鼠标划过」，学习通进度条不会跟手（实测只走到 39% 就停）。
+        x_start = x0 + w * 0.02
+        x_end = x0 + w * 0.985
+        pressed = False
+        try:
+            cdp.call("Input.dispatchMouseEvent", type="mouseMoved",
+                     x=x_start, y=y, button="none", buttons=0)
+            time.sleep(0.2)
+            cdp.call("Input.dispatchMouseEvent", type="mousePressed",
+                     x=x_start, y=y, button="left", buttons=1, clickCount=1)
+            pressed = True
+            time.sleep(0.25)
+            steps = 24
+            for i in range(1, steps + 1):
+                if should_stop and should_stop():
+                    return False
+                xm = x_start + (x_end - x_start) * i / steps
+                cdp.call("Input.dispatchMouseEvent", type="mouseMoved",
+                         x=xm, y=y, button="left", buttons=1)
+                time.sleep(0.09)
+            time.sleep(0.3)
+            cdp.call("Input.dispatchMouseEvent", type="mouseReleased",
+                     x=x_end, y=y, button="left", buttons=0, clickCount=1)
+            pressed = False
+        except Exception as exc:
+            emit_log("WARN", MODULE, f"模拟拖动失败：{str(exc)[:70]}", self.account_id)
+            return False
+        finally:
+            # 拖动中途 return/异常也要抬起左键，否则页面卡在按下态
+            if pressed:
+                try:
+                    cdp.call("Input.dispatchMouseEvent", type="mouseReleased",
+                             x=x_end, y=y, button="left", buttons=0, clickCount=1)
+                except Exception:
+                    pass
+
+        time.sleep(1.5)
+        # 看看实际落点，没跟手就再拖一次
+        try:
+            st = json.loads(cdp.evaluate(
+                PROBE_JS.replace("__TARGET__", json.dumps(target_object))))
+            landed = float((st.get("media") or {}).get("cur") or 0)
+        except Exception:
+            landed = 0.0
+        emit_log("INFO", MODULE,
+                 f"已模拟拖动进度条到 {x_end - x0:.0f}px，落到 {landed:.0f}s/{duration:.0f}s",
+                 self.account_id)
+        if landed < duration * 0.8:
+            emit_log("WARN", MODULE,
+                     f"落点偏早（{landed:.0f}s），进度条可能限制跳转范围，再拖一次",
+                     self.account_id)
+            pressed = False
+            try:
+                cdp.call("Input.dispatchMouseEvent", type="mousePressed",
+                         x=x_end - 20, y=y, button="left", buttons=1, clickCount=1)
+                pressed = True
+                for i in range(1, 9):
+                    cdp.call("Input.dispatchMouseEvent", type="mouseMoved",
+                             x=x_end - 20 + 2.5 * i, y=y, button="left", buttons=1)
+                    time.sleep(0.12)
+                cdp.call("Input.dispatchMouseEvent", type="mouseReleased",
+                         x=x_end, y=y, button="left", buttons=0, clickCount=1)
+                pressed = False
+                time.sleep(1.5)
+            except Exception:
+                pass
+            finally:
+                # 同上：异常也要抬起左键
+                if pressed:
+                    try:
+                        cdp.call("Input.dispatchMouseEvent", type="mouseReleased",
+                                 x=x_end, y=y, button="left", buttons=0, clickCount=1)
+                    except Exception:
+                        pass
+
+        # 等真的播到底（最多 30 秒）
+        for i in range(15):
+            if should_stop and should_stop():
+                return False
+            time.sleep(2)
+            try:
+                st = json.loads(cdp.evaluate(
+                    PROBE_JS.replace("__TARGET__", json.dumps(target_object))))
+            except Exception:
+                continue
+            media = st.get("media") or {}
+            ended = bool(media.get("ended"))
+            cur = float(media.get("cur") or 0)
+            dur = float(media.get("dur") or duration)
+            emit_log("DEBUG", MODULE,
+                     f"拖尾后 {2*(i+1)}s：cur={cur:.1f}/{dur:.0f} ended={ended}",
+                     self.account_id)
+            if ended or (dur > 0 and cur >= dur - 1.0):
+                emit_log("INFO", MODULE,
+                         f"尾部已播完（{cur:.0f}/{dur:.0f}s）", self.account_id)
+                time.sleep(4)   # 留时间给播放器上报
+                return True
+        return False
+
+    def _apply_speed(self, speed: float, target_object: str = "") -> float:
+        """把页面里所有 video 的 playbackRate 设成 speed，返回**实际生效**的倍速。
+
+        学习通播放器是 video.js 包的一层。直接改 `v.playbackRate` 有时会被
+        播放器的内部控制重置（设 16 读回来还是 1），必须同时调它的 API：
+            videojs.getPlayers()[id].playbackRate(16)
+        这里两种都试，最后读回真实值回报给上层——不然日志写着「16x」，
+        实际还在 1x 播（用户看到的就是「倍速没效果」）。
+
+        注意：**不要**用 Object.defineProperty 覆盖 playbackRate 的 setter。
+        实测那样会让 Chromium 的媒体管线卡住（currentTime 不再增长），
+        播放器也就再不上报了。
+        """
+        js = r"""
+(function(){
+  const TARGET = __TARGET__;
+  const entries = [];
+  function collect(doc, hint, depth) {
+    if (!doc || depth > 8) return;
+    entries.push({doc: doc, hint: hint || ''});
+    let frames = [];
+    try { frames = doc.querySelectorAll('iframe'); } catch (e) {}
+    for (const f of frames) {
+      try {
+        const d = f.contentDocument;
+        const data = f.getAttribute('data') || f.getAttribute('module') || '';
+        collect(d, data || hint, depth + 1);
+      } catch (e) {}
+    }
+  }
+  collect(document, '', 0);
+  const targeted = TARGET ? entries.filter(e => e.hint.indexOf(TARGET) >= 0) : [];
+  const docs = (TARGET ? targeted : entries).map(e => e.doc);
+  const SPEED = %SPEED%;
+  let n = 0;
+  const rates = [];
+  const viaApi = [];
+
+  // ① video.js 的官方 API —— 它自己会同步 UI 和内部状态。
+  //    关键：先扩展播放器允许的倍速档位（默认 playbackRates 常只到 2x，
+  //    直接 playbackRate(4) 会被忽略/重置回 2x），把目标倍速加进档位后才能生效。
+  for (const d of docs) {
+    try {
+      const w = d.defaultView;
+      if (!w || !w.videojs || typeof w.videojs.getPlayers !== 'function') continue;
+      const players = w.videojs.getPlayers() || {};
+      for (const id in players) {
+        try {
+          const p = players[id];
+          if (p && typeof p.playbackRate === 'function') {
+            const want = [0.5, 1, 1.5, 2, 3, 4, 6, 8, 16];
+            try { if (p.options_) p.options_.playbackRates = want; } catch (e) {}
+            try { if (typeof p.options === 'function') { const o = p.options(); if (o) o.playbackRates = want; } } catch (e) {}
+            try { p.playbackRates = want; } catch (e) {}
+            p.playbackRate(SPEED);
+            viaApi.push(id);
+          }
+        } catch (e) {}
+      }
+    } catch (e) {}
+  }
+
+  // ② 直接设 playbackRate + 必要时拉起播放；并延迟重申几次压过播放器的瞬时重置
+  for (const d of docs) {
+    let vs = []; try { vs = d.querySelectorAll('video'); } catch (e) {}
+    for (const v of vs) {
+      try {
+        if (Math.abs((v.playbackRate || 1) - SPEED) > 0.01) v.playbackRate = SPEED;
+        n++;
+        rates.push(Math.round((v.playbackRate || 1) * 100) / 100);
+        // 播放器可能在本次返回后异步把倍速改回 2x，延迟重申几次压过它
+        try {
+          for (const t of [120, 450, 1200, 2500]) {
+            (function(tt){
+              setTimeout(function(){
+                try { if (Math.abs((v.playbackRate || 1) - SPEED) > 0.01) v.playbackRate = SPEED; } catch (e) {}
+              }, tt);
+            })(t);
+          }
+        } catch (e) {}
+      } catch (e) { rates.push(-1); }
+    }
+  }
+  const best = rates.length ? Math.max.apply(null, rates) : 0;
+  return JSON.stringify({n: n, best: best, rates: rates, api: viaApi});
+})()
+""".replace("%SPEED%", f"{speed:g}").replace("__TARGET__", json.dumps(target_object or ""))
+        try:
+            res = self._cdp.evaluate(js)
+        except Exception as exc:
+            emit_log("DEBUG", MODULE, f"设置倍速失败：{exc}", self.account_id)
+            return 0.0
+        try:
+            data = json.loads(res or "{}")
+        except ValueError:
+            return 0.0
+        actual = float(data.get("best") or 0)
+        if data.get("n") and abs(actual - speed) > 0.5:
+            emit_log("WARN", MODULE,
+                     f"倍速没生效：想设 {speed:g}x，实际 {actual:g}x"
+                     f"（video.js api={data.get('api')}，rates={data.get('rates')}）",
+                     self.account_id)
+        return actual
+
+    def _play(self, course: dict, task: dict, url: str, max_wait: float,
+              should_stop=None) -> bool:
+        cdp = self._cdp
+        if cdp is None:
+            return False
+        target_object = str(task.get("object_id") or "")
+        probe_js = PROBE_JS.replace("__TARGET__", json.dumps(target_object))
+        play_js = PLAY_JS.replace("__TARGET__", json.dumps(target_object))
+        activate_js = ACTIVATE_TARGET_JS.replace(
+            "__TARGET__", json.dumps(target_object))
+        try:
+            cdp.call("Page.navigate", url=url)
+        except Exception as exc:
+            emit_log("WARN", MODULE, f"Page.navigate 失败：{str(exc)[:80]}", self.account_id)
+        time.sleep(2)
+        # 校验真的导航走了：用 CDP 的导航历史（浏览器进程直接给，不依赖页面 JS）
+        here = ""
+        for attempt in range(8):
+            if should_stop and should_stop():
+                return False
+            here = cdp.current_url()
+            if here.startswith("http") and "about:blank" not in here:
+                break
+            if attempt == 0:
+                emit_log("INFO", MODULE,
+                         f"导航未生效（{here!r}），重试 navigate / location.href",
+                         self.account_id)
+            try:
+                cdp.call("Page.navigate", url=url)
+            except Exception as exc:
+                emit_log("DEBUG", MODULE, f"navigate 重试失败：{exc}", self.account_id)
+            try:
+                cdp.evaluate(f"location.href = {json.dumps(url)}")
+            except Exception:
+                pass
+            time.sleep(2)
+        emit_log("INFO", MODULE,
+                 f"打开章节：{task.get('title', '')[:30]}（{here[:60]}）", self.account_id)
+        try:
+            cdp.call("Page.bringToFront")
+        except Exception:
+            pass
+        self._select_task_card(task)
+        if target_object:
+            try:
+                activated = json.loads(cdp.evaluate(activate_js) or "{}")
+                if activated.get("ok"):
+                    emit_log("DEBUG", MODULE, "已定位并展开目标任务 iframe",
+                             self.account_id)
+                    time.sleep(2)
+            except Exception as exc:
+                emit_log("DEBUG", MODULE, f"展开目标任务失败：{str(exc)[:60]}",
+                         self.account_id)
+
+        if self._stop_for_face_verification(task):
+            return False
+
+        # 非视频任务（PPT/PDF 文档）：
+        # ⚠️ 单纯滚动**完全不上报**（实测抓包 0 条请求，服务端不记账，
+        # 所以用户看到「好多 PPT 没完成」）。真正的完成入口在 PDF 模块里：
+        #     bindScroll: if (panView.scrollHeight == panView.clientHeight)
+        #                     !checkJobFinish() && finishJob();
+        # 也就是**调 finishJob()** 才会发上报。这里两手都做：
+        # 先把 panView 滚到底（长文档需要），再直接调 finishJob()。
+        task_type = str(task.get("task_type") or "")
+        extra = task.get("extra") or {}
+        module = str(extra.get("module") or extra.get("raw_type") or "")
+        if module == "insertbook":
+            ok = self._finish_insertbook_job(should_stop=should_stop)
+            emit_log("INFO" if ok else "WARN", MODULE,
+                     f"电子书阅读完成调用：{'已触发阅读器上报' if ok else '未找到阅读器完成入口'}",
+                     self.account_id)
+            time.sleep(3)
+            return ok
+        if task_type not in ("video", "audio", ""):
+            rounds = self._scroll_to_bottom(should_stop=should_stop)
+            if should_stop and should_stop():
+                return False
+            emit_log("INFO", MODULE,
+                     f"非视频任务（{task_type}）：已滚动 {rounds} 屏", self.account_id)
+            ok = self._finish_document_job()
+            emit_log("INFO" if ok else "WARN", MODULE,
+                     f"文档完成调用：{'finishJob 已执行' if ok else '没找到 PDF 模块的 finishJob'}",
+                     self.account_id)
+            time.sleep(3)
+            # finishJob 没找到时不能报 True：上层把 True 当“动作完成”进入服务端
+            # 回查，回查不到又重试，每次重开页面滚 24 屏，纯空耗。如实返回，
+            # 由调用方决定是否兜底（insertbook 分支同样返回 ok）。
+            return ok
+
+        # 等页面里出现带 src 的 video
+        started = time.time()
+        state = {}
+        while time.time() - started < 60:
+            if should_stop and should_stop() or getattr(self, "_stopping", False):
+                return False
+            time.sleep(3)
+            if self._stop_for_face_verification(task):
+                return False
+            try:
+                data = json.loads(cdp.evaluate(probe_js))
+            except Exception as exc:
+                # CDP 断链不能吞掉续等 60 秒（close_for/shutdown 落在该阶段
+                # 时要能立刻退出释放锁）；瞬时 JS 异常继续等。
+                if _is_cdp_error(exc):
+                    raise
+                continue
+            state = data.get("media") or {}
+            if state.get("dur"):
+                break
+        if not state.get("dur"):
+            # 还没取到时长：主动 play 一次再等
+            try:
+                cdp.evaluate(play_js)
+            except Exception:
+                pass
+            for _ in range(10):
+                if should_stop and should_stop() or getattr(self, "_stopping", False):
+                    return False
+                time.sleep(3)
+                if self._stop_for_face_verification(task):
+                    return False
+                try:
+                    data = json.loads(cdp.evaluate(probe_js))
+                except Exception as exc:
+                    if _is_cdp_error(exc):
+                        raise
+                    continue
+                state = data.get("media") or {}
+                if state.get("dur"):
+                    break
+        duration = float(state.get("dur") or 0)
+        if duration <= 0:
+            emit_log("WARN", MODULE, "页面里没有可播放的视频源", self.account_id)
+            return False
+
+        emit_log("INFO", MODULE, f"视频时长 {duration:.0f}s", self.account_id)
+        if self._stop_for_face_verification(task):
+            return False
+        # 先用真实鼠标点击启动（用户手势，学习通播放器才会上报）
+        clicked = self._click_video(target_object)
+        if not clicked:
+            try:
+                cdp.evaluate(play_js)
+            except Exception as exc:
+                emit_log("DEBUG", MODULE, f"play() 调用异常：{exc}", self.account_id)
+        time.sleep(2)
+        if self._stop_for_face_verification(task):
+            return False
+
+        # ① 拖尾模式（默认）：跳到 duration-5 真实播完最后 5 秒。
+        #    实测有效——服务端 isPassed 会置 true（手动拖动同样可行）。
+        #    好处是不走 HTTP 秒刷，不会撞 multimedia/log 的限流。
+        if self._seek_tail:
+            ok = self._seek_and_finish(
+                duration, should_stop=should_stop, target_object=target_object)
+            if ok:
+                return True
+            emit_log("WARN", MODULE, "拖尾没成功，退回倍速播放", self.account_id)
+
+        # 秒刷：直接把 playbackRate 拉高（推文里验证过倍速不会被判异常）
+        ex = task.get("extra") or {}
+        prop = ex.get("property") or {}
+        allow_double = str(prop.get("doublespeed", "1")) not in ("0", "false", "False")
+        forced_1x = course_forced_1x(course)
+        speed = self._speed() if allow_double and not forced_1x else 1.0
+        if not allow_double:
+            emit_log("INFO", MODULE,
+                     "该视频服务端未开启倍速（doublespeed=0），按 1x 播放",
+                     self.account_id)
+        elif forced_1x:
+            emit_log("INFO", MODULE,
+                     "该课程已被播放器标记为强制 1x，后续视频按 1x 播放",
+                     self.account_id)
+        if speed > 1.01:
+            # 自动降级倍速重试：从目标倍速逐级往下试（4x→2x→1.5x→1x），
+            # 每级最多重试一次，取播放器实际接受的最高倍速。这样目标 4x 被拒但
+            # 支持 2x 时落到 2x，而不是直接掉到 1x（否则默认 4x 反而比旧默认 2x 慢）。
+            ladder = [s for s in (4.0, 2.0, 1.5, 1.0) if s <= speed + 0.01] or [1.0]
+            actual = 1.0
+            chosen = 1.0
+            for cand in ladder:
+                got = self._apply_speed(cand, target_object)
+                if got < cand - 0.5:
+                    time.sleep(1.5)
+                    got = self._apply_speed(cand, target_object)   # 该级重试一次
+                actual = got
+                if got >= cand - 0.5:
+                    chosen = cand
+                    break
+            if chosen <= 1.01:
+                force_course_1x(course)
+                speed = 1.0
+                emit_log(
+                    "WARN", MODULE,
+                    f"播放器拒绝 {self._speed():g}x，已切回 1x；"
+                    "该课程后续视频默认 1x",
+                    self.account_id,
+                )
+            else:
+                speed = chosen
+                if actual >= speed - 0.01:
+                    emit_log("INFO", MODULE,
+                             f"秒刷模式：播放速度 {actual:g}x（{duration:.0f}s 预计 "
+                             f"{duration / max(actual, 0.1):.0f}s 看完）", self.account_id)
+                else:
+                    emit_log("WARN", MODULE,
+                             f"倍速只到 {actual:g}x（目标 {self._speed():g}x），"
+                             f"预计 {duration / max(actual, 1.0):.0f}s 看完", self.account_id)
+
+        target = duration * WATCH_RATIO
+        last = -1.0
+        stall = 0
+        speed_tick = 0
+        speed_rejections = 0
+        resume_count = 0
+        tick = 0
+        while time.time() - started < max_wait:
+            if should_stop and should_stop():
+                return False
+            if getattr(self, "_stopping", False):
+                return False
+            time.sleep(2 if speed > 1.01 else 5)
+            try:
+                data = json.loads(cdp.evaluate(probe_js))
+            except Exception as exc:
+                if _is_cdp_error(exc):
+                    # 通信链路断了：关掉浏览器（置 _ready=False），
+                    # 不然这个循环会一直空转到超时，任务变成 3600s 孤儿
+                    emit_log("ERROR", MODULE,
+                             f"CDP 通信中断，关闭浏览器等待重建：{str(exc)[:80]}",
+                             self.account_id)
+                    self.close()
+                    return False
+                continue
+            media = data.get("media") or {}
+            cur = float(media.get("cur") or 0)
+            dur = float(media.get("dur") or duration)
+            ended = bool(media.get("ended"))
+            rate = float(media.get("rate") or 1)
+            paused = bool(media.get("paused"))
+            tick += 1
+            # 人脸遮罩常在视频开始加载后才出现，必须持续检查。
+            if tick % 3 == 0 and self._stop_for_face_verification(task):
+                return False
+            self._emit(course, task, cur, dur)
+            # 每轮都记下真实倍速和播放状态，倍速没生效一眼能看出来
+            if speed > 1.01:
+                emit_log("DEBUG", MODULE,
+                         f"进度 {cur:.0f}/{dur:.0f}s  倍速={rate:g}x  "
+                         f"paused={media.get('paused')}  ready={media.get('ready')} "
+                         f"visibility={media.get('visibility')} "
+                         f"net={media.get('network')} error={media.get('error')} "
+                         f"overlays={media.get('overlays')}",
+                         self.account_id)
+            # 部分课程播放器会在 2 秒后自动暂停，并把倍速重置为 1x。
+            # 只靠“连续 6 次不动才点击”会变成每 14 秒前进 2 秒，永远看不完。
+            if paused and not ended:
+                resume_count += 1
+                if resume_count <= 3 or resume_count % 20 == 0:
+                    emit_log("DEBUG", MODULE,
+                             f"播放器自动暂停，立即恢复（第 {resume_count} 次）",
+                             self.account_id)
+                resumed = self._click_video(target_object)
+                if speed > 1.01:
+                    self._apply_speed(speed, target_object)
+                try:
+                    resumed_state = json.loads(cdp.evaluate(
+                        RESUME_JS.replace("__TARGET__", json.dumps(target_object))))
+                except Exception:
+                    resumed_state = {}
+                if resumed_state.get("paused"):
+                    try:
+                        cdp.evaluate(play_js)
+                    except Exception:
+                        pass
+            # 播放器可能把倍速改回去，定期重申
+            if speed > 1.01:
+                speed_tick += 1
+                if abs(rate - speed) > 0.5:
+                    speed_rejections += 1
+                    self._apply_speed(speed, target_object)
+                    if speed_rejections >= 2:
+                        force_course_1x(course)
+                        speed = 1.0
+                        emit_log(
+                            "WARN", MODULE,
+                            f"播放器持续重置为 {rate:g}x，停止强设倍速；"
+                            "当前及该课程后续视频改 1x",
+                            self.account_id,
+                        )
+                else:
+                    speed_rejections = 0
+                if speed > 1.01 and speed_tick % 3 == 0:
+                    self._apply_speed(speed, target_object)
+            if ended or cur >= target:
+                emit_log("INFO", MODULE,
+                         f"观看进度 {cur:.0f}/{dur:.0f}s（≥{WATCH_RATIO:.0%}），"
+                         "页面播放完成，等待服务端确认",
+                         self.account_id)
+                return True
+            if cur <= last + 0.05:
+                stall += 1
+                if stall % 6 == 0:      # 卡住就再点一次播放器
+                    if not self._click_video(target_object):
+                        try:
+                            cdp.evaluate(play_js)
+                        except Exception:
+                            pass
+                # 2x 时缓冲会短暂停顿，阈值给足（60 次 ≈ 2 分钟不动才放弃）
+                if stall >= 60:
+                    emit_log("WARN", MODULE, f"播放停滞在 {cur:.0f}s，放弃该任务点",
+                             self.account_id)
+                    return False
+            else:
+                stall = 0
+                last = cur
+        emit_log("WARN", MODULE, "等待观看时长超时", self.account_id)
+        return False
+
+    def _emit(self, course: dict, task: dict, cur: float, dur: float) -> None:
+        bus_payload = {
+            "account_id": self.account_id,
+            "course_ref": course.get("id"),
+            "course_name": course.get("name", ""),
+            "chapter": task.get("chapter_name", "") or "",
+            "title": task.get("title", ""),
+            "task_type": task.get("task_type"),
+            "state": "playing",
+            "current_time": cur,
+            "duration": dur,
+            "media_count": 1,
+            "task_id": task.get("id"),
+        }
+        from ..core.bus import bus
+
+        bus.emit(EV_TASK, bus_payload)
+
+
+_runners: dict[str, CdpPlaybackRunner] = {}
+_runners_lock = threading.Lock()
+
+
+def runner_for(session) -> CdpPlaybackRunner:
+    key = getattr(session, "uid", "") or str(getattr(session, "account_id", ""))
+    with _runners_lock:
+        runner = _runners.get(key)
+        if runner is None:
+            runner = CdpPlaybackRunner(session)
+            _runners[key] = runner
+        return runner
+
+
+def close_for(uid: str) -> None:
+    """按 uid 关闭并移除缓存 runner（重新登录/会话更新后由调用方触发）。
+
+    runner_for 按 uid 永久缓存且 ensure() 只在重建时重灌 Cookie，
+    不主动作废的话，重新登录后页面任务会一直用旧 Cookie 跑到进程结束。
+    """
+    key = str(uid or "")
+    with _runners_lock:
+        stale = [k for k, r in _runners.items()
+                 if k == key or getattr(r, "uid", "") == key]
+        runners = [_runners.pop(k, None) for k in stale]
+    for r in runners:
+        if r is not None:
+            try:
+                r.shutdown()
+            except Exception:
+                pass
+
+
+def cdp_executor_factory(session, gate=None):
+    """给 Scheduler 用：返回 ``(course, task) -> bool``。"""
+
+    def _executor(course: dict, task: dict) -> bool:
+        runner = runner_for(session)
+        enc = ""
+        try:
+            enc = session.api.get_chapter_enc(
+                course.get("course_id", ""), course.get("clazz_id", ""),
+                task.get("knowledge_id") or "")
+        except Exception as exc:
+            emit_log("WARN", MODULE, f"取章节 enc 失败：{exc}", getattr(session, "account_id", None))
+        should_stop = (lambda: gate.stopped) if gate is not None else None
+        return runner.run_task(course, task, enc, should_stop=should_stop)
+
+    return _executor
+
+
+def close_all() -> None:
+    with _runners_lock:
+        runners = list(_runners.values())
+        _runners.clear()
+    for r in runners:
+        r.shutdown()
+
+

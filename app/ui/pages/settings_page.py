@@ -1,0 +1,635 @@
+# -*- coding: utf-8 -*-
+"""配置中心：按运行、视频、答题和同步四个场景分组。"""
+
+from __future__ import annotations
+
+import json
+
+from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import QSignalBlocker
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ...constants import DEFAULT_CONFIG
+from ...core.bus import emit_log
+from ...core.repo import ConfigRepo
+
+
+class SettingsPage(QWidget):
+    #: 配置保存成功后发出；主窗口据此重启用停保活定时器等。
+    saved = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._widgets: dict[str, QWidget] = {}
+        self._daxue_dialog = None
+        self._build()
+        self.load()
+
+    # ---------------------------------------------------------- 布局
+    def _build(self) -> None:
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(26, 20, 26, 18)
+        outer.setSpacing(16)
+
+        header = QHBoxLayout()
+        header.setSpacing(16)
+
+        heading = QVBoxLayout()
+        heading.setSpacing(3)
+        title = QLabel("配置中心")
+        title.setObjectName("pageTitle")
+        subtitle = QLabel("开关勾选后立即保存，其他参数点击“保存配置”后生效；新值在下一轮任务开始时读取。")
+        subtitle.setObjectName("pageSubtitle")
+        heading.addWidget(title)
+        heading.addWidget(subtitle)
+        header.addLayout(heading, 1)
+
+        self.btn_reload = QPushButton("恢复已保存")
+        self.btn_reload.setObjectName("ghost")
+        self.btn_reload.clicked.connect(self.load)
+        self.btn_tray = QPushButton("托盘显示设置")
+        self.btn_tray.setObjectName("ghost")
+        self.btn_tray.setToolTip("打开 Windows 任务栏设置，将 CxStudy 图标设为始终显示")
+        self.btn_tray.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl("ms-settings:taskbar")))
+        self.btn_save = QPushButton("保存配置")
+        self.btn_save.setObjectName("primary")
+        self.btn_save.clicked.connect(self.save)
+        header.addWidget(self.btn_reload, 0, Qt.AlignBottom)
+        header.addWidget(self.btn_tray, 0, Qt.AlignBottom)
+        header.addWidget(self.btn_save, 0, Qt.AlignBottom)
+        outer.addLayout(header)
+
+        scroll = QScrollArea()
+        scroll.setObjectName("settingsScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.viewport().setAutoFillBackground(False)
+
+        content = QWidget()
+        grid = QGridLayout(content)
+        grid.setContentsMargins(0, 2, 8, 16)
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(16)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+
+        runtime, runtime_body = self._card(
+            "运行控制",
+            "控制账号并发、失败重试与会话保活。",
+        )
+        self._add_setting(
+            runtime_body, "最大并发账号", "不同账号可并行，同一账号始终串行。",
+            self._spin("study.max_concurrency", 1, 8),
+        )
+        self._add_setting(
+            runtime_body, "任务重试次数", "单个任务失败后的额外重试次数。",
+            self._spin("study.retry_times", 0, 10),
+        )
+        self._add_setting(
+            runtime_body, "熔断阈值", "连续失败达到次数后暂停该账号。",
+            self._spin("study.fuse_failures", 1, 20),
+        )
+        self._add_setting(
+            runtime_body, "会话保活", "按固定间隔校验 Cookie 是否有效。",
+            self._check("runtime.keep_alive", "开启"),
+        )
+        self._add_setting(
+            runtime_body, "保活间隔", "建议保持 10 分钟以上。",
+            self._spin("runtime.keep_alive_interval", 60, 3600),
+            last=True,
+        )
+
+        media, media_body = self._card(
+            "视频与媒体",
+            "HTTP 秒刷、页面倍速播放和失败回退分别控制，可自由组合。",
+        )
+        self.speed_mode = self._check("study.speed_mode", "启用秒刷")
+        self.speed_mode.setToolTip(
+            "按学习通签名规则直接发送媒体进度。\n"
+            "若账号触发验证码，服务端可能拒绝上报，需要先完成一次人工验证。"
+        )
+        self._add_setting(
+            media_body, "HTTP 秒刷", "只直接发送进度；不会自动打开播放器。",
+            self.speed_mode,
+        )
+
+        self.page_speed_mode = self._check(
+            "study.page_speed_mode", "启用页面倍速播放")
+        self.page_speed_mode.setToolTip(
+            "仅控制真实播放器是否使用倍速；关闭后按 1× 播放。")
+        self._add_setting(
+            media_body, "页面倍速播放", "与 HTTP 秒刷独立，可只开其中一种或同时开启。",
+            self.page_speed_mode,
+        )
+
+        self.speed_combo = QComboBox()
+        for label, value in (
+            ("1× 正常", "1"), ("1.5×", "1.5"), ("2× 稳妥", "2"),
+            ("4× 极速", "4"),
+        ):
+            self.speed_combo.addItem(label, value)
+        self.speed_combo.setToolTip("启用页面倍速播放时使用的播放速度（不支持时自动降级重试）。")
+        self._widgets["study.video_speed"] = self.speed_combo
+        self._add_setting(
+            media_body, "页面播放倍速", "倍速过高时容易受 CDN 带宽与缓冲限制。",
+            self.speed_combo,
+        )
+        self.speed_fallback = self._check(
+            "study.speed_fallback_page", "秒刷未通过后回退页面")
+        self.speed_fallback.setToolTip(
+            "建议开启。HTTP 未确认时交给真实播放器处理；关闭后该视频会直接跳过。")
+        self._add_setting(
+            media_body, "秒刷失败回退",
+            "默认开启，避免服务端拒绝单包后整批视频被跳过。",
+            self.speed_fallback,
+        )
+        self._add_setting(
+            media_body, "上报间隔", "仅影响旧 API 媒体上报路径。",
+            self._double("study.video_interval", 5, 300, 1, suffix=" 秒"),
+        )
+        self._add_setting(
+            media_body, "随机浮动", "为请求节奏增加少量随机抖动。",
+            self._double("study.jitter_ratio", 0, 0.6, 2, suffix=" 比例"),
+        )
+        self._add_setting(
+            media_body, "完成后二次校验", "课程结束后回查服务端完成字段。",
+            self._check("study.verify_on_complete", "开启"),
+            last=True,
+        )
+
+        answer, answer_body = self._card(
+            "答题与提交",
+            "本地题库、通用在线接口和 AI 独立开关，固定按"
+            " 本地题库 → 在线接口 → AI 执行；大学搜题酱在下方单独配置。",
+        )
+        self.use_local = self._check("answer.use_local", "开启")
+        self.use_local.setToolTip(
+            "开启后查询本地题库；AI 答过的题会自动写入，后续同题免费。")
+        self._add_setting(
+            answer_body, "使用本地题库",
+            "关闭后完全不读取本地题库。建议保持开启。",
+            self.use_local,
+        )
+        self.use_online = self._check("answer.use_online", "开启")
+        self.use_online.setToolTip(
+            "开启后查询“题库与搜题”页配置的通用在线接口，"
+            "不包含下方独立的大学搜题酱。")
+        self._add_setting(
+            answer_body, "使用在线接口",
+            "只控制通用在线接口；大学搜题酱由下方独立开关控制。",
+            self.use_online,
+        )
+        self.use_ai = self._check("answer.use_ai", "开启")
+        self.use_ai.setToolTip(
+            "开启后在本地和在线来源都未命中时调用 DeepSeek；关闭后不会产生 AI 费用。")
+        self._add_setting(
+            answer_body, "使用 AI 答题",
+            "关闭后即使配置了 API Key 也不会调用 AI。",
+            self.use_ai,
+        )
+        self.ai_model_edit = self._line(
+            "answer.ai_model", DEFAULT_CONFIG["answer.ai_model"])
+        self._add_setting(
+            answer_body, "AI 模型", "默认使用响应更快的 deepseek-flash。",
+            self.ai_model_edit,
+        )
+        self.ai_key_container = self._secret_line("answer.ai_key")
+        self._add_setting(
+            answer_body, "DeepSeek API Key",
+            "仅在本机使用，并以 AES-GCM 加密保存在配置数据库中。",
+            self.ai_key_container,
+        )
+        self.use_ai.toggled.connect(self._sync_ai_controls)
+        self._add_setting(
+            answer_body, "题库命中阈值", "越高越保守；0.86 适合大多数同义题干。",
+            self._double("answer.bank_threshold", 0.5, 1.0, 2),
+        )
+        self._add_setting(
+            answer_body, "每题最短等待", "控制答题节奏，避免连续提交。",
+            self._double("answer.min_delay", 1, 120, 1, suffix=" 秒"),
+        )
+        self._add_setting(
+            answer_body, "每题最长等待", "必须不小于最短等待。",
+            self._double("answer.max_delay", 2, 300, 1, suffix=" 秒"),
+        )
+        self._add_setting(
+            answer_body, "在线搜题超时", "未配置在线接口时不会发起请求。",
+            self._double("answer.online_timeout", 3, 60, 0, suffix=" 秒"),
+        )
+        self._add_setting(
+            answer_body, "自动提交测验", "关闭时只求解，不提交整卷。",
+            self._check("answer.auto_submit", "开启"),
+            last=True,
+        )
+
+        daxue, daxue_body = self._card(
+            "大学搜题酱",
+            "独立登录态与在线搜题优先接口；扫码 Cookie 使用 AES-GCM 加密保存。",
+        )
+        self.use_daxue = self._check("answer.use_daxuesoutijiang", "启用")
+        self._add_setting(
+            daxue_body, "启用大学搜题酱",
+            "开启后仍受服务端每日额度限制；关闭后不会向该接口发请求。",
+            self.use_daxue,
+        )
+        daxue_controls = QWidget()
+        daxue_row = QHBoxLayout(daxue_controls)
+        daxue_row.setContentsMargins(0, 0, 0, 0)
+        daxue_row.setSpacing(10)
+        self.daxue_status = QLabel("未登录")
+        self.daxue_status.setObjectName("infoBanner")
+        self.daxue_status.setWordWrap(True)
+        self.btn_daxue_login = QPushButton("内置扫码登录")
+        self.btn_daxue_login.setObjectName("primary")
+        self.btn_daxue_login.clicked.connect(self._daxue_login)
+        self.btn_daxue_logout = QPushButton("退出登录")
+        self.btn_daxue_logout.setObjectName("ghost")
+        self.btn_daxue_logout.clicked.connect(self._daxue_logout)
+        self.use_daxue.toggled.connect(self._refresh_daxue_status)
+        daxue_row.addWidget(self.daxue_status, 1)
+        daxue_row.addWidget(self.btn_daxue_login)
+        daxue_row.addWidget(self.btn_daxue_logout)
+        self._add_wide_setting(
+            daxue_body, "登录状态",
+            "使用大学搜题酱 App 扫码。登录只提高该账号可用额度，不保证无限。",
+            daxue_controls,
+        )
+
+        sync, sync_body = self._card(
+            "同步与浏览器",
+            "控制课程列表过滤与页面请求身份。",
+        )
+        self._add_setting(
+            sync_body, "隐藏已结束课程", "仅显示服务端标记为进行中的课程。",
+            self._check("sync.filter_finished", "开启"),
+        )
+        self._add_wide_setting(
+            sync_body, "浏览器 User-Agent",
+            "页面模式和 API 请求共用该身份；修改后建议重新登录一次。",
+            self._line("browser.ua", DEFAULT_CONFIG["browser.ua"]),
+        )
+        self._add_setting(
+            sync_body, "配置生效时机", "并发数在下次提交时读取，其余参数在任务开始时读取。",
+            QLabel("自动"),
+            last=True,
+        )
+
+        grid.addWidget(runtime, 0, 0)
+        grid.addWidget(media, 0, 1)
+        grid.addWidget(answer, 1, 0)
+        grid.addWidget(sync, 1, 1)
+        grid.addWidget(daxue, 2, 0, 1, 2)
+
+        self.hint = QLabel("当前展示的是本地数据库中的已保存配置。")
+        self.hint.setObjectName("infoBanner")
+        self.hint.setWordWrap(True)
+        grid.addWidget(self.hint, 3, 0, 1, 2)
+
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
+
+    def _card(self, title: str, subtitle: str) -> tuple[QFrame, QVBoxLayout]:
+        card = QFrame()
+        card.setObjectName("sectionCard")
+        card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+        card.setMinimumWidth(390)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(18, 16, 18, 10)
+        layout.setSpacing(0)
+
+        title_label = QLabel(title)
+        title_label.setObjectName("cardTitle")
+        subtitle_label = QLabel(subtitle)
+        subtitle_label.setObjectName("cardSubtitle")
+        subtitle_label.setWordWrap(True)
+        layout.addWidget(title_label)
+        layout.addSpacing(3)
+        layout.addWidget(subtitle_label)
+        layout.addSpacing(10)
+
+        # 让调用方直接向卡片 body 添加设置行。
+        body = QVBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        layout.addLayout(body)
+        return card, body
+
+    def _add_setting(self, body: QVBoxLayout, title: str, desc: str,
+                     control: QWidget, last: bool = False) -> None:
+        row = QFrame()
+        row.setObjectName("settingRow")
+        row.setMinimumHeight(62)
+        if last:
+            row.setStyleSheet("QFrame#settingRow { border-bottom: none; }")
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 8, 0, 8)
+        layout.setSpacing(14)
+
+        labels = QVBoxLayout()
+        labels.setSpacing(2)
+        label = QLabel(title)
+        label.setObjectName("settingLabel")
+        detail = QLabel(desc)
+        detail.setObjectName("settingDesc")
+        detail.setWordWrap(True)
+        labels.addWidget(label)
+        labels.addWidget(detail)
+        layout.addLayout(labels, 1)
+
+        control.setMinimumWidth(164)
+        control.setMaximumWidth(220)
+        if isinstance(control, QCheckBox):
+            control.setMinimumWidth(80)
+        layout.addWidget(control, 0, Qt.AlignRight | Qt.AlignVCenter)
+        body.addWidget(row)
+
+    def _add_wide_setting(self, body: QVBoxLayout, title: str, desc: str,
+                          control: QWidget) -> None:
+        row = QFrame()
+        row.setObjectName("settingRow")
+        layout = QVBoxLayout(row)
+        layout.setContentsMargins(0, 10, 0, 12)
+        layout.setSpacing(5)
+        label = QLabel(title)
+        label.setObjectName("settingLabel")
+        detail = QLabel(desc)
+        detail.setObjectName("settingDesc")
+        detail.setWordWrap(True)
+        layout.addWidget(label)
+        layout.addWidget(detail)
+        layout.addSpacing(3)
+        layout.addWidget(control)
+        body.addWidget(row)
+
+    # ---------------------------------------------------------- 控件工厂
+    def _spin(self, key: str, lo: int, hi: int) -> QSpinBox:
+        widget = QSpinBox()
+        widget.setRange(lo, hi)
+        self._widgets[key] = widget
+        return widget
+
+    def _double(self, key: str, lo: float, hi: float, decimals: int,
+                suffix: str = "") -> QDoubleSpinBox:
+        widget = QDoubleSpinBox()
+        widget.setRange(lo, hi)
+        widget.setDecimals(decimals)
+        widget.setSingleStep(0.1 if decimals else 1)
+        widget.setSuffix(suffix)
+        self._widgets[key] = widget
+        return widget
+
+    def _check(self, key: str, text: str = "") -> QCheckBox:
+        widget = QCheckBox(text)
+        self._widgets[key] = widget
+        # 开关类勾选**立即写配置生效**（不必点保存）——否则勾选只改界面、
+        # 没落库，用户以为开了其实没生效（实测：勾了「使用 AI 答题」却没进答题链、
+        # 关了大学搜题却还在跑）。
+        widget.toggled.connect(
+            lambda checked, k=key, w=widget: self._persist_toggle(k, checked, w))
+        return widget
+
+    _ANSWER_SWITCHES = (
+        "answer.use_local",
+        "answer.use_online",
+        "answer.use_ai",
+        "answer.use_daxuesoutijiang",
+    )
+
+    def _persist_toggle(self, key: str, checked: bool, widget: QCheckBox) -> None:
+        """Persist switches immediately without allowing an invalid all-off state."""
+        if key in self._ANSWER_SWITCHES and not checked:
+            controls = [
+                self._widgets.get(name)
+                for name in self._ANSWER_SWITCHES
+                if name != key
+            ]
+            if not any(
+                    isinstance(control, QCheckBox) and control.isChecked()
+                    for control in controls):
+                blocker = QSignalBlocker(widget)
+                widget.setChecked(True)
+                del blocker
+                emit_log("WARN", "config",
+                         "至少需要保留一个答题来源，本次关闭操作已撤销")
+                return
+        ConfigRepo.set(key, "1" if checked else "0")
+
+    def _line(self, key: str, value: str = "") -> QLineEdit:
+        widget = QLineEdit(value)
+        widget.setClearButtonEnabled(True)
+        self._widgets[key] = widget
+        return widget
+
+    def _secret_line(self, key: str) -> QWidget:
+        container = QWidget()
+        layout = QHBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+        line = QLineEdit()
+        line.setEchoMode(QLineEdit.Password)
+        line.setClearButtonEnabled(True)
+        line.setPlaceholderText("粘贴 API Key")
+        show = QCheckBox("显示")
+        show.toggled.connect(
+            lambda checked: line.setEchoMode(QLineEdit.Normal if checked else QLineEdit.Password)
+        )
+        layout.addWidget(line, 1)
+        layout.addWidget(show)
+        self._widgets[key] = line
+        return container
+
+    # ---------------------------------------------------------- 读写
+    @staticmethod
+    def _fallback_number(key: str, cast):
+        """脏配置回退默认值；默认值也解析不了就退 0，不让配置页构造炸掉。"""
+        raw = DEFAULT_CONFIG.get(key, "0") or "0"
+        try:
+            return cast(float(raw))
+        except (TypeError, ValueError, OverflowError):
+            return cast(0)
+
+    def load(self) -> None:
+        cfg = ConfigRepo.load_all()
+        for key, widget in self._widgets.items():
+            value = cfg.get(key, DEFAULT_CONFIG.get(key, ""))
+            if isinstance(widget, QSpinBox):
+                try:
+                    widget.setValue(int(float(value or 0)))
+                except (TypeError, ValueError, OverflowError):
+                    # 脏配置容错：解析失败回退默认值并记日志，
+                    # 不能让 SettingsPage 构造抛 ValueError 把主窗口带崩
+                    emit_log("WARN", "config",
+                             f"配置 {key}={value!r} 不是有效数字，已回退默认值")
+                    widget.setValue(self._fallback_number(key, int))
+            elif isinstance(widget, QDoubleSpinBox):
+                try:
+                    parsed = float(value or 0)
+                    if parsed != parsed or parsed in (float("inf"), float("-inf")):
+                        raise ValueError("非有限数值")
+                    widget.setValue(parsed)
+                except (TypeError, ValueError, OverflowError):
+                    emit_log("WARN", "config",
+                             f"配置 {key}={value!r} 不是有效数字，已回退默认值")
+                    widget.setValue(self._fallback_number(key, float))
+            elif isinstance(widget, QCheckBox):
+                widget.setChecked(str(value) in ("1", "true", "True"))
+            elif isinstance(widget, QComboBox):
+                data_index = widget.findData(str(value))
+                text_index = widget.findText(str(value))
+                if key == "study.video_speed" and data_index < 0:
+                    data_index = widget.findData("4")
+                widget.setCurrentIndex(data_index if data_index >= 0 else
+                                       text_index if text_index >= 0 else 0)
+            elif hasattr(widget, "setText"):
+                widget.setText(str(value))
+        if hasattr(self, "hint"):
+            self.hint.setText("已读取本地配置。开关即时保存，其他参数点击“保存配置”后写入。")
+        self._sync_ai_controls(self.use_ai.isChecked())
+        self._refresh_daxue_status()
+
+    def _sync_ai_controls(self, enabled: bool) -> None:
+        self.ai_model_edit.setEnabled(enabled)
+        # 只禁用 key 输入框；「显示」复选框保持可用——它只切明文/密文，
+        # 任何时候都该能点开查看已保存的 key（否则 AI 关闭时点「显示」毫无反应）。
+        self._widgets["answer.ai_key"].setEnabled(enabled)
+
+    def _load_daxue_accounts(self) -> list[dict]:
+        """读取大学搜题酱登录账号列表（兼容旧的单 dict 格式）。"""
+        raw_cookie = ConfigRepo.get("answer.daxuesoutijiang_cookie", "")
+        raw_name = ConfigRepo.get("answer.daxuesoutijiang_name", "")
+        cookies_list: list[dict] = []
+        if raw_cookie:
+            try:
+                parsed = json.loads(raw_cookie)
+                if isinstance(parsed, list):
+                    cookies_list = [c for c in parsed if isinstance(c, dict)]
+                elif isinstance(parsed, dict) and parsed:
+                    cookies_list = [parsed]
+            except (TypeError, ValueError):
+                pass
+        names: list[str] = []
+        if raw_name:
+            try:
+                pn = json.loads(raw_name)
+                names = [str(x) for x in pn] if isinstance(pn, list) else [str(raw_name)]
+            except (TypeError, ValueError):
+                names = [str(raw_name)]
+        return [{"cookies": ck, "name": names[i] if i < len(names) else ""}
+                for i, ck in enumerate(cookies_list)]
+
+    def _refresh_daxue_status(self, *_args) -> None:
+        enabled = self.use_daxue.isChecked()
+        accounts = self._load_daxue_accounts()
+        if not enabled:
+            self.daxue_status.setText("已停用")
+        elif accounts:
+            names = [a["name"] for a in accounts if a["name"]]
+            label = "、".join(names) if names else "已保存登录态"
+            prefix = f"已登录 {len(accounts)} 个账号" if len(accounts) > 1 else "已登录"
+            self.daxue_status.setText(f"{prefix}：{label}")
+        else:
+            self.daxue_status.setText("未登录，使用匿名额度")
+        self.btn_daxue_logout.setEnabled(bool(accounts))
+
+    def _daxue_login(self) -> None:
+        from ...browser.daxue_login_dialog import DaxueLoginDialog
+
+        dialog = DaxueLoginDialog(self)
+        dialog.logged_in.connect(self._on_daxue_login)
+        self._daxue_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            self._daxue_dialog = None
+
+    def _on_daxue_login(self, payload: dict) -> None:
+        cookies = payload.get("cookies") or {}
+        name = str(payload.get("name") or payload.get("uid") or "")
+        # 追加为多账号（不覆盖旧账号）：某账号次数用完会自动切下一个接着答
+        accounts = self._load_daxue_accounts()
+        if cookies and cookies not in [a["cookies"] for a in accounts]:
+            accounts.append({"cookies": cookies, "name": name})
+        # 只保存登录态（cookie/账号），**不强制改「启用」开关**——
+        # 否则用户关闭大学搜题后一登录（加账号）就被强制重新打开（用户实测 bug）。
+        # 启用与否一律由「启用」开关决定。
+        ConfigRepo.set_many({
+            "answer.daxuesoutijiang_cookie": json.dumps(
+                [a["cookies"] for a in accounts], ensure_ascii=False),
+            "answer.daxuesoutijiang_name": json.dumps(
+                [a["name"] for a in accounts], ensure_ascii=False),
+        })
+        self._refresh_daxue_status()
+        emit_log("INFO", "config",
+                 f"大学搜题酱登录态已保存（共 {len(accounts)} 个账号）")
+
+    def _daxue_logout(self) -> None:
+        if QMessageBox.question(
+                self, "退出大学搜题酱",
+                "清除本机保存的全部大学搜题酱登录态并停用该接口？"
+        ) != QMessageBox.Yes:
+            return
+        ConfigRepo.set_many({
+            "answer.daxuesoutijiang_cookie": "",
+            "answer.daxuesoutijiang_name": "",
+            "answer.use_daxuesoutijiang": "0",
+        })
+        self.use_daxue.setChecked(False)
+        self._refresh_daxue_status()
+        emit_log("INFO", "config", "大学搜题酱登录态已清除")
+
+    def save(self) -> None:
+        values: dict[str, str] = {}
+        for key, widget in self._widgets.items():
+            if isinstance(widget, QSpinBox):
+                values[key] = str(widget.value())
+            elif isinstance(widget, QDoubleSpinBox):
+                values[key] = f"{widget.value():g}"
+            elif isinstance(widget, QCheckBox):
+                values[key] = "1" if widget.isChecked() else "0"
+            elif isinstance(widget, QComboBox):
+                data = widget.currentData()
+                values[key] = str(data) if data is not None else widget.currentText()
+            else:
+                values[key] = widget.text().strip()
+        if float(values.get("answer.min_delay", "3")) > float(values.get("answer.max_delay", "10")):
+            QMessageBox.warning(self, "参数不合法", "每题最短等待不能大于最长等待。")
+            return
+        if not any(values.get(key) == "1" for key in (
+                "answer.use_local", "answer.use_online", "answer.use_ai",
+                "answer.use_daxuesoutijiang")):
+            QMessageBox.warning(
+                self, "答题来源未启用",
+                "本地题库、通用在线接口、AI 和大学搜题酱"
+                "至少需要开启一个。")
+            return
+        try:
+            ConfigRepo.set_many(values)
+        except Exception as exc:
+            # 保存失败必须显式提示：以前只有笼统“程序异常”弹窗，
+            # 提示条还显示旧状态，用户以为已保存。
+            emit_log("ERROR", "config", f"配置保存失败：{exc}")
+            QMessageBox.critical(self, "保存失败",
+                                 f"配置写入数据库失败：{str(exc)[:120]}")
+            return
+        self._refresh_daxue_status()
+        emit_log("INFO", "config", "配置已保存")
+        self.hint.setText("配置已保存。并发数在下次提交任务时生效，其余参数在下一轮任务开始时生效。")
+        self.saved.emit()

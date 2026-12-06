@@ -1,0 +1,52 @@
+# ============================================================
+# CxStudy 开源发布 .gitignore
+# ⚠️ 下面「运行数据」区域的任何文件都含账号数据库/加密密钥/浏览器
+# 登录态/个人日志，绝对不能进 GitHub。git add . 前先 git status 检查。
+# ============================================================
+
+# ---------- 运行数据（账号/密钥/登录态/日志）----------
+data/
+dist/
+dist_trayfix/
+_verify/
+build/
+build-dir/
+_player2/
+_review_shots/
+_smoke_*/
+_shots/
+.workbuddy/
+
+# ---------- 随包浏览器运行时（约百 MB，用 tools/fetch_browser_runtime.ps1 获取）----------
+vendor/
+
+# ---------- 敏感/临时文件（双保险，即使被挪出目录也拦住）----------
+secret.key
+*.db
+*.db-shm
+*.db-wal
+cxstudy.lock
+*.key
+
+# ---------- 构建与运行产物 ----------
+__pycache__/
+*.pyc
+.pytest_cache/
+.coverage
+htmlcov/
+debug.log
+@AutomationLog.txt
+smoke_report.json
+smoke_trace.txt
+smoke_exe.png
+test_url_report.json
+_marg_dump.json
+_v*.png
+*.spec.bak
+release/
+
+# ---------- 编辑器/系统 ----------
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini

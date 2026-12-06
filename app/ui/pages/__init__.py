@@ -1,0 +1,14 @@
+# -*- coding: utf-8 -*-
+"""pages 子包。"""
+
+from .account_page import AccountPage  # noqa: F401
+from .bank_page import BankPage  # noqa: F401
+from .course_page import CoursePage  # noqa: F401
+from .history_page import HistoryPage  # noqa: F401
+from .monitor_page import MonitorPage  # noqa: F401
+from .settings_page import SettingsPage  # noqa: F401
+
+__all__ = [
+    "AccountPage", "BankPage", "CoursePage", "HistoryPage", "MonitorPage",
+    "SettingsPage",
+]

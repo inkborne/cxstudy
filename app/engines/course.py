@@ -1,0 +1,299 @@
+# -*- coding: utf-8 -*-
+"""课程同步：课程列表 → 章节树 → 任务点落库。
+
+性能要点（实测）
+- 单请求 RTT 1~2 秒是主要成本：串行抓 64 章要 165 秒；
+- 所以章节抓取用**线程池并发**（默认 4），但 SQLite 写入全部集中在调用线程，
+  避免多线程写库触发 database is locked；
+- 默认**增量**：已有任务点的章节直接跳过，二次同步 1~2 秒完成。
+"""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+from ..constants import DESKTOP_UA, TaskType
+from ..core import db
+from ..core.http import HttpClient
+from ..core.bus import EV_COURSE, EV_PROGRESS, EV_SYNC, bus, emit_log
+from ..core.repo import ChapterRepo, ConfigRepo, CourseRepo, TaskRepo
+from .account import AccountSession
+from .chaoxing_api import ChaoxingAPI
+
+MODULE = "course"
+
+
+class CourseSync:
+    def __init__(self, session: AccountSession):
+        self.session = session
+        self.api: ChaoxingAPI = session.api
+
+    # ---------------------------------------------------------- 课程列表
+    def sync_courses(self, include_finished: bool = False) -> list[dict]:
+        raw = self.api.get_course_list()
+        hide_finished = (
+            not include_finished
+            and ConfigRepo.get("sync.filter_finished", "1") == "1"
+        )
+        result = []
+        for c in raw:
+            if hide_finished and c.get("status") in ("finished", "not_started"):
+                continue
+            ref = CourseRepo.upsert(
+                account_id=self.session.account_id,
+                course_id=c["course_id"], clazz_id=c["clazz_id"],
+                name=c["name"], cpi=c.get("cpi", ""), teacher=c.get("teacher", ""),
+                status=c.get("status", "running"), raw=c.get("raw", {}),
+            )
+            c["course_ref"] = ref
+            result.append(c)
+        emit_log("INFO", MODULE, f"同步课程 {len(result)} 门", self.session.account_id)
+        bus.emit(EV_COURSE, {"account_id": self.session.account_id,
+                             "count": len(result), "courses": result})
+        return result
+
+    # ---------------------------------------------------------- 章节 + 任务点
+    def sync_course_detail(self, course_ref: int, limit_chapters: int = 0,
+                           force: bool = False) -> dict:
+        """同步章节与任务点。
+
+        ``force`` 保留用于调用方兼容；当前每次都会重新拉取选中课程的卡片，
+        但 ``TaskRepo.upsert`` 不覆盖本地 status/attempts。这样教师后加的
+        附件也能被发现。
+        """
+        course = CourseRepo.get(course_ref)
+        if not course:
+            return {"ok": False, "error": "course_not_found"}
+        chapters = self.api.get_chapter_tree(
+            course["course_id"], course["clazz_id"], course.get("cpi") or "",
+        )
+        if not chapters:
+            # 学习通对空课程返回 "暂无章节内容" 的页面 —— 不是解析失败，是课程本身没内容
+            emit_log("WARN", MODULE,
+                     f"课程「{course['name']}」暂无章节内容（教师未发布或课程已归档）",
+                     self.session.account_id)
+            CourseRepo.set_counts(course_ref, 0, 0, "empty")
+            return {"ok": False, "error": "暂无章节内容", "chapters": 0, "tasks": 0}
+
+        target = chapters[:limit_chapters] if limit_chapters else chapters
+
+        # 章节 id → 本地 chapter_ref
+        existing = {c["chapter_id"]: c["id"] for c in ChapterRepo.list_for_course(course_ref)}
+        # 先落章节（不含任务点），保证界面能看到结构。
+        # 存量章节也要 upsert：教师改名/重排后 name/idx 要跟着刷新
+        # （以前 existing 命中就跳过，改名的章节永远显示旧名字）。
+        to_fetch: list[dict] = []
+        for ch in target:
+            ch_ref = ChapterRepo.upsert(course_ref, ch["chapter_id"],
+                                        ch.get("knowledge_id", ""), ch["name"], ch["idx"])
+            existing[ch["chapter_id"]] = ch_ref
+            item = dict(ch)
+            item["_chapter_ref"] = ch_ref
+            to_fetch.append(item)
+
+        total_tasks = 0
+        if to_fetch:
+            workers = int(ConfigRepo.get("sync.concurrency", "4") or 4)
+            workers = max(1, min(8, workers))
+            emit_log("INFO", MODULE,
+                     f"课程「{course['name']}」开始刷新任务点：{len(to_fetch)} 章"
+                     f"（并发 {workers}）",
+                     self.session.account_id)
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = {pool.submit(self._fetch_tasks, course, ch): ch for ch in to_fetch}
+                done = 0
+                for future in as_completed(futures):
+                    ch = futures[future]
+                    done += 1
+                    try:
+                        fetched = future.result()
+                    except Exception as exc:
+                        emit_log("WARN", MODULE, f"章节抓取失败 {ch['name'][:20]}：{exc}",
+                                 self.session.account_id)
+                        fetched = {"ok": False, "tasks": [], "truncated": True}
+                    tasks = fetched.get("tasks") or []
+                    try:
+                        for task in tasks:
+                            TaskRepo.upsert(course_ref, ch["_chapter_ref"], task)
+                            total_tasks += 1
+                        # 服务端删掉的附件要跟着清掉：残留的 pending 任务会永远
+                        # 占着计数、每轮被保守入队重跑。只有抓取完整时才敢删，
+                        # 截断/失败的结果不能当全量。
+                        if fetched.get("ok") and not fetched.get("truncated"):
+                            keep = {t["task_key"] for t in tasks}
+                            removed = TaskRepo.delete_missing(
+                                course_ref, ch["_chapter_ref"], keep)
+                            if removed:
+                                emit_log("INFO", MODULE,
+                                         f"清理已删除附件残留 {removed} 条：{ch['name'][:20]}",
+                                         self.session.account_id)
+                    except Exception as exc:
+                        emit_log("WARN", MODULE,
+                                 f"任务点落库失败 {ch['name'][:20]}：{exc}",
+                                 self.session.account_id)
+                    bus.emit(EV_SYNC, {
+                        "account_id": self.session.account_id, "course_ref": course_ref,
+                        "course_name": course["name"], "current": done,
+                        "total": len(to_fetch), "chapter": ch["name"],
+                    })
+
+        counts = self._update_counts(course_ref, write=False)
+
+        # 服务端已删除的章节：级联清掉本地残留（含其任务），否则残留 pending
+        # 永远占计数、每轮被保守入队重跑。仅全量同步（未限制章节数）时执行。
+        if not limit_chapters:
+            try:
+                keep_chapters = {str(ch["chapter_id"]) for ch in chapters}
+                removed_ch = ChapterRepo.delete_missing(course_ref, keep_chapters)
+                removed_orphan = TaskRepo.delete_orphans(course_ref)
+                if removed_ch or removed_orphan:
+                    emit_log("INFO", MODULE,
+                             f"清理已删除章节 {removed_ch} 个、孤儿任务 {removed_orphan} 条",
+                             self.session.account_id)
+            except Exception as exc:
+                emit_log("WARN", MODULE, f"清理残留章节失败：{exc}", self.session.account_id)
+
+        # 以服务端数字覆盖本地统计：本地把任务标 done 不代表学习通认账
+        try:
+            server = self.api.get_server_progress(course["course_id"], course["clazz_id"])
+            if server.get("ok"):
+                local_done = counts["done"]
+                CourseRepo.set_counts(course_ref, server["total"], server["done"])
+                emit_log("INFO", MODULE,
+                         f"课程「{course['name']}」服务端进度：{server['done']}/{server['total']}"
+                         f"（本地标完成 {local_done} 个）",
+                         self.session.account_id)
+                # ⚠️ 不要按「总数差额」回滚任务点。
+                # server["done"] 统计的是**任务点**（章节按 video+doc+quiz 全完成才算 1 个），
+                # local_done 统计的是**任务条**（一个点可能对应好几条），两者单位不同、
+                # 天生对不上。按差额 ORDER BY id DESC 回滚会把刚刷完的视频退回去，
+                # 下一轮再刷一遍 → 死循环（实测「2.为什么要创新」被刷了 4 遍）。
+                # 真正的假完成只出在测验，交给 StudyEngine._precheck 处理。
+                if server["done"] < local_done:
+                    emit_log("INFO", MODULE,
+                             f"本地 {local_done} 条完成 vs 服务端 {server['done']} 个任务点："
+                             f"章节需视频+PPT+测验全部完成才计 1 点，差额属正常，不回滚",
+                             self.session.account_id)
+            else:
+                self._update_counts(course_ref, write=True)
+        except Exception as exc:
+            emit_log("WARN", MODULE, f"读取服务端进度失败：{exc}", self.session.account_id)
+            # 服务端不可达时才用本地任务条数兜底写入，口径注明是本地统计。
+            self._update_counts(course_ref, write=True)
+        bus.emit(EV_SYNC, {
+            "account_id": self.session.account_id, "course_ref": course_ref,
+            "course_name": course["name"], "current": len(to_fetch),
+            "total": len(to_fetch), "chapter": "", "finished": True,
+        })
+        emit_log("INFO", MODULE,
+                 f"课程「{course['name']}」同步完成：{len(target)} 章 / 刷新任务点 {total_tasks}",
+                 self.session.account_id)
+        return {"ok": True, "chapters": len(target), "tasks": total_tasks, "skipped": 0}
+
+    def _fetch_tasks(self, course: dict, chapter: dict) -> dict:
+        """在工作线程里跑：只做网络 IO，不碰数据库。
+
+        每个工作线程构造独立的 HttpClient（独立 requests.Session），避免多线程复用
+        同一个 Session —— requests 官方声明 Session 非线程安全，高并发下可能 cookie
+        jar 污染或连接错乱。Cookie 从账号会话复制，保证鉴权一致。
+
+        返回 ``{ok, tasks, truncated}``：truncated=True 表示结果不完整，
+        调用方不得据此做删除校对。
+        """
+        parent = self.session.api.client
+        client = HttpClient(
+            cookies=parent.cookies_dict(),
+            ua=parent.session.headers.get("User-Agent") or DESKTOP_UA,
+            retries=parent.retries,
+            jitter=parent.jitter,
+        )
+        thread_api = ChaoxingAPI(client)
+        try:
+            cards = thread_api.get_cards(
+                course["course_id"], course["clazz_id"],
+                chapter.get("knowledge_id") or chapter["chapter_id"],
+                num=0, cpi=course.get("cpi") or "",
+            )
+            if not cards.get("ok"):
+                return {"ok": False, "tasks": [], "truncated": True}
+            tasks = cards["tasks"]
+            for task in tasks:
+                # 视频/音频要补真实时长与 dtoken（cards 里不带）
+                if task["task_type"] in (TaskType.VIDEO.value, TaskType.AUDIO.value) \
+                        and not task.get("duration"):
+                    meta = thread_api.get_video_meta(
+                        task.get("object_id") or "",
+                        course_id=course["course_id"], clazz_id=course["clazz_id"],
+                    )
+                    if meta.get("duration"):
+                        task["duration"] = float(meta["duration"])
+                        task["extra"]["dtoken"] = meta.get("dtoken", "")
+                        task["extra"]["video_length"] = meta.get("length", 0)
+            return {"ok": True, "tasks": tasks,
+                    "truncated": bool(cards.get("truncated"))}
+        finally:
+            client.close()
+
+    def sync_all(self, include_finished: bool = False, force: bool = False) -> dict:
+        """全量同步（所有课程）。注意：34 门课可能要很久，UI 默认按需同步单门。"""
+        courses = self.sync_courses(include_finished=include_finished)
+        stat = {"courses": len(courses), "chapters": 0, "tasks": 0, "failed": []}
+        for c in courses:
+            try:
+                r = self.sync_course_detail(c["course_ref"], force=force)
+                if r.get("ok"):
+                    stat["chapters"] += r.get("chapters", 0)
+                    stat["tasks"] += r.get("tasks", 0)
+                elif r.get("error"):
+                    stat["failed"].append(f"{c['name']}: {r['error']}")
+            except Exception as exc:
+                stat["failed"].append(f"{c['name']}: {exc}")
+                emit_log("ERROR", MODULE, f"课程同步失败：{c['name']} - {exc}",
+                         self.session.account_id)
+        self._broadcast_progress()
+        emit_log("INFO", MODULE,
+                 f"账号同步结束：{stat['courses']} 课程 / {stat['tasks']} 任务点",
+                 self.session.account_id)
+        return stat
+
+    # ---------------------------------------------------------- 内部
+    def _update_counts(self, course_ref: int, write: bool = True) -> dict:
+        """本地任务条数统计。
+
+        ⚠️ 语义：total_points/done_points 的**权威口径是服务端任务点数**
+        （get_server_progress 覆盖写入）。这里的本地条数只是服务端不可达时的
+        兜底，所以默认只在调用方明确 fallback 时才落库，避免两种口径
+        轮流写把 UI 进度百分比搅得前后不一致。
+        """
+        counts = TaskRepo.counts(course_ref)
+        if write:
+            status = None
+            if counts["total"] and counts["done"] >= counts["total"]:
+                status = "finished"
+            CourseRepo.set_counts(course_ref, counts["total"], counts["done"], status)
+        return counts
+
+    def _broadcast_progress(self) -> None:
+        from .progress import progress_report
+
+        bus.emit(EV_PROGRESS, progress_report(self.session.account_id))
+
+
+def classify_task_type(name: str, type_field: str) -> str:
+    """附件类型 → TaskType，兼容学习通各种命名。"""
+    text = f"{name} {type_field}".lower()
+    if "视频" in text or "video" in text:
+        return TaskType.VIDEO.value
+    if "音频" in text or "audio" in text:
+        return TaskType.AUDIO.value
+    if "测验" in text or "quiz" in text:
+        return TaskType.QUIZ.value
+    if "作业" in text or "homework" in text:
+        return TaskType.HOMEWORK.value
+    if "ppt" in text or "课件" in text:
+        return TaskType.PPT.value
+    if "文档" in text or "doc" in text or "pdf" in text:
+        return TaskType.DOCUMENT.value
+    if "签到" in text or "sign" in text:
+        return TaskType.SIGNIN.value
+    return TaskType.UNKNOWN.value
