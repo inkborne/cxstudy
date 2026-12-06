@@ -3,7 +3,7 @@
 Windows 桌面端学习通课程管理工具，支持多账号调度、课程同步、媒体任务处理、
 进度追踪与本地题库。
 
-[![Latest Release](https://img.shields.io/github/v/release/inkborne/cxstudy?display_name=tag&label=release)](https://github.com/inkborne/cxstudy/releases/latest)
+[![Latest Release](https://img.shields.io/github/v/release/inkborne/cxstudy?display_name=tag&label=release&cache=139)](https://github.com/inkborne/cxstudy/releases/latest)
 [![Windows CI](https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml/badge.svg?branch=main)](https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml)
 [![License](https://img.shields.io/github/license/inkborne/cxstudy)](LICENSE)
 
