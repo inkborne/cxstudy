@@ -100,3 +100,38 @@ def test_stale_pyinstaller_directories_are_removed(tmp_path, monkeypatch):
     assert current.exists()
     assert unrelated.exists()
     assert not stale.exists()
+
+
+def test_full_disclaimer_resource_and_acceptance(tmp_path):
+    from app import paths
+    from app.core import db
+    from app.core.repo import ConfigRepo
+    from app.ui.disclaimer_dialog import (
+        DISCLAIMER_CONFIG_KEY,
+        DISCLAIMER_VERSION,
+        ensure_disclaimer_accepted,
+    )
+
+    text = paths.resource("DISCLAIMER.md").read_text(encoding="utf-8")
+    assert "学术诚信与教育合规" in text
+    assert "责任限制" in text
+    assert "English Notice" in text
+
+    db.close_current()
+    db.init_db(tmp_path / "disclaimer.db")
+    ConfigRepo.set(DISCLAIMER_CONFIG_KEY, DISCLAIMER_VERSION)
+    assert ensure_disclaimer_accepted() is True
+    db.close_current()
+
+
+def test_disclaimer_dialog_requires_explicit_checkbox():
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    from app.ui.disclaimer_dialog import DisclaimerDialog
+
+    dialog = DisclaimerDialog()
+    ok_button = dialog._buttons.button(QDialogButtonBox.Ok)
+    assert ok_button.isEnabled() is False
+    dialog.accept_check.setChecked(True)
+    assert ok_button.isEnabled() is True
+    dialog.close()

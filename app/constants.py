@@ -112,6 +112,7 @@ class AnswerSource(str, Enum):
 
 # ---------------------------------------------------------------- 默认配置
 DEFAULT_CONFIG: dict[str, str] = {
+    "legal.disclaimer_version": "",
     "study.max_concurrency": "3",          # 线程池并发数 2~5
     "study.speed_mode": "0",              # 1=秒刷（HTTP 直发上报，不开浏览器）
     "study.speed_fallback_page": "1",      # HTTP 未确认时回退真实播放器，避免可拖动视频被整批跳过

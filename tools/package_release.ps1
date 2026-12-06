@@ -29,7 +29,7 @@ if (-not ([System.IO.Path]::GetFullPath($Stage)).StartsWith($TempBase)) {
 try {
     New-Item -ItemType Directory -Path $Stage -Force | Out-Null
     Copy-Item -LiteralPath $Exe -Destination $Stage
-    foreach ($Name in @("README.md", "NOTICE", "THIRD_PARTY_NOTICES.md", "LICENSE", "LICENSE.md")) {
+    foreach ($Name in @("README.md", "DISCLAIMER.md", "NOTICE", "THIRD_PARTY_NOTICES.md", "LICENSE", "LICENSE.md")) {
         $File = Join-Path $Root $Name
         if (Test-Path -LiteralPath $File) {
             Copy-Item -LiteralPath $File -Destination $Stage

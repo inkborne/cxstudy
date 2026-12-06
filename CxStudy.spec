@@ -26,6 +26,7 @@ RT_DIR = os.environ.get("CX_RT") or None
 
 datas = [
     ("app/browser/js/ocs_bridge.js", "app/browser/js"),
+    ("DISCLAIMER.md", "."),
     ("app_icon_256.png", "."),
     # 自包含 Chrome headless shell：保留 H.264/AAC，无外置窗口，也不要求
     # 目标电脑安装 Edge/Chrome。仅在构建机存在该目录时打包。

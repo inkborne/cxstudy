@@ -336,6 +336,13 @@ def main() -> int:
     _install_excepthook()
     _trace("qapp ready")
 
+    if not SMOKE and not TEST_URL:
+        from app.ui.disclaimer_dialog import ensure_disclaimer_accepted
+
+        if not ensure_disclaimer_accepted():
+            _trace("disclaimer rejected")
+            return 2
+
     webengine = "skipped"
     if SMOKE:
         webengine = _probe_webengine(app)
