@@ -37,7 +37,7 @@ from .workers import run_async
 class AddAccountDialog(QDialog):
     account_added = Signal(int)
 
-    def __init__(self, profiles, parent=None):
+    def __init__(self, profiles, parent=None, default_tab: int = 0):
         super().__init__(parent)
         self.setAttribute(Qt.WA_DeleteOnClose, True)  # 用完即销毁，不残留隐藏对话框
         self.profiles = profiles
@@ -46,6 +46,9 @@ class AddAccountDialog(QDialog):
         self._browser_dialog: LoginDialog | None = None
         self._busy = False
         self._build()
+        # default_tab=1 时默认展示「内置浏览器（扫码/滑块）」，用于扫码登录账号的重登
+        if default_tab:
+            self.tabs.setCurrentIndex(default_tab)
 
     # ---------------------------------------------------------- 布局
     def _build(self) -> None:

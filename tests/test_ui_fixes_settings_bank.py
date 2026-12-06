@@ -125,10 +125,9 @@ def test_bank_import_skips_bad_rows(tmp_path, monkeypatch):
 
 
 def test_bank_export_reports_permission_error(tmp_path, monkeypatch):
-    """导出写文件失败（PermissionError/OSError）给用户提示，不裸抛。"""
+    """导出取数据失败给用户提示，不裸抛。"""
     db.close_current()
     db.init_db(tmp_path / "ui_fix_bank_export.db")
-    BankRepo.add("single", "题干", "题干", ["甲"], "A", "import")
 
     _qapp()
     from app.ui.pages import bank_page as module  # noqa: PLC0415
@@ -136,14 +135,11 @@ def test_bank_export_reports_permission_error(tmp_path, monkeypatch):
     FakeMessageBox.infos = []
     FakeMessageBox.warnings = []
 
-    # 父路径是一个文件 → 打开必失败（OSError 子类）
-    blocker = tmp_path / "blocker.txt"
-    blocker.write_text("x", encoding="utf-8")
-    bad_path = str(blocker / "out.csv")
+    def boom():
+        raise PermissionError("denied")
 
     monkeypatch.setattr(module, "QMessageBox", FakeMessageBox)
-    FakeFileDialog.save_path = bad_path
-    monkeypatch.setattr(module, "QFileDialog", FakeFileDialog)
+    monkeypatch.setattr(module.BankRepo, "export_rows", boom)
 
     page = module.BankPage()
     page.export_file()   # 不抛异常即通过

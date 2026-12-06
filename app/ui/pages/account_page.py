@@ -110,7 +110,7 @@ class AccountPage(QWidget):
         # 固定列宽：ResizeToContents 会在每次 refresh 后按内容重算，
         # 备注/UID 变长时整表宽度抖动。操作列要放「选择」「编辑备注」两个按钮，
         # 宽度不足会把按钮挤扁、文字裁成方框（看着像乱码），给足 160px。
-        for i, w in ((1, 130), (2, 80), (3, 84), (4, 130), (5, 220)):
+        for i, w in ((1, 130), (2, 80), (3, 84), (4, 130), (5, 260)):
             header.setSectionResizeMode(i, QHeaderView.Fixed)
             header.resizeSection(i, w)
         self.table.itemSelectionChanged.connect(self._on_select)
@@ -147,6 +147,15 @@ class AccountPage(QWidget):
             op_layout = QHBoxLayout(ops)
             op_layout.setContentsMargins(2, 0, 2, 0)
             op_layout.setSpacing(4)
+            # 会话失效的账号：行内加「重登」按钮（打开登录框重新登录）
+            if state != AccountState.ONLINE.value:
+                btn_relogin = QPushButton("重登")
+                btn_relogin.setObjectName("primary")
+                btn_relogin.setMinimumWidth(btn_relogin.sizeHint().width())
+                btn_relogin.setToolTip("会话已失效，重新登录该账号")
+                btn_relogin.clicked.connect(
+                    lambda _c=False, a=acc["id"]: self._relogin(a))
+                op_layout.addWidget(btn_relogin)
             btn_select = QPushButton("选择")
             btn_select.setObjectName("ghost")
             btn_select.setMinimumWidth(btn_select.sizeHint().width())
@@ -214,10 +223,41 @@ class AccountPage(QWidget):
         self.accounts_changed.emit()
 
     # ---------------------------------------------------------- 动作
-    def add_account(self) -> None:
-        dlg = AddAccountDialog(self.profiles, self)
+    def add_account(self, default_tab: int = 0) -> None:
+        dlg = AddAccountDialog(self.profiles, self, default_tab=default_tab)
         dlg.account_added.connect(self._on_account_added)
         dlg.exec()
+
+    def _relogin(self, account_id: int) -> None:
+        """重登：密码登录的用存好的账号密码自动登；扫码的打开登录框默认扫码。"""
+        acc = AccountRepo.get(int(account_id))
+        if not acc:
+            return
+        extra = acc.get("extra") or {}
+        if extra.get("pwd_enc"):
+            who = extra.get("name") or acc.get("uid") or ""
+            self.tip.setText(f"正在自动重登 {who}…")
+            run_async(
+                lambda: account_manager.relogin(int(account_id)),
+                on_done=self._after_relogin,
+                on_error=lambda msg: self.tip.setText(f"重登失败：{msg}"),
+            )
+        else:
+            # 扫码登录的没存密码，打开登录框默认扫码 tab
+            self.add_account(default_tab=1)
+
+    def _after_relogin(self, result: dict) -> None:
+        result = result or {}
+        if result.get("ok"):
+            self.tip.setText("重登成功")
+            self.refresh()
+            self.accounts_changed.emit()
+        else:
+            msg = result.get("message") or result.get("reason") or "未知错误"
+            self.tip.setText(f"重登失败：{msg}")
+            QMessageBox.warning(
+                self, "重登失败",
+                f"自动重登失败：{msg}\n可点「重登」重新用登录框登录。")
 
     def _on_account_added(self, account_id: int) -> None:
         """新账号入库后：刷新列表 → 后台同步课程。"""

@@ -68,12 +68,22 @@ class CourseSync:
             course["course_id"], course["clazz_id"], course.get("cpi") or "",
         )
         if not chapters:
+            diag = getattr(self.api, "last_chapter_debug", {})
+            if diag.get("expired"):
+                # 拉章节被跳转登录页 = 会话过期，不是课程没内容。明确报错让用户重新登录。
+                emit_log("ERROR", MODULE,
+                         f"课程「{course['name']}」拉章节被跳转登录页——会话已过期，请重新登录",
+                         self.session.account_id)
+                return {"ok": False, "error": "会话已过期，请重新登录"}
             # 学习通对空课程返回 "暂无章节内容" 的页面 —— 不是解析失败，是课程本身没内容
             emit_log("WARN", MODULE,
-                     f"课程「{course['name']}」暂无章节内容（教师未发布或课程已归档）",
+                     f"课程「{course['name']}」暂无章节内容（教师未发布或课程已归档）"
+                     f" 诊断:{diag}",
                      self.session.account_id)
             CourseRepo.set_counts(course_ref, 0, 0, "empty")
-            return {"ok": False, "error": "暂无章节内容", "chapters": 0, "tasks": 0}
+            # 空课程不是「同步失败」——只是没内容（教师未发布/已归档）。返回 ok=True，
+            # 否则 UI 把 ok:False 当失败弹「部分课程同步失败」，其实是课程本身没内容。
+            return {"ok": True, "empty": True, "chapters": 0, "tasks": 0}
 
         target = chapters[:limit_chapters] if limit_chapters else chapters
 

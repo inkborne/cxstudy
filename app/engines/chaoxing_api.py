@@ -113,42 +113,31 @@ class ChaoxingAPI:
         return self.client.cookies_dict().get("fid", "")
 
     def check_session(self) -> dict:
-        """校验 Cookie 是否仍有效。返回 {ok, uid, name, raw}。"""
+        """校验 Cookie 是否仍有效。返回 {ok, uid, name, raw}。
+
+        同时验「个人空间首页」和「章节数据接口」两个域名——它们的 cookie 可能不同步
+        失效（首页能开、章节接口被跳登录）。只验首页会假阳性（用户实测：校验 5/5 有效，
+        但同步全"暂无章节"其实是章节接口跳了登录页）。
+        """
         uid = self.user_id()
         if not uid:
             return {"ok": False, "reason": "missing_uid"}
-        # 新版个人空间比旧 getinfo 接口稳定；旧接口当前可能返回“无效的参数”。
-        try:
-            res = self.client.get(
-                API["user_space"],
-                headers={"Referer": f"{MOOC_HOME}/"},
-            )
-            text = res.text or ""
-            if res.ok and "passport2.chaoxing.com" not in (res.url or ""):
-                name = self._extract_user_name(text)
-                if name:
-                    return {
-                        "ok": True, "uid": uid, "fid": self.fid(),
-                        "name": name, "url": res.url,
-                    }
-        except Exception:
-            pass
-
-        res = self.client.get(f"{MOOC2_ANS}/mooc2-ans/mycourse/stu?getinfo=1&fid={self.fid()}")
-        if not res.ok:
-            return {"ok": False, "reason": res.error or f"HTTP {res.status}"}
-        text = res.text or ""
-        # 未登录通常会跳 passport 或出现登录框关键字
-        if "passport2.chaoxing.com" in res.url or "用户登录" in text and "退出" not in text:
-            return {"ok": False, "reason": "not_logged_in"}
-        name = self._extract_user_name(text)
-        return {
-            "ok": bool(uid),
-            "uid": uid,
-            "fid": self.fid(),
-            "name": name,
-            "url": res.url,
-        }
+        name = ""
+        for url, params in (
+            (API["user_space"], None),
+            (f"{MOOC2_ANS}/mooc2-ans/mycourse/stu", {"getinfo": "1", "fid": self.fid()}),
+        ):
+            try:
+                res = self.client.get(url, params=params,
+                                      headers={"Referer": f"{MOOC_HOME}/"})
+            except Exception:
+                return {"ok": False, "reason": "request_error"}
+            if "passport2.chaoxing.com/login" in str(getattr(res, "url", "") or ""):
+                return {"ok": False, "reason": "login_redirect",
+                        "url": getattr(res, "url", "")}
+            if not name:
+                name = self._extract_user_name(res.text or "")
+        return {"ok": True, "uid": uid, "fid": self.fid(), "name": name}
 
     @staticmethod
     def _extract_user_name(html: str) -> str:
@@ -237,7 +226,16 @@ class ChaoxingAPI:
             f"{MOOC2_ANS}/mooc2-ans/mycourse/studentcourse",
             params={"courseid": course_id, "clazzid": clazz_id, "personid": person_id},
         )
-        if res.ok and 'class="chapter_item"' in (res.text or ""):
+        has_item = 'class="chapter_item"' in (res.text or "")
+        final_url = str(getattr(res, "url", "") or "")
+        res_text = res.text or ""
+        # 被重定向到登录页 = 会话/凭证过期，**不是「课程没内容」**。明确标出来，
+        # 上层据此报「请重新登录」，别伪装成空课程（用户看到"暂无章节"会误以为归档）。
+        if ("passport2.chaoxing.com/login" in final_url
+                or ("用户登录" in res_text and not has_item)):
+            self.last_chapter_debug = {"expired": True, "final_url": final_url[:140]}
+            return []
+        if res.ok and has_item:
             nodes = self.parse_chapter_html(res.text)
             if nodes:
                 return nodes
@@ -247,8 +245,16 @@ class ChaoxingAPI:
             params={"courseId": course_id, "clazzid": clazz_id,
                     "personId": person_id, "ut": "s"},
         )
-        if res2.ok:
-            return self.parse_chapter_html(res2.text or "")
+        nodes2 = self.parse_chapter_html(res2.text or "") if res2.ok else []
+        if nodes2:
+            return nodes2
+        # 两个都拿不到章节：存诊断信息，上层据此区分「真没内容」还是「拉取失败」
+        self.last_chapter_debug = {
+            "mooc2_status": getattr(res, "status", "?"),
+            "mooc2_len": len(res.text or ""), "mooc2_has_item": has_item,
+            "mooc1_status": getattr(res2, "status", "?"),
+            "mooc1_len": len(res2.text or ""), "mooc1_nodes": len(nodes2),
+        }
         return []
 
     def parse_chapter_html(self, html: str) -> list[dict]:

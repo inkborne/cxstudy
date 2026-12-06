@@ -210,6 +210,7 @@ class AccountManager:
         "need_captcha": bool}``。
         """
         from .login import PasswordLogin
+        from ..core.crypto import box
 
         res = PasswordLogin().login(phone, password)
         if not res.ok:
@@ -223,6 +224,8 @@ class AccountManager:
             "schoolid": res.schoolid,
             "login": "password",
             "phone": res.phone,
+            # 加密存密码：供「重登」自动登录（扫码登录的没密码，走登录框）
+            "pwd_enc": box().encrypt(password),
         }
         account_id = AccountRepo.upsert(
             uid=res.uid, phone=res.phone or phone,
@@ -241,6 +244,23 @@ class AccountManager:
                  + ("" if ok else "，但会话校验未通过"))
         return {"ok": True, "message": res.message, "need_captcha": False,
                 "session": session, "verify": ok}
+
+    def relogin(self, account_id: int) -> dict:
+        """用保存的账号密码自动重登；扫码登录的没存密码，返回 no_password 让 UI 开登录框。"""
+        from ..core.crypto import box  # noqa: PLC0415
+        acc = AccountRepo.get(int(account_id))
+        if not acc:
+            return {"ok": False, "reason": "not_found"}
+        extra = acc.get("extra") or {}
+        pwd_enc = str(extra.get("pwd_enc") or "")
+        if not pwd_enc:
+            return {"ok": False, "reason": "no_password"}
+        try:
+            pwd = box().decrypt(pwd_enc)
+        except Exception:
+            return {"ok": False, "reason": "decrypt_failed"}
+        phone = str(extra.get("phone") or acc.get("phone") or "")
+        return self.login_with_password(phone, pwd, remark=acc.get("remark") or "")
 
     def remove(self, account_id: int) -> None:
         with self._lock:

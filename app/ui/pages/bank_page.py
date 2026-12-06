@@ -364,23 +364,47 @@ class BankPage(QWidget):
             self, "导入完成", f"已导入 {added} 条（跳过 {skipped} 条坏数据）")
 
     def export_file(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "导出题库", "题库导出.csv", "CSV (*.csv)")
-        if not path:
-            return
+        # 代码直接写盘，**不走系统保存对话框**：Windows 原生对话框在部分机器上会误报
+        # 「没有权限保存到此位置」（UAC 重定向误判）把导出挡掉。桌面优先，失败依次退到
+        # 应用导出目录、临时目录。
+        import tempfile  # noqa: PLC0415
+        from pathlib import Path  # noqa: PLC0415
+
+        from PySide6.QtCore import QStandardPaths  # noqa: PLC0415
+        from ...paths import EXPORT_DIR  # noqa: PLC0415
+
         try:
-            with open(path, "w", encoding="utf-8-sig", newline="") as fh:
-                writer = csv.writer(fh)
-                # 第 3 列是选项 JSON：不导出 options 的话，导出再导入
-                # 选项文本就永久丢失，字母答案无法还原成正文。
-                writer.writerow(["qtype", "stem", "options", "answer", "source"])
-                writer.writerows(BankRepo.export_rows())
-        except (PermissionError, OSError) as exc:
-            # 目录只读/文件被占用/路径非法都要给用户明确提示，不能裸抛
-            emit_log("ERROR", "bank", f"题库导出失败：{exc}")
-            QMessageBox.warning(self, "导出失败", f"无法写入 {path}：{exc}")
+            rows = BankRepo.export_rows()
+        except Exception as exc:  # noqa: BLE001
+            emit_log("ERROR", "bank", f"题库导出失败（取数据）：{exc}")
+            QMessageBox.warning(self, "导出失败", f"读取题库失败：{exc}")
             return
-        emit_log("INFO", "bank", f"题库导出到 {path}")
-        QMessageBox.information(self, "导出完成", path)
+
+        desktop = QStandardPaths.writableLocation(QStandardPaths.DesktopLocation)
+        candidates = []
+        if desktop:
+            candidates.append(Path(desktop) / "题库导出.csv")
+        candidates.append(Path(EXPORT_DIR) / "题库导出.csv")
+        candidates.append(Path(tempfile.gettempdir()) / "题库导出.csv")
+
+        last_err: Exception | None = None
+        for path in candidates:
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with open(path, "w", encoding="utf-8-sig", newline="") as fh:
+                    writer = csv.writer(fh)
+                    # 第 3 列是选项 JSON：不导出 options 的话，导出再导入
+                    # 选项文本就永久丢失，字母答案无法还原成正文。
+                    writer.writerow(["qtype", "stem", "options", "answer", "source"])
+                    writer.writerows(rows)
+            except Exception as exc:  # noqa: BLE001
+                last_err = exc
+                continue
+            emit_log("INFO", "bank", f"题库导出到 {path}")
+            QMessageBox.information(self, "导出完成", f"已导出到：\n{path}")
+            return
+        emit_log("ERROR", "bank", f"题库导出失败：{last_err}")
+        QMessageBox.warning(self, "导出失败", f"所有位置都无法写入：{last_err}")
 
     def clear_bank(self) -> None:
         if QMessageBox.question(self, "确认", "清空本地题库？此操作不可撤销") != QMessageBox.Yes:

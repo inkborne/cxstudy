@@ -459,9 +459,14 @@ class CoursePage(QWidget):
             # 同步期间切了账号：结果属于旧账号，跳过标题/弹窗等 UI 刷新
             return
         ok = sum(1 for _ref, r in results if r.get("ok"))
+        empty = sum(1 for _ref, r in results if r.get("empty"))
         tasks = sum(r.get("tasks", 0) for _ref, r in results if r.get("ok"))
-        self._set_title(f"同步完成：{ok}/{len(results)} 门，共 {tasks} 个任务点")
-        failed = [(ref, r.get("error", "")) for ref, r in results if not r.get("ok")]
+        title = f"同步完成：{ok}/{len(results)} 门，共 {tasks} 个任务点"
+        if empty:
+            title += f"（{empty} 门无章节内容，非失败）"
+        self._set_title(title)
+        failed = [(ref, r.get("error", "")) for ref, r in results
+                  if not r.get("ok") and not r.get("empty")]
         if failed:
             QMessageBox.warning(
                 self, "部分课程同步失败",
@@ -470,7 +475,9 @@ class CoursePage(QWidget):
         else:
             QMessageBox.information(
                 self, "同步完成",
-                f"{ok} 门课程，共 {tasks} 个任务点。现在可以点「开始刷课」。",
+                f"{ok} 门课程，共 {tasks} 个任务点"
+                + (f"（其中 {empty} 门暂无章节内容，教师未发布/已归档）" if empty else "")
+                + "。现在可以点「开始刷课」。",
             )
 
     def _on_sync_error(self, msg: str) -> None:

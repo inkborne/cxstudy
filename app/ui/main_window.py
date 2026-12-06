@@ -69,6 +69,12 @@ class _AccountDelegate(QStyledItemDelegate):
         painter.setPen(QColor("#8a97a5"))
         painter.drawText(rect.adjusted(12, 22, -12, -2),
                          Qt.AlignLeft | Qt.AlignVCenter, xh)
+        # 会话失效的账号在右侧标「需重登」，一眼看出哪些没校验通过
+        if bool(index.data(Qt.UserRole + 3)):
+            painter.setFont(QFont("Microsoft YaHei", 9))
+            painter.setPen(QColor("#e06c75"))
+            painter.drawText(rect.adjusted(0, 2, -12, -22),
+                             Qt.AlignRight | Qt.AlignVCenter, "需重登")
         painter.restore()
 
     def sizeHint(self, option, index):
@@ -524,6 +530,7 @@ class MainWindow(QMainWindow):
             # ::item QSS 组合下会让中文重影）。
             item.setData(Qt.UserRole + 1, name)
             item.setData(Qt.UserRole + 2, f"学号 {xh}")
+            item.setData(Qt.UserRole + 3, acc.get("state") != AccountState.ONLINE.value)
             item.setToolTip(f"{name}\n学号: {xh}\nUID: {acc['uid']}\n"
                             f"状态: {acc.get('state')}\n最后登录: {acc.get('last_login_at') or '—'}")
             self.account_list.addItem(item)
@@ -585,6 +592,10 @@ class MainWindow(QMainWindow):
             act = menu.addAction(f"   {label}：{value}")
             act.setEnabled(False)
         menu.addSeparator()
+        if acc.get("state") != AccountState.ONLINE.value:
+            menu.addAction("重新登录该账号",
+                           lambda: self.account_page._relogin(account_id))
+            menu.addSeparator()
         menu.addAction("选择该账号", lambda: self._select_account_by_id(account_id))
         menu.addAction("复制学号", lambda: self._copy_text(str(xh)))
         menu.addAction("复制 UID", lambda: self._copy_text(str(acc.get("uid") or "")))
