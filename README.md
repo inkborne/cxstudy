@@ -1,11 +1,35 @@
 # CxStudy
 
+<div align="center">
+
+<a href="https://github.com/inkborne/cxstudy/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/inkborne/cxstudy?display_name=tag&label=release&style=flat-square&cache=167"></a>
+<a href="https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml"><img alt="Windows CI" src="https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml/badge.svg?branch=main"></a>
+<a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/inkborne/cxstudy?style=flat-square&color=16A34A"></a>
+
+<br>
+
+<img alt="Windows 10/11 x64" src="https://img.shields.io/badge/Windows-10%2F11_x64-0078D4?style=flat-square&logo=windows11&logoColor=white">
+<img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white">
+<img alt="PySide6 6.12" src="https://img.shields.io/badge/PySide6-6.12-41CD52?style=flat-square&logo=qt&logoColor=white">
+<img alt="Qt WebEngine 6.12" src="https://img.shields.io/badge/Qt_WebEngine-6.12-41CD52?style=flat-square&logo=qt&logoColor=white">
+<img alt="SQLite" src="https://img.shields.io/badge/SQLite-Local_DB-003B57?style=flat-square&logo=sqlite&logoColor=white">
+<img alt="Bundled Chromium" src="https://img.shields.io/badge/Chromium-Bundled-4285F4?style=flat-square&logo=googlechrome&logoColor=white">
+
+<br>
+
+<img alt="38 test modules" src="https://img.shields.io/badge/tests-38_modules-16A34A?style=flat-square">
+<img alt="Single-file EXE" src="https://img.shields.io/badge/package-Single--File_EXE-475569?style=flat-square">
+<img alt="Multi-account" src="https://img.shields.io/badge/scheduling-Multi--Account-2563EB?style=flat-square">
+<img alt="Local web UI" src="https://img.shields.io/badge/interface-Local_Web_UI-0284C7?style=flat-square">
+<img alt="AES-256" src="https://img.shields.io/badge/storage-AES--256-DC2626?style=flat-square">
+<a href="https://github.com/inkborne/cxstudy/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/inkborne/cxstudy/total?style=flat-square&label=downloads&color=2563EB"></a>
+<a href="https://github.com/inkborne/cxstudy/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/inkborne/cxstudy?style=flat-square&label=last%20commit"></a>
+<a href="https://github.com/inkborne/cxstudy"><img alt="Repository size" src="https://img.shields.io/github/repo-size/inkborne/cxstudy?style=flat-square&label=repo"></a>
+
+</div>
+
 Windows 桌面端学习通课程管理工具，支持多账号调度、课程同步、媒体任务处理、
 进度追踪与本地题库。
-
-[![Latest Release](https://img.shields.io/github/v/release/inkborne/cxstudy?display_name=tag&label=release&cache=167)](https://github.com/inkborne/cxstudy/releases/latest)
-[![Windows CI](https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml/badge.svg?branch=main)](https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml)
-[![License](https://img.shields.io/github/license/inkborne/cxstudy)](LICENSE)
 
 > [!WARNING]
 > **使用前必须阅读：[完整免责声明、风险提示与使用责任](DISCLAIMER.md)。**
