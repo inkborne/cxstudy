@@ -70,6 +70,15 @@ def seed_demo() -> None:
         {"qtype": "judge", "stem_raw": "导数一定连续", "stem_clean": "导数一定连续",
          "answer": "错"},
     ])
+    # 后台系统管理页：种两个网页账号，截图里才看得出角色/权限/锁定列
+    try:
+        from app.server import auth as web_auth
+
+        web_auth.ensure_schema()
+        web_auth.create_user("admin", "admin123", role="admin")
+        web_auth.create_user("teacher01", "pass1234", role="user", perms={"view": 1})
+    except Exception as exc:  # 截图不因后台模块异常而中断
+        print("seed web users skipped:", exc)
 
 
 def main() -> int:
@@ -86,7 +95,8 @@ def main() -> int:
     win.show()
     app.processEvents()
 
-    names = ["course", "monitor", "account", "bank", "history", "settings"]
+    names = ["course", "monitor", "account", "bank", "history", "settings",
+             "web_settings", "web_admin"]
     for i, name in enumerate(names):
         win.tabs.setCurrentIndex(i)
         app.processEvents()

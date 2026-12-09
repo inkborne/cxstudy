@@ -23,12 +23,14 @@ Windows 桌面端学习通课程管理工具，支持多账号调度、课程同
 - 官方页面登录、扫码登录与多账号 Profile 隔离
 - 课程列表、章节树、任务点和进度同步
 - 视频、文档、课件和测验任务处理
-- 本地题库、在线搜题和 AI 作答
+- 本地题库、在线搜题和 AI 作答（本地 → 在线接口 → 大学搜题酱 → AI 逐级降级）
 - 运行监控、暂停/继续/停止、失败重试与账号熔断
 - 历史日志、CSV 导出、题库导入和配置中心
+- **内网查课系统**：局域网内用手机/平板按学号查进度（网页端，只读，隐私字段不外泄）
+- **后台权限管理**：网页端 `/admin` 登录后按管理员/普通用户分权，密码错 5 次锁定并逐级加倍
 
 技术栈：Python 3.12 · PySide6 6.12 · SQLite · Chromium ·
-requests · cryptography
+requests · cryptography · stdlib http.server（无额外依赖）
 
 本项目以 [Apache License 2.0](LICENSE) 开源。第三方组件说明见
 [NOTICE](NOTICE) 和 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
@@ -69,6 +71,18 @@ pip install -r requirements-dev.txt
 ---
 
 ## 1.2 界面预览
+
+**内网查课系统（`查询系统设置`）**：启动后在局域网内开一个只读网页，学生用自己的学号
+就能查课程与章节进度；地址可一键复制，端口只在后台可见可改，学生端没有改端口的入口。
+页面只输出该账号自己的课程，`pwd_enc`、Cookie 等敏感字段永不外泄。
+
+![查询系统设置](docs/screenshots/gui_6_web_settings.png)
+
+**后台权限管理（`后台系统管理`）**：网页端 `/admin` 需要登录才能进，分管理员和普通用户；
+管理员是最高权限，可以给普通用户勾选「查看 / 重刷」，也可以改密码、启停、删除、解锁。
+密码连续错 5 次锁定 5 分钟，再错翻倍（10/20/40 分钟…）。管理员账号不可删除、不可停用。
+
+![后台系统管理](docs/screenshots/gui_7_web_admin.png)
 
 配置中心按“运行控制、视频与媒体、答题与提交、同步与浏览器”拆成双列卡片，参数说明与控制项分层展示，不再使用一条很长的纵向表单。
 
@@ -156,7 +170,8 @@ powershell -ExecutionPolicy Bypass -File tools/package_release.ps1
 | **基础服务层** | `app/core/http.py` `app/core/textutil.py` `app/core/bus.py` | 请求重试/退避/抖动；题干清洗 + 三路加权相似度；跨线程信号总线 |
 | **业务引擎层** | `app/engines/*.py` | `chaoxing_api` 接口封装、`account` 会话、`course` 同步、`study` 刷课、`answer` 三级答题、`progress` 四级进度 |
 | **任务调度层** | `app/scheduler/scheduler.py` `app/scheduler/task.py` | QThreadPool + 优先级队列 + 单元状态机 + 暂停/继续/停止 + 熔断 |
-| **GUI 交互层** | `app/ui/main_window.py` `app/ui/pages/*` | 左账号 / 右六页（课程·监控·账号·题库·历史日志·配置）+ 状态栏 + 托盘 |
+| **GUI 交互层** | `app/ui/main_window.py` `app/ui/pages/*` | 左账号 / 右八页（课程·监控·账号·题库·历史日志·配置·查询系统设置·后台系统管理）+ 状态栏 + 托盘 |
+| **内网服务层** | `app/server/http_server.py` `app/server/auth.py` `app/server/*.html` | stdlib `http.server` 只读查课页 + `/admin` 后台；账号密码 PBKDF2 加盐、会话 Cookie、按请求实时读权限、失败锁定逐级加倍 |
 | **内置浏览器** | `app/browser/*` `app/browser/js/ocs_bridge.js` | 独立 Profile、登录窗、CDP 无头真实播放、状态轮询桥、跨线程页面执行器、OCS 移植脚本 |
 
 ### 完整目录
