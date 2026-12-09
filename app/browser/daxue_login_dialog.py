@@ -41,6 +41,8 @@ class DaxueLoginDialog(QDialog):
         self._login: DaxueQrLogin | None = None
         self._serial = 0
         self._polling = False
+        self._poll_serial: int | None = None   # 在途轮询的 serial（≠None 时禁止关 Session）
+        self._stale_logins: list = []          # 轮询在途时被换下的 login，回调落地后关
         self._remaining = QR_LIFETIME_SECONDS
         self._closed = False
 
@@ -96,8 +98,20 @@ class DaxueLoginDialog(QDialog):
         self._polling = False
         self._serial += 1
         if self._login is not None:
-            self._login.close()
+            if self._poll_serial is not None:
+                # 轮询在途：requests.Session 不能被并发使用/关闭（daxue.py
+                # 契约「只应按顺序使用」），等回调落地后由 _flush_stale_logins 关
+                self._stale_logins.append(self._login)
+            else:
+                self._login.close()
             self._login = None
+
+    def _flush_stale_logins(self) -> None:
+        while self._stale_logins:
+            try:
+                self._stale_logins.pop().close()
+            except Exception:
+                pass
 
     def refresh_qr(self) -> None:
         self._stop_qr()
@@ -193,6 +207,7 @@ class DaxueLoginDialog(QDialog):
             return
         serial = self._serial
         self._polling = True
+        self._poll_serial = serial
         run_async(
             poll_daxue_qr_login,
             lambda result, s=serial: self._on_poll_result(s, result),
@@ -201,6 +216,9 @@ class DaxueLoginDialog(QDialog):
         )
 
     def _on_poll_result(self, serial: int, result: dict) -> None:
+        if self._poll_serial == serial:
+            self._poll_serial = None
+        self._flush_stale_logins()
         if self._closed or serial != self._serial:
             return
         self._polling = False
@@ -227,6 +245,9 @@ class DaxueLoginDialog(QDialog):
         self._show_failure(reason)
 
     def _on_poll_error(self, serial: int, message: str) -> None:
+        if self._poll_serial == serial:
+            self._poll_serial = None
+        self._flush_stale_logins()
         if self._closed or serial != self._serial:
             return
         self._polling = False

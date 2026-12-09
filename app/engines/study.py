@@ -20,6 +20,7 @@ import time
 from typing import Callable
 
 from ..constants import AnswerSource, RunMode, TaskState, TaskType
+from ..core import db
 from ..core.bus import EV_PROGRESS, EV_TASK, bus, emit_log
 from ..core.repo import ChapterRepo, ConfigRepo, CourseRepo, TaskRepo
 from .account import AccountSession
@@ -33,6 +34,11 @@ from .progress import (
 )
 
 MODULE = "study"
+
+#: 「跳过 = 终态」的唯一判据：命中这些原因的任务不会被 precheck 复活重跑。
+#: 漏掉的类别每轮都会重新排队白跑一次（403 作业、作图题、问卷等）。
+FINAL_SKIP_HINT = ("已提交", "stuStatus", "缺少 knowledge_id", "作业不可访问",
+                   "含不支持作答", "内容展示页", "问卷", "非任务点")
 
 #: 同一轮内重试没有意义的错误标记（缺少 workId、服务端状态未知/未确认、
 #: 漏题保护拒绝提交等结构性失败）。命中即 FAILED 收尾，等下一轮 precheck。
@@ -240,8 +246,7 @@ class StudyEngine:
         # ⚠️ 这个元组是「跳过=终态」的唯一判据：漏掉的类别每轮 precheck 都会
         # 复活重跑。403 作业每轮白开一次浏览器（20-40s）再被跳过，永不收敛；
         # 作图题同理。所有「结构性不可能完成」的 skip 原因都必须能被这里匹配。
-        FINAL_SKIP = ("已提交", "stuStatus", "缺少 knowledge_id",
-                      "作业不可访问", "含不支持作答", "内容展示页")
+        FINAL_SKIP = FINAL_SKIP_HINT
         revived = 0
         for t in tasks:
             if t.get("status") != "skipped":
@@ -282,9 +287,31 @@ class StudyEngine:
                 kid = str(t.get("knowledge_id") or "")
                 if kid not in complete_kids or t.get("status") == "done":
                     continue
+                # ⚠️ 章节任务点完成只代表「这一章的 PPT+视频」等都做完了，
+                # **不等于测验交过卷**。以前这里把整章所有任务（含测验）一律标
+                # done，产生了大量假完成：题一道没答却显示已完成、之后还被
+                # 反复跳过。测验/作业一律不参与这个推导。
+                if t.get("task_type") in (TaskType.QUIZ.value,
+                                          TaskType.HOMEWORK.value):
+                    continue
                 TaskRepo.set_status(int(t["id"]), TaskState.DONE.value,
                                     "服务端章节任务点已完成，本地校准")
                 healed += 1
+
+        # 服务端为准：之前由「章节完成」推导出来的假 done 一律退回待处理，
+        # 让测验真的去答题页核对再交卷。
+        for t in tasks:
+            if t.get("task_type") not in (TaskType.QUIZ.value,
+                                          TaskType.HOMEWORK.value):
+                continue
+            if t.get("status") != "done":
+                continue
+            if "本地校准" not in str(t.get("last_error") or ""):
+                continue
+            TaskRepo.set_status(int(t["id"]), TaskState.PENDING.value,
+                                "假完成（章节推导）已撤销，待服务端核对")
+            emit_log("INFO", MODULE,
+                     f"撤销假完成：{str(t.get('title'))[:34]} 章节完成≠测验已交，重新排队", acc)
 
         # 双向校对：对本地待处理章节，以及服务端仍 pending 的章节回查卡片。
         # 这是「刷过的还会再刷」的真正解法——你手动在网页拖完的视频、
@@ -329,6 +356,12 @@ class StudyEngine:
                              f"校准：{t['title'][:34]} 服务端已完成 → 本地标回完成", acc)
                     continue
                 if state is False:
+                    # 测验/作业已交卷不可重做：卡片字段常常滞后，不能因为
+                    # 「卡片没翻牌」就把已交卷的题重新排队（重交会被判作答异常）。
+                    if (t.get("task_type") in (TaskType.QUIZ.value,
+                                               TaskType.HOMEWORK.value)
+                            and t.get("status") == "done"):
+                        continue
                     pending_task_ids.add(int(t["id"]))
                     if t.get("status") == "done":
                         repaired += 1
@@ -377,6 +410,24 @@ class StudyEngine:
         if not kid:
             return False
         extra = task.get("extra") or {}
+        workid = str(extra.get("workid") or "")
+        # 同一份作业常被同步进多个章节，各存一条 task：一份 done、其余仍 pending，
+        # 于是每轮都把「已完成的作业」重新提交一遍。只要这个 workid 在任意章节
+        # **真提交成功**（last_error 为空），就当成已交卷。
+        # ⚠️ 必须排除「本地校准」那种假 done（服务端章节任务点完成 ≠ 测验交过），
+        # 否则会把根本没答过的测验直接跳过——用户看到的「假作答」。
+        if workid:
+            try:
+                ran = db.query_one(
+                    "SELECT COUNT(*) AS n FROM task WHERE id<>? AND status='done' "
+                    "AND task_type IN ('quiz','homework') AND extra LIKE ? "
+                    "AND (last_error IS NULL OR last_error='' "
+                    "     OR last_error LIKE '%已提交%' OR last_error LIKE '%已批阅%')",
+                    (int(task["id"]), f'%"{workid}"%'))
+                if ran and int(ran["n"]) > 0:
+                    return True
+            except Exception:  # noqa: BLE001
+                pass
         prop = extra.get("property") or {}
         jobid = str(prop.get("jobid") or extra.get("workid") or "")
         try:
@@ -673,11 +724,15 @@ class StudyEngine:
                 return False, "aborted"
             try:
                 self._dispatch(task, course)
-                # ⚠️ 活已经干完（提交/上报已发出）才到这里。此时收到停止信号
-                # 不能抛 TaskAborted——那会把已提交的任务回退成 PENDING，下次
-                # 又白跑一遍（测验还可能被重复提交）。照常确认并落终态，
-                # 只是本轮后续任务不再继续。
-                confirmed = self._confirm_remote_settled(task, course)
+                # 测验/作业：dispatch 正常返回即本轮提交成功（QuizSolver 已按
+                # success/stuStatus 校验并读回分数）。章节级 pending 是「PPT+视频+
+                # 题目全做完」才减 1，拿它判单道测验必然误判「服务端未确认」，
+                # 进而把已交卷的题目反复重置重交。
+                ttype = task.get("task_type") or ""
+                if ttype in (TaskType.QUIZ.value, TaskType.HOMEWORK.value):
+                    confirmed = True
+                else:
+                    confirmed = self._confirm_remote_settled(task, course)
                 if confirmed is False:
                     raise TaskFailed("remote_not_confirmed: 服务端未确认完成")
                 if confirmed is None:
@@ -744,6 +799,15 @@ class StudyEngine:
                 # 要么把没做的题也标成完成（「作答 1/1✓ 但其实一次没交」）。
                 if last_err.startswith("skipped"):
                     reason = last_err.split(":", 1)[-1].strip() or "已跳过"
+                    # 服务端已确认交卷 / 已批阅：这本来就是**已完成**，不该算「跳过」，
+                    # 否则课程汇总显示「完成 0 / 跳过 5」，看起来像什么都没做。
+                    if any(k in reason for k in ("已提交", "已批阅", "服务端已完成")):
+                        TaskRepo.set_status(task_id, TaskState.DONE.value, reason)
+                        self._emit_task(task, course, TaskState.DONE.value)
+                        emit_log("INFO", MODULE,
+                                 f"已完成（服务端已确认，无需重做）：{task['title'][:36]}",
+                                 self.session.account_id)
+                        return True, ""
                     TaskRepo.set_status(task_id, TaskState.SKIPPED.value, reason)
                     self._emit_task(task, course, TaskState.SKIPPED.value)
                     emit_log("INFO", MODULE, f"已跳过（{reason}）：{task['title'][:36]}",
@@ -789,6 +853,12 @@ class StudyEngine:
     def _dispatch(self, task: dict, course: dict) -> None:
         ttype = task.get("task_type") or TaskType.UNKNOWN.value
         extra = task.get("extra") or {}
+        # 调查问卷/表单类任务点：内容必须真人填，滚动+finishJob 永远不会被服务端确认。
+        # 以前它落到 unknown 分支，每轮都「滚动 24 屏 → 服务端未确认 → 失败」，
+        # 白白拖长整门课还把失败计数拉高。直接按终态跳过，日志写清原因。
+        title_low = str(task.get("title") or "").lower()
+        if any(k in title_low for k in ("调查问卷", "问卷", "调查表", "表单")):
+            raise TaskFailed("skipped:问卷/调查需人工填写")
         if (ttype == TaskType.UNKNOWN.value
                 and str(extra.get("module") or "") == "insertimage"
                 and not task.get("job_id")
@@ -942,11 +1012,20 @@ class StudyEngine:
             except Exception as exc:
                 emit_log("DEBUG", MODULE, f"读取任务点属性失败：{str(exc)[:60]}",
                          self.session.account_id)
-        if has_job is False:
+        # 电子书/阅读（insertbook / insertreadv2）在服务端**是算任务点**的，
+        # 完成度要靠电子书接口上报；不能因为 job=false 就当成「无需上报」跳过，
+        # 否则章节永远「还差 1 个任务点」。
+        book_module = str(extra.get("module") or extra.get("raw_type") or "")
+        is_book = book_module in ("insertbook", "insertreadv2")
+        if has_job is False and not is_book:
             emit_log("INFO", MODULE,
                      f"文档不是有效任务点（job=false），无需上报：{task['title'][:36]}",
                      self.session.account_id)
-            return
+            # ⚠️ 这里绝不能「正常返回」：run_task 拿到正常返回后会去服务端校验完成度，
+            # 而 job=false 的东西服务端根本没有可确认的任务点 → remote_not_confirmed
+            # → 假失败（日志里「无需上报」和「服务端未确认完成」自相矛盾就是它）。
+            # 按终态跳过收尾，下一轮不再重试。
+            raise TaskFailed("skipped:非任务点（job=false）无需上报")
         if not jtoken:
             # 本地没存 jtoken（旧数据），现查一次章节卡片补上
             try:
@@ -1004,6 +1083,12 @@ class StudyEngine:
         title = task.get("title") or ""
         if str(self.config.get("answer.auto_submit", "1")) != "1":
             raise TaskFailed("skipped:自动提交已关闭")
+
+        # 没有 workid 的「测验」其实是任务点误判（视频/文档卡片被识别成作业）。
+        # 这类任务去点作业卡只会凭空打开一个不存在的作业，答完也记不到正确的
+        # 任务点上；直接跳过，等同步把类型纠正。
+        if not str((task.get("extra") or {}).get("workid") or "").strip():
+            raise TaskFailed("skipped:非测验任务（缺少 workid），不点作业卡")
 
         # 防重复提交：先用 cards 判断是否已交过（上一轮浏览器提交成功但
         # 响应丢失时，重试会走到这里，别再交第二次）。

@@ -1,9 +1,14 @@
 # -*- coding: utf-8 -*-
 """JS ↔ Python 通信桥。
 
-两种通道并存，互为备份：
+设计上有两条通道：
 1. ``QWebChannel``：页面里 ``window.__cxBridge``，实时推送播放进度/题目/完成事件；
-2. ``runJavaScript`` 轮询：页面崩溃或 WebChannel 不可用时，定时取 ``window.__cxState``。
+2. ``runJavaScript`` 轮询：定时取 ``window.__cxState``。
+
+⚠️ 当前**只有轮询通道真正生效**：学习通页面会拦截
+``qrc:///qtwebchannel/qwebchannel.js``，``bridge_source()`` 因此返回空串、
+``window.__cxBridge`` 不会被创建（见 bridge_source 文档）。
+BridgeObject 的槽保留给将来能注入 transport 的场景，现状是死代码。
 
 Python 侧暴露给页面调用的方法一律是**幂等、无副作用**的记录型接口，
 真正的业务判断留在 Python，避免脚本成为第二套逻辑。

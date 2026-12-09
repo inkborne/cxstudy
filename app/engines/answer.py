@@ -32,29 +32,27 @@ MODULE = "answer"
 
 
 def answer_source_order(config: dict[str, str]) -> list[str]:
-    """返回当前启用的答题来源，关闭的来源不会出现在回退链中。"""
+    """返回当前启用的答题来源（按回退顺序）。
+
+    大学搜题酱（``daxue``）是**独立来源**：以前它被折叠进 ``online``，
+    导致①日志只显示「在线接口」，看不出它有没有被调用；②通用在线接口
+    没答出时，也不是一条看得见的降级路径。
+    """
+    truthy = lambda v: str(v).strip().lower() in ("1", "true", "yes", "on")  # noqa: E731
     switch_keys = {
         "local": "answer.use_local",
         "online": "answer.use_online",
+        "daxue": "answer.use_daxuesoutijiang",
         "ai": "answer.use_ai",
     }
     if any(key in config for key in switch_keys.values()):
-        enabled = {
-            mode: str(config.get(switch_keys[mode], "0")).strip().lower()
-            in ("1", "true", "yes", "on")
-            for mode in switch_keys
-        }
-        # 大学搜题酱是独立来源，即使通用在线接口关闭也仍可使用。
-        enabled["online"] = enabled["online"] or (
-            str(config.get("answer.use_daxuesoutijiang", "0"))
-            .strip().lower() in ("1", "true", "yes", "on")
-        )
-        return [mode for mode in ("local", "online", "ai") if enabled[mode]]
+        enabled = {m: truthy(config.get(k, "0")) for m, k in switch_keys.items()}
+        return [m for m in ("local", "online", "daxue", "ai") if enabled[m]]
     # 兼容没有开关字段的旧配置。
     raw = str(config.get("answer.mode") or "local,online,ai")
     order = [
         x.strip().lower() for x in raw.split(",")
-        if x.strip().lower() in ("local", "online", "ai")
+        if x.strip().lower() in ("local", "online", "daxue", "ai")
     ]
     return order or ["local", "online", "ai"]
 
@@ -182,8 +180,30 @@ class OnlineSearcher:
                 "questionTextHtml": "",
             }
             raw_answer = ""
+
+            def _pick(js: dict) -> str:
+                """从大学搜题酱响应里取答案（data.answer / data.option / historyResult）。"""
+                data = js.get("data") or {}
+                got = str(data.get("answer") or data.get("option") or "").strip()
+                if got:
+                    return got
+                try:
+                    history = json.loads(data.get("historyResult") or "[]")
+                    if history and isinstance(history, list):
+                        first = history[0] or {}
+                        return str(first.get("fullAnswer") or first.get("option")
+                                   or first.get("answer") or "").strip()
+                except (TypeError, ValueError):
+                    pass
+                return ""
+
             accounts = self.daxue_cookies_list or [{}]
             dead = 0
+            anon_ok = False
+            if getattr(self, "_daxue_accounts_dead", False):
+                # 本次运行已确认所有账号额度用尽：不再逐个重试。
+                # 否则每道题都会把每个账号试一遍，日志刷成一屏 WARN，还拖慢答题。
+                accounts = []
             for ci, cookie in enumerate(accounts, 1):
                 res = self.client.post(
                     url,
@@ -207,26 +227,41 @@ class OnlineSearcher:
                     continue
                 if err_no != 0:
                     return None
-                data = js.get("data") or {}
-                raw_answer = str(
-                    data.get("answer") or data.get("option") or "").strip()
-                if not raw_answer:
-                    try:
-                        history = json.loads(data.get("historyResult") or "[]")
-                        if history and isinstance(history, list):
-                            first = history[0] or {}
-                            raw_answer = str(
-                                first.get("fullAnswer") or first.get("option")
-                                or first.get("answer") or "").strip()
-                    except (TypeError, ValueError):
-                        pass
+                raw_answer = _pick(js)
                 break   # 该账号可用（无论有无答案），不再往下切
-            if not raw_answer:
-                # 所有账号都被限流/需登录才标记接口不可用；否则只是本题无答案
-                if dead >= len(accounts):
-                    self._unavailable.add(parser)
+            # 实测：登录账号额度用尽时**匿名仍然可用**（匿名返回 errNo=0 并给出答案）。
+            # 以前所有账号耗尽就直接把接口标记不可用、本次运行不再请求，等于把唯一
+            # 还能答题的来源停掉——于是整门课只能靠本地题库零星命中。
+            if (not raw_answer and (dead >= len(accounts) or
+                                   getattr(self, "_daxue_accounts_dead", False))
+                    and self.daxue_cookies_list):
+                if not getattr(self, "_daxue_accounts_dead", False):
+                    self._daxue_accounts_dead = True
                     emit_log("WARN", MODULE,
-                             "大学搜题酱所有账号今日次数已用完/需登录，本次运行不再请求该接口")
+                             "大学搜题酱账号额度已用尽，本次运行改走匿名请求（匿名额度较小）")
+                try:
+                    res = self.client.post(
+                        url, data=payload,
+                        files={"image": ("", b"", "image/jpeg")},
+                        headers=self._daxue_headers({}),
+                    )
+                except Exception:
+                    res = None
+                if res is not None and res.ok and isinstance(res.json, dict):
+                    js = res.json
+                    if int(js.get("errNo") or 0) == 0:
+                        # 匿名通道是通的：哪怕本题没答案也不能把接口标记不可用，
+                        # 否则后面每一题都不再询问，白丢整个来源。
+                        anon_ok = True
+                        raw_answer = _pick(js)
+            if not raw_answer:
+                # 只有「账号全不可用 且 匿名也不通」才标记本次运行不再请求
+                if (dead >= len(accounts) or
+                        getattr(self, "_daxue_accounts_dead", False)) and not anon_ok:
+                    if parser not in self._unavailable:
+                        emit_log("WARN", MODULE,
+                                 "大学搜题酱账号与匿名通道均无额度，本次运行不再请求该接口")
+                    self._unavailable.add(parser)
                 return None
             if (str(qtype or "").lower() == "judge"
                     and re.fullmatch(r"[A-H]", raw_answer.upper())
@@ -395,6 +430,8 @@ class AnswerEngine:
         self.min_delay = float(self.config.get("answer.min_delay", "3") or 3)
         self.max_delay = float(self.config.get("answer.max_delay", "10") or 10)
         self._online: OnlineSearcher | None = None
+        self._daxue: OnlineSearcher | None = None
+        self._searchers_built = False
         self._bank_cache: list[dict] | None = None
         self._online_saved = 0
 
@@ -409,6 +446,10 @@ class AnswerEngine:
                 hit = self.solve_local(stem, options, qtype)
             elif mode == "online":
                 hit = self.solve_online(stem, options, qtype)
+            elif mode == "daxue":
+                # ⚠️ 必须显式处理：来源链里现在有独立的 "daxue"，
+                # 少了这个分支它会被静默跳过——接口兜底链就永远不试大学搜题酱了。
+                hit = self.solve_daxue(stem, options, qtype)
             elif mode == "ai":
                 # 以前这里没有 "ai" 分支：只开 use_ai 的用户在 API 兜底答题
                 # 里永远“答案未命中”跳过，配置项形同虚设。
@@ -485,64 +526,93 @@ class AnswerEngine:
         self._bank_cache = None
 
     # ---------------------------------------------------------- 二级：在线搜题
-    def solve_online(self, stem: str, options: Sequence[str] = (),
-                     qtype: str = "") -> AnswerHit | None:
-        if self._online is None:
-            searchers = DEFAULT_ONLINE_SEARCHERS
-            raw = self.config.get("answer.searchers", "")
-            if raw:
-                try:
-                    parsed = json.loads(raw)
-                    if isinstance(parsed, list):
-                        searchers = parsed
-                    else:
-                        emit_log("WARN", MODULE, "在线搜题配置不是 JSON 数组，已忽略")
-                except (TypeError, ValueError) as exc:
-                    emit_log("WARN", MODULE, f"在线搜题配置解析失败：{exc}")
-            switch_keys = (
-                "answer.use_online",
-                "answer.use_daxuesoutijiang",
-            )
-            has_switch_config = any(key in self.config for key in switch_keys)
-            truthy = lambda key: str(self.config.get(key, "0")).strip().lower() in (
-                "1", "true", "yes", "on")
-            if has_switch_config:
-                use_online = truthy("answer.use_online")
-                use_daxue = truthy("answer.use_daxuesoutijiang")
-            else:
-                # 兼容只有 answer.mode 的旧配置。
-                use_online = "online" in answer_source_order(self.config)
-                use_daxue = False
-            # 大学搜题酱只由独立卡片控制，不混入通用在线接口配置。
-            generic = [
-                dict(s) for s in searchers
-                if str(s.get("parser") or "").lower() != "daxuesoutijiang"
-            ]
-            searchers = generic if use_online else []
-            if use_daxue:
-                searchers = [dict(DAXUE_SOUTCAN_SEARCHER), *searchers]
-            if not searchers:
-                return None
+    def _ensure_searchers(self) -> None:
+        """按开关分别构建「通用在线接口」和「大学搜题酱」两个独立来源。
+
+        以前两者混在一个 OnlineSearcher 里、且 `answer_source_order` 把大学搜题酱
+        折叠进 "online"：日志只显示「在线接口」，既看不出它有没有被调用，
+        通用接口没答出时也不是一条独立的降级路径。
+        """
+        if getattr(self, "_searchers_built", False):
+            return
+        self._searchers_built = True
+        searchers = DEFAULT_ONLINE_SEARCHERS
+        raw = self.config.get("answer.searchers", "")
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, list):
+                    searchers = parsed
+                else:
+                    emit_log("WARN", MODULE, "在线搜题配置不是 JSON 数组，已忽略")
+            except (TypeError, ValueError) as exc:
+                emit_log("WARN", MODULE, f"在线搜题配置解析失败：{exc}")
+        switch_keys = ("answer.use_online", "answer.use_daxuesoutijiang")
+        has_switch_config = any(key in self.config for key in switch_keys)
+        truthy = lambda key: str(self.config.get(key, "0")).strip().lower() in (  # noqa: E731
+            "1", "true", "yes", "on")
+        if has_switch_config:
+            use_online = truthy("answer.use_online")
+            use_daxue = truthy("answer.use_daxuesoutijiang")
+        else:  # 兼容只有 answer.mode 的旧配置
+            order = answer_source_order(self.config)
+            use_online = "online" in order
+            use_daxue = "daxue" in order
+        timeout = float(self.config.get("answer.online_timeout", "12") or 12)
+
+        # ① 通用在线接口（icodef / lyck6 …），不含大学搜题酱
+        generic = [
+            dict(s) for s in searchers
+            if str(s.get("parser") or "").lower() != "daxuesoutijiang"
+        ]
+        self._online = OnlineSearcher(
+            searchers=generic, timeout=timeout, cookies=[]) if (use_online and generic) else None
+
+        # ② 大学搜题酱（独立来源，带登录 cookie）
+        self._daxue = None
+        if use_daxue:
             cookies: list[dict] = []
-            raw_cookie = self.config.get(
-                "answer.daxuesoutijiang_cookie", "") if use_daxue else ""
+            raw_cookie = str(self.config.get("answer.daxuesoutijiang_cookie", "") or "")
+            if raw_cookie.startswith("v1:"):
+                try:
+                    from ..core.crypto import box  # noqa: PLC0415
+
+                    raw_cookie = box().decrypt(raw_cookie)
+                except Exception as exc:  # noqa: BLE001
+                    emit_log("WARN", MODULE,
+                             f"大学搜题酱 cookie 解密失败（密钥变更，需重新登录）：{exc}")
+                    raw_cookie = ""
             if raw_cookie:
                 try:
                     parsed_cookie = json.loads(raw_cookie)
-                    # 兼容旧格式（单个 dict）与多账号（list[dict]）
                     if isinstance(parsed_cookie, list):
                         cookies = [c for c in parsed_cookie if isinstance(c, dict)]
                     elif isinstance(parsed_cookie, dict) and parsed_cookie:
                         cookies = [parsed_cookie]
                 except (TypeError, ValueError):
                     pass
-            self._online = OnlineSearcher(
-                searchers=searchers,
-                timeout=float(
-                    self.config.get("answer.online_timeout", "12") or 12),
-                cookies=cookies,
-            )
+            self._daxue = OnlineSearcher(
+                searchers=[dict(DAXUE_SOUTCAN_SEARCHER)],
+                timeout=timeout, cookies=cookies)
+
+    def solve_online(self, stem: str, options: Sequence[str] = (),
+                     qtype: str = "") -> AnswerHit | None:
+        """通用在线接口（不含大学搜题酱）。"""
+        self._ensure_searchers()
+        if self._online is None:
+            return None
         hit = self._online.search(stem, options, qtype)
+        if hit and hit.answer:
+            self._remember_online_answer(stem, options, qtype, hit)
+        return hit
+
+    def solve_daxue(self, stem: str, options: Sequence[str] = (),
+                    qtype: str = "") -> AnswerHit | None:
+        """大学搜题酱（独立来源：通用在线接口没答出时作为下一条降级路径）。"""
+        self._ensure_searchers()
+        if self._daxue is None:
+            return None
+        hit = self._daxue.search(stem, options, qtype)
         if hit and hit.answer:
             self._remember_online_answer(stem, options, qtype, hit)
         return hit
@@ -598,9 +668,11 @@ class AnswerEngine:
         WrongRepo.add(account_id, course_ref, stem, options, my_answer, right_answer, source)
 
     def close(self) -> None:
-        if self._online:
-            self._online.close()
-            self._online = None
+        for name in ("_online", "_daxue"):
+            searcher = getattr(self, name, None)
+            if searcher:
+                searcher.close()
+                setattr(self, name, None)
         try:
             from .ai import close_thread_session
 

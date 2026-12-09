@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CxStudy 内网查课系统</title>
+<style>
+  :root { --bg:#0f141b; --card:#151c26; --line:#223044; --text:#e5edf7; --dim:#8a97a5; --ok:#2ecc71; --warn:#e6a23c; --bad:#e06c75; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif; padding:20px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .sub { color:var(--dim); font-size:13px; margin-bottom:18px; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:12px;
+           padding:16px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  input, button { background:#0d1219; color:var(--text); border:1px solid var(--line);
+                  border-radius:8px; padding:9px 14px; font-size:14px; outline:none; }
+  input:focus { border-color:#304a67; }
+  input::placeholder { color:#5a6675; }
+  input#account { min-width:220px; }
+  button { cursor:pointer; }
+  button.primary { background:#2b6cb0; border-color:#2b6cb0; }
+  button.primary:hover { background:#3479c0; }
+  button.mini { padding:5px 11px; font-size:12px; border-radius:6px; }
+  button.mini.rebuild { background:#1d3a2b; border-color:#2c5a41; color:#7fd6a1; }
+  button.mini.rebuild:hover { background:#244a37; }
+  button:disabled { opacity:.5; cursor:default; }
+  .account-head { margin-top:20px; display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
+  .account-name { font-size:18px; font-weight:600; }
+  .account-meta { color:var(--dim); font-size:13px; }
+  .empty { padding:44px; text-align:center; color:var(--dim); }
+  table { width:100%; border-collapse:collapse; margin-top:14px; background:var(--card);
+          border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  th, td { text-align:left; padding:12px 14px; border-bottom:1px solid var(--line); font-size:14px; }
+  th { color:var(--dim); font-weight:500; background:#111823; }
+  tr:last-child td { border-bottom:none; }
+  .bar { background:#0d1219; border:1px solid var(--line); border-radius:20px; height:18px; width:220px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--ok); border-radius:20px; transition:width .3s; }
+  .pct { margin-left:10px; color:var(--dim); font-size:13px; }
+  .st { padding:3px 10px; border-radius:20px; font-size:12px; white-space:nowrap; }
+  .st.brushing { background:rgba(46,204,113,.16); color:var(--ok); }
+  .st.running { background:rgba(43,108,176,.18); color:#6ea8dc; }
+  .st.finished { background:rgba(230,162,60,.16); color:var(--warn); }
+  .st.not_started { background:rgba(138,151,165,.14); color:var(--dim); }
+  .course-row { cursor:pointer; }
+  .course-row:hover td { background:#111823; }
+  .caret { color:var(--dim); font-size:11px; display:inline-block; width:14px; }
+  .chapter-detail td.chap { background:#0d1219; padding:10px 14px 14px 32px; }
+  .chap-row { display:flex; gap:12px; align-items:center; padding:5px 0;
+              border-bottom:1px dashed #1b2738; font-size:13px; }
+  .chap-row:last-child { border-bottom:none; }
+  .chap-name { flex:1; color:#c3cedb; }
+  .chap-pct { color:var(--dim); font-size:12px; white-space:nowrap; }
+  #tip { margin-top:14px; color:var(--dim); font-size:13px; min-height:18px; }
+  .foot { margin-top:26px; text-align:center; font-size:12px; }
+  .foot a { color:#5a6675; text-decoration:none; }
+  .foot a:hover { color:var(--dim); }
+</style>
+</head>
+<body>
+  <h1>CxStudy 内网查课系统</h1>
+  <div class="sub">输入学号或账号查询你的课程进度 · 数据来源学习通服务端任务点</div>
+
+  <div class="panel">
+    <input id="account" placeholder="输入学号 / 账号…" autocomplete="off">
+    <button class="primary" id="btn-query">查询</button>
+    <button id="btn-copy">复制地址</button>
+  </div>
+
+  <div id="result"></div>
+  <div id="tip"></div>
+  <div class="foot"><a href="/admin">后台管理</a></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let _account = null;    // 当前查询到的账号
+let _running = {};      // course_ref -> 已跑秒数
+async function jget(u) {
+  const r = await fetch(u);
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+async function jpost(u) {
+  const r = await fetch(u, { method: 'POST' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+function tip(msg, isErr) {
+  $('tip').textContent = msg || '';
+  $('tip').style.color = isErr ? '#e06c75' : '#8a97a5';
+}
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+async function doQuery() {
+  const key = ($('account').value || '').trim();
+  if (!key) { tip('请输入学号或账号', true); return; }
+  $('btn-query').disabled = true;
+  tip('查询中…');
+  try {
+    const r = await jget('/api/lookup?account=' + encodeURIComponent(key));
+    if (!r.found) {
+      _account = null;
+      $('result').innerHTML = '<div class="empty">未找到账号「' + esc(key) +
+        '」，请确认学号/账号是否正确。</div>';
+      tip('');
+      return;
+    }
+    _account = r;
+    await loadRunning();
+    renderResult();
+    tip('查询成功');
+  } catch (e) {
+    tip('查询失败：' + e.message, true);
+  }
+  $('btn-query').disabled = false;
+}
+function renderResult() {
+  if (!_account) return;
+  const courses = _account.courses || [];
+  let html = '<div class="account-head"><span class="account-name">' +
+    esc(_account.name) + '</span>';
+  if (_account.uname) html += '<span class="account-meta">学号 ' + esc(_account.uname) + '</span>';
+  html += '</div>';
+  if (!courses.length) {
+    html += '<div class="empty">这个账号下还没有同步到课程</div>';
+    $('result').innerHTML = html;
+    return;
+  }
+  const statusText = { finished: '已完成', running: '进行中', not_started: '未开始', brushing: '刷课中' };
+  html += '<table><thead><tr><th>课程</th><th>进度</th><th>状态</th><th>操作</th></tr></thead><tbody>';
+  for (const c of courses) {
+    const running = _running[c.id];
+    const cls = running ? 'brushing' : (c.status || 'running');
+    const txt = running ? ('刷课中 ' + Math.round(running) + 's')
+      : (statusText[c.status] || '进行中');
+    html += '<tr class="course-row" data-ref="' + c.id + '">' +
+      '<td><span class="caret">▸</span> ' + esc(c.name || '（未命名）') + '</td>' +
+      '<td><div class="bar"><i style="width:' + (c.progress || 0) + '%"></i></div>' +
+      '<span class="pct">' + (c.progress || 0) + '% · ' + (c.done || 0) + '/' + (c.total || 0) + '</span></td>' +
+      '<td><span class="st ' + cls + '">' + txt + '</span></td>' +
+      '<td><button class="mini rebuild" data-ref="' + c.id + '"' +
+      (running ? ' disabled' : '') + '>' + (running ? '刷课中…' : '重刷') + '</button></td></tr>';
+  }
+  html += '</tbody></table>';
+  $('result').innerHTML = html;
+  $('result').querySelectorAll('tr.course-row').forEach(tr => {
+    tr.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      const ref = parseInt(tr.dataset.ref, 10);
+      const course = (_account.courses || []).find(c => c.id === ref);
+      if (course) toggleChapters(tr, course);
+    });
+  });
+  $('result').querySelectorAll('button.rebuild').forEach(b => {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      doRebuild(parseInt(b.dataset.ref, 10), b);
+    });
+  });
+}
+async function toggleChapters(tr, course) {
+  const next = tr.nextElementSibling;
+  if (next && next.classList.contains('chapter-detail')) {
+    next.remove();
+    tr.querySelector('.caret').textContent = '▸';
+    return;
+  }
+  tr.querySelector('.caret').textContent = '▾';
+  const det = document.createElement('tr');
+  det.className = 'chapter-detail';
+  det.innerHTML = '<td colspan="4" class="chap">加载章节…</td>';
+  tr.after(det);
+  try {
+    const chs = await jget('/api/chapters?course_ref=' + encodeURIComponent(course.id));
+    if (!chs.length) { det.querySelector('.chap').textContent = '暂无章节数据'; return; }
+    det.querySelector('.chap').innerHTML = chs.map(ch =>
+      '<div class="chap-row"><span class="chap-name">' + esc(ch.name || '未分章') + '</span>' +
+      '<span class="chap-pct">' + (ch.percent || 0) + '% · ' + (ch.done || 0) + '/' + (ch.total || 0) + '</span></div>'
+    ).join('');
+  } catch (e) { det.querySelector('.chap').textContent = '加载章节失败：' + e.message; }
+}
+async function doRebuild(ref, btn) {
+  if (!confirm('确定重刷这门课？会真实请求学习通并跑任务。')) return;
+  btn.disabled = true; btn.textContent = '启动中…';
+  try {
+    const r = await jpost('/api/rebuild?course_ref=' + encodeURIComponent(ref));
+    if (!r.ok) {
+      tip('重刷启动失败：' + (r.error || '未知'), true);
+      btn.disabled = false; btn.textContent = '重刷';
+      return;
+    }
+    tip('重刷已启动，进度会自动更新…');
+    await loadRunning();
+    renderResult();
+  } catch (e) {
+    tip('重刷失败：' + e.message, true);
+    btn.disabled = false; btn.textContent = '重刷';
+  }
+}
+async function loadRunning() {
+  try {
+    const list = await jget('/api/running');
+    _running = {};
+    for (const r of list) _running[r.course_ref] = r.elapsed;
+  } catch (e) { /* 忽略 */ }
+}
+async function copyAddr() {
+  const text = location.href;
+  try {
+    await navigator.clipboard.writeText(text);
+    tip('地址已复制：' + text);
+  } catch (e) {
+    // 老浏览器/非 https 下 clipboard 不可用，退化为选中提示
+    const ta = document.createElement('textarea');
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); tip('地址已复制：' + text); }
+    catch (e2) { tip('复制失败，请手动复制：' + text, true); }
+    document.body.removeChild(ta);
+  }
+}
+$('btn-query').addEventListener('click', doQuery);
+$('account').addEventListener('keydown', (e) => { if (e.key === 'Enter') doQuery(); });
+$('btn-copy').addEventListener('click', copyAddr);
+// 有重刷在跑时每 5 秒静默刷新一次
+setInterval(async () => {
+  if (!Object.keys(_running).length || !_account) return;
+  try {
+    const r = await jget('/api/lookup?account=' + encodeURIComponent(_account.uname || _account.uid || ''));
+    if (r.found) { _account = r; await loadRunning(); renderResult(); }
+  } catch (e) { /* 忽略 */ }
+}, 5000);
+</script>
+</body>
+</html>

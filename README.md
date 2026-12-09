@@ -157,7 +157,7 @@ powershell -ExecutionPolicy Bypass -File tools/package_release.ps1
 | **业务引擎层** | `app/engines/*.py` | `chaoxing_api` 接口封装、`account` 会话、`course` 同步、`study` 刷课、`answer` 三级答题、`progress` 四级进度 |
 | **任务调度层** | `app/scheduler/scheduler.py` `app/scheduler/task.py` | QThreadPool + 优先级队列 + 单元状态机 + 暂停/继续/停止 + 熔断 |
 | **GUI 交互层** | `app/ui/main_window.py` `app/ui/pages/*` | 左账号 / 右六页（课程·监控·账号·题库·历史日志·配置）+ 状态栏 + 托盘 |
-| **内置浏览器** | `app/browser/*` `app/browser/js/ocs_bridge.js` | 独立 Profile、登录窗、WebChannel 桥、跨线程页面执行器、OCS 移植脚本 |
+| **内置浏览器** | `app/browser/*` `app/browser/js/ocs_bridge.js` | 独立 Profile、登录窗、CDP 无头真实播放、状态轮询桥、跨线程页面执行器、OCS 移植脚本 |
 
 ### 完整目录
 
@@ -184,8 +184,11 @@ powershell -ExecutionPolicy Bypass -File tools/package_release.ps1
 │  ├─ browser/
 │  │  ├─ profile.py            # 每账号独立 QWebEngineProfile
 │  │  ├─ login_dialog.py       # 内置登录窗 + Cookie/LocalStorage 提取
-│  │  ├─ bridge.py             # QWebChannel 对象（onProgress/onFinished/onQuestion）
+│  │  ├─ daxue_login_dialog.py # 大学搜题酱扫码登录窗
+│  │  ├─ bridge.py             # 桥对象（QWebChannel 预留；现走 __cxState 轮询）
 │  │  ├─ page_runner.py        # 跨线程同步的页面任务执行器
+│  │  ├─ cdp_runner.py         # 随包 Chromium + CDP 真实播放执行器
+│  │  ├─ mixed.py              # 执行器路由（秒刷 / 内置 / CDP）
 │  │  └─ js/ocs_bridge.js      # 页面自动化脚本（播放/弹窗/题目/完成判定）
 │  ├─ scheduler/               # 队列、状态机、线程池
 │  └─ ui/                      # 主窗口、五个功能页、主题、后台任务
@@ -242,7 +245,7 @@ API 模式和页面模式用**同一份 Cookie**：登录后 `seed_profile_cooki
 | 媒体任务 | 页面播放、媒体上报参数生成、断点、降级和熔断 |
 | 本地题库 | 题干清洗、加权相似度、选项正文重映射和安全回写 |
 | 在线搜题 | 独立接口配置、大学搜题酱扫码登录、超时与失败切换 |
-| 页面自动化 | iframe 递归定位、播放器控制、WebChannel 和跨线程执行器 |
+| 页面自动化 | iframe 递归定位、播放器控制、状态轮询桥和跨线程执行器 |
 | 多账号调度 | 线程池、优先级队列、暂停/继续/停止和状态机 |
 | 进度管理 | 服务端校准、四级进度、加权和二次校验 |
 

@@ -43,6 +43,7 @@ SOURCE_LABELS = {
     "ai": "AI",
     "local": "本地题库",
     "online": "在线接口",
+    "daxue": "大学搜题酱",
 }
 #: 题干标记 → 服务端 answertype。
 #: ⚠️ 填空题在服务端是 **2**（不是 5）：实测页面里
@@ -103,6 +104,70 @@ def split_fill_answer(ans: str, expect: int = 0) -> list[str] | None:
     elif len(parts) < expect:
         parts = parts + [""] * (expect - len(parts))
     return parts
+
+
+def map_choice_answer(q: dict, answer: str, multi: bool = False) -> str:
+    """把字母或选项正文稳健映射为服务端要求的 A-H 字母。
+
+    支持三类答案：纯字母（A / AC / A,C / A、B）、带前缀字母（A. /(A)/ 选项A /
+    答案是A）、以及用选项正文匹配。**选项解析失败（choices 为空）时也认字母答案**，
+    否则题库直接给的 "A" 会被判「无法映射」导致整卷拒交。
+    """
+    from ..core.textutil import normalize, strip_option_prefix
+
+    raw = str(answer or "").strip()
+    if not raw:
+        return ""
+    choices = q.get("options") or {}
+    valid = {str(k).upper() for k in choices} or set("ABCDEFGH")
+
+    compact = re.sub(r"[\s,，、/;；|]+", "", raw).upper()
+    if compact and all(c in "ABCDEFGH" for c in compact):
+        letters = sorted(set(compact))
+        if multi:
+            return "".join(letters)
+        return letters[0] if len(letters) == 1 else ""
+    match = re.match(
+        r"^(?:正确|答案|选项|选|是|为|[\s（(【\[）)】\]、.．:：:])*([A-Ha-h])",
+        raw)
+    if match:
+        letter = match.group(1).upper()
+        if letter in valid or not choices:
+            return letter
+
+    target = normalize(raw)
+    if not target:
+        return ""
+    exact: list[str] = []
+    contains: list[str] = []
+    for letter, body in sorted(choices.items()):
+        body_text = normalize(body)
+        body_stripped = normalize(strip_option_prefix(str(body)))
+        if target in (body_text, body_stripped):
+            exact.append(str(letter).upper())
+        elif body_stripped and (target in body_stripped or body_stripped in target):
+            contains.append(str(letter).upper())
+    found = exact or contains
+    if multi:
+        return "".join(sorted(set(found)))
+    if len(set(found)) == 1:
+        return found[0]
+    if found:
+        # 单选多命中：取正文最长的那个（最具体），不再整卷拒绝
+        return max(found, key=lambda L: len(normalize(str(choices.get(L, "")))))
+    return ""
+
+
+def allowed_missing(total: int, kind: str = "") -> int:
+    """允许留空的题数。
+
+    旧逻辑是「答案占比 <95% 整卷不交」：17 题答 16 题 = 94.1%，为了 1 道题
+    把 16 道正确答案全部作废，非常不划算。改成**至少允许留空 1 题**（或 5%，
+    取大者）；含上传/作图题的卷子放宽到「只要答出一题就交」。
+    """
+    if kind == "unsupported":
+        return max(1, total)
+    return max(1, int(total * 0.05))
 
 
 class QuizSolver:
@@ -169,13 +234,14 @@ class QuizSolver:
             emit_log("INFO", MODULE, f"作业已提交过（{state}），跳过", self.account_id)
             return {"ok": False, "skipped": True, "detail": f"已提交：{state}"}
 
-        # 作图题/上传题/论述题这类 AI 答不出来，直接跳过，别乱填
+        # 含作图/上传类题目时**不再整卷放弃**：能文字作答的题目照常作答并提交，
+        # 那几道必须上传文件/画图的留空。用户要求：只要提交能接受文字描述，
+        # 就把文字描述交上去，别因为个别题型让整份作业一道不交。
         kind = self._work_kind(page)
         if kind == "unsupported":
             emit_log("WARN", MODULE,
-                     f"「{task.get('title', '')}」含作图/上传类题目，AI 无法作答，跳过",
+                     f"「{task.get('title', '')}」含需上传/作图的题，跳过那几题，其余照常作答并提交",
                      self.account_id)
-            return {"ok": False, "skipped": True, "detail": "含不支持作答的题型"}
 
         self._check_stop()
         from .fontdecode import build_map, extract_font
@@ -242,19 +308,20 @@ class QuizSolver:
                    if not str(answers.get(q["qid"]) or "").strip()]
         if missing:
             answered = len(questions) - len(missing)
-            # 答案占比 ≥95%：留空缺答案题照常提交（有把握的照样得分）；
-            # 低于 95% 整卷放弃（多半是空卷，交上去烧掉唯一作答机会没意义）。
-            # 留空不蒙，避免错答倒扣。
-            if answered < len(questions) * 0.95:
+            # 留空容忍度见 allowed_missing()：至少允许 1 题，
+            # 别再为了 1 道题把整卷正确答案全部作废。
+            allowed = allowed_missing(len(questions), kind)
+            if answered <= 0 or len(missing) > allowed:
                 return {
                     "ok": False,
                     "detail": (
                         f"所选答题来源只给出 {answered}/{len(questions)} 道答案"
-                        f"（<95%），未提交"
+                        f"（缺口 {len(missing)} 题 > 允许 {allowed} 题），未提交"
                     ),
                 }
             emit_log("WARN", MODULE,
-                     f"答案不全（{answered}/{len(questions)}，≥95% 照交）：留空缺答案题提交；"
+                     f"答案不全（{answered}/{len(questions)}，缺 {len(missing)} 题，"
+                     f"允许 {allowed} 题）→ 留空照常提交；"
                      f"缺答案：{' | '.join(str(q.get('stem') or '')[:24] for q in missing[:3])}",
                      self.account_id)
 
@@ -267,6 +334,32 @@ class QuizSolver:
         from .answer import answer_source_order
 
         return answer_source_order(ConfigRepo.load_all())
+
+    @staticmethod
+    def _accept_answer(q: dict, ans: str) -> str:
+        """把来源答案规范化成**可直接提交**的形式；不可用返回 ""。
+
+        ⚠️ 单选/多选的答案必须在**本题选项**上映射得出来才算数。以前不校验，
+        题库命中一条格式不匹配的记录（例如简答的长文本、填空的 `A # B`）后，
+        答案被原样收下，提交时整卷报「答案无法映射到选项」而拒交——
+        用户看到的就是「本地题库作答 4 题，然后整卷不交」。
+        """
+        text = str(ans or "").strip()
+        if not text:
+            return ""
+        qtype = int(q.get("type") or 0)
+        if qtype == 1:
+            return map_choice_answer(q, text, multi=True)
+        if qtype == 0:
+            return map_choice_answer(q, text, multi=False)
+        if qtype == 3:
+            low = text.lower()
+            if low in _JUDGE_TRUE:
+                return "true"
+            if low in _JUDGE_FALSE:
+                return "false"
+            return ""
+        return text
 
     def _solve_by_sources(self, questions: list[dict],
                           order: list[str]) -> dict[str, str]:
@@ -282,7 +375,15 @@ class QuizSolver:
                 if not pending:
                     break
                 if mode == "ai":
-                    got = self._solve_with_ai(pending)
+                    got = {}
+                    for q, ans in (self._solve_with_ai(pending) or {}).items():
+                        # AI 也会答出「选项正文/多余标点」，同样先过映射校验
+                        target = next((x for x in pending if x["qid"] == q), None)
+                        if target is None:
+                            continue
+                        ok = self._accept_answer(target, ans)
+                        if ok:
+                            got[q] = ok
                     answers.update(got)
                 elif mode == "local":
                     got = {}
@@ -294,6 +395,7 @@ class QuizSolver:
                             q["stem"], options, TYPE_SOURCES.get(q["type"], ""))
                         if hit:
                             ans = normalize_answer(hit.answer, options)
+                            ans = self._accept_answer(q, ans)
                             if ans:
                                 got[q["qid"]] = ans
                     answers.update(got)
@@ -318,6 +420,23 @@ class QuizSolver:
                             TYPE_SOURCES.get(q["type"], ""))
                         if hit:
                             ans = normalize_answer(hit.answer, options)
+                            ans = self._accept_answer(q, ans)
+                            if ans:
+                                got[q["qid"]] = ans
+                    answers.update(got)
+                elif mode == "daxue":
+                    # 大学搜题酱是独立来源：通用在线接口没答出来的题，
+                    # 在这里再试一遍（带登录 cookie，命中率高得多）。
+                    got = {}
+                    for q in pending:
+                        options = [
+                            body for _letter, body in sorted(q.get("options", {}).items())
+                        ]
+                        hit = engine.solve_daxue(
+                            q["stem"], options, TYPE_SOURCES.get(q["type"], ""))
+                        if hit:
+                            ans = normalize_answer(hit.answer, options)
+                            ans = self._accept_answer(q, ans)
                             if ans:
                                 got[q["qid"]] = ans
                     answers.update(got)
@@ -327,6 +446,15 @@ class QuizSolver:
                     emit_log(
                         "INFO", MODULE,
                         f"{SOURCE_LABELS.get(mode, mode)} 作答 {len(got)} 题",
+                        self.account_id,
+                    )
+                else:
+                    # 来源给 0 题时必须留痕：以前什么都不打，日志里看起来像
+                    # 「本地 16 题 → 直接整卷不交」，完全看不出在线接口没答出来。
+                    emit_log(
+                        "INFO", MODULE,
+                        f"{SOURCE_LABELS.get(mode, mode)} 未给出新答案"
+                        f"（仍有 {len(pending)} 题待答）",
                         self.account_id,
                     )
                 pending = [q for q in questions if q["qid"] not in answers]
@@ -361,10 +489,16 @@ class QuizSolver:
 
     @staticmethod
     def _work_kind(html: str) -> str:
-        """识别作业里有没有 AI 答不了的题型（作图、上传附件、录音）。"""
-        if re.search(r"qtype=[\"']?(?:6|7|9)\b", html):
+        """识别作业里有没有真的无法作答的题型（上传附件 / 作图 / 录音）。
+
+        ⚠️ 不要把 qtype 6/7 算进来：学习通里 6=论述、7=计算，本模块的
+        ``QTYPE_NAMES`` 自己就把它们当 essay 处理。以前这里匹配 6|7，
+        导致整份只含论述/计算题的作业被判「含不支持作答的题型」直接跳过，
+        用户看到的就是「作业答不了」。
+        """
+        if re.search(r"name=[\"']fileUpload|type=[\"']file[\"']|上传附件|录音题", html):
             return "unsupported"
-        if re.search(r"name=[\"']fileUpload|type=[\"']file[\"']|上传附件|作图题|画图题", html):
+        if re.search(r"作图题|画图题|qtype=[\"']?9\b", html):
             return "unsupported"
         return "normal"
 
@@ -1020,35 +1154,8 @@ class QuizSolver:
             return m.group(1) if m else default
 
         def choice_answer(q: dict, answer: str, multi: bool = False) -> str:
-            """把字母或选项正文稳健映射为服务端要求的 A-H 字母。"""
-            from ..core.textutil import normalize, strip_option_prefix
-
-            raw = str(answer or "").strip()
-            choices = q.get("options") or {}
-            direct = sorted({
-                c for c in raw.upper()
-                if c in "ABCDEFGH" and c in choices
-            })
-            if direct and (multi or len(direct) == 1):
-                return "".join(direct) if multi else direct[0]
-
-            target = normalize(raw)
-            if not target:
-                return ""
-            exact = []
-            contains = []
-            for letter, body in sorted(choices.items()):
-                body_text = normalize(body)
-                body_stripped = normalize(strip_option_prefix(str(body)))
-                if target in (body_text, body_stripped):
-                    exact.append(str(letter).upper())
-                elif body_stripped and (
-                        target in body_stripped or body_stripped in target):
-                    contains.append(str(letter).upper())
-            found = exact or contains
-            if multi:
-                return "".join(sorted(set(found)))
-            return found[0] if len(set(found)) == 1 else ""
+            # 复用模块级实现（便于单测）；选项解析失败时也认字母答案
+            return map_choice_answer(q, answer, multi)
 
         # 与 _work_kind 的「不支持作答」判定保持一致：qtype 6/7/9（作图/上传/
         # 录音）不按主观题提交，整卷跳过，防止把垃圾答案交上去。

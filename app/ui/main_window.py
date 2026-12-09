@@ -41,7 +41,16 @@ from ..core.repo import AccountRepo, ConfigRepo, CourseRepo
 from ..engines.account import account_manager
 from ..scheduler.scheduler import Scheduler
 from ..scheduler.task import UnitState
-from .pages import AccountPage, BankPage, CoursePage, HistoryPage, MonitorPage, SettingsPage
+from .pages import (
+    AccountPage,
+    BankPage,
+    CoursePage,
+    HistoryPage,
+    MonitorPage,
+    SettingsPage,
+    WebAdminPage,
+    WebSettingsPage,
+)
 from .theme import apply_theme  # noqa: F401  (供 main 复用)
 from .workers import run_async
 
@@ -261,6 +270,8 @@ class MainWindow(QMainWindow):
         self.bank_page = BankPage()
         self.history_page = HistoryPage()
         self.settings_page = SettingsPage()
+        self.web_settings_page = WebSettingsPage()
+        self.web_admin_page = WebAdminPage()
         self.account_page = AccountPage(self.profiles())
         self.monitor_page.set_scheduler(self.scheduler)
 
@@ -270,6 +281,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.bank_page, "题库")
         self.tabs.addTab(self.history_page, "历史日志")
         self.tabs.addTab(self.settings_page, "配置")
+        self.tabs.addTab(self.web_settings_page, "查询系统设置")
+        self.tabs.addTab(self.web_admin_page, "后台系统管理")
         self.tabs.tabBar().setExpanding(False)
         return self.tabs
 
@@ -796,6 +809,9 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:  # noqa: N802
         # X = 退出：清理后台资源后结束事件循环。
         # （最小化到托盘走 changeEvent → _minimize_to_tray，不经过这里）
+        page = getattr(self, "web_settings_page", None)
+        if page is not None:
+            page.shutdown()
         self._shutdown_services()
         tray = getattr(self, "tray", None)
         if tray is not None:

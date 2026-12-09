@@ -338,7 +338,7 @@ def test_daxue_online_hit_auto_caches_answer(monkeypatch):
         "answer.searchers": "[]",
     })
 
-    hit = engine.solve_online(
+    hit = engine.solve_daxue(
         "PLC输入模块一般使用_____隔离", [], "fill")
     engine.close()
 
@@ -463,12 +463,13 @@ def test_both_online_groups_disabled_does_not_create_client(monkeypatch):
 def test_answer_source_order_counts_daxue_as_independent_online_source():
     from app.engines.answer import answer_source_order
 
+    # 大学搜题酱现在是独立来源，不再折叠成 "online"
     assert answer_source_order({
         "answer.use_local": "0",
         "answer.use_online": "0",
         "answer.use_ai": "0",
         "answer.use_daxuesoutijiang": "1",
-    }) == ["online"]
+    }) == ["daxue"]
     assert answer_source_order({
         "answer.use_local": "1",
         "answer.use_online": "0",

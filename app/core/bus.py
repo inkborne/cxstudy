@@ -95,10 +95,19 @@ class SignalBus:
     # ---------------------------------------------------------- 发布
     def emit(self, event: str, payload: Any = None) -> None:
         """任意线程可调用。Qt 下经信号排队到主线程。"""
-        if HAS_QT:
-            self._bridge.sig.emit(event, payload)
-        else:
-            self._dispatch(event, payload)
+        if HAS_QT and not getattr(self, "_bridge_dead", False):
+            try:
+                self._bridge.sig.emit(event, payload)
+                return
+            except RuntimeError:
+                # 程序退出/窗口销毁阶段，Qt 侧的 QObject 可能已经回收，emit 会抛
+                # ``RuntimeError: Signal source has been deleted``。以前这个异常会
+                # 一路冒到业务层（日志里表现为「会话校验异常: Signal source has been
+                # deleted」），把整段校验带崩。标记后改走同线程直发：日志照常落库，
+                # 已销毁的订阅者由 _dispatch 逐个吞掉异常。
+                self._bridge_dead = True
+                print("[bus] Qt 桥已销毁，后续事件走同线程直发")
+        self._dispatch(event, payload)
 
     def emit_direct(self, event: str, payload: Any = None) -> None:
         """无视线程排队直接分发（仅测试或已在主线程时使用）。"""

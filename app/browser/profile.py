@@ -27,7 +27,8 @@ def seed_profile_cookies(profile: QWebEngineProfile, cookies: dict) -> int:
 
     这一步是**必须**的：账号密码登录只写数据库，不会自动出现在浏览器 Profile 里，
     导致页面模式打开章节时是未登录状态 → 学习通返回错误页 → ``loadFinished(False)``
-    （表现就是日志里的「页面加载失败」）。返回写入条数。
+    （表现就是日志里的「页面加载失败」）。返回**提交写入**的条数——
+    setCookie 异步入库、单条失败仅记 DEBUG 日志，实际成功条数不可知。
     """
     if not cookies or profile is None:
         return 0

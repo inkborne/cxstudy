@@ -82,13 +82,21 @@ PLAYER_JS = r"""
       try { var cd = frames[k].contentDocument; if (cd && docs.indexOf(cd)<0) docs.push(cd); } catch(e) {}
     }
   }
-  var cur=0, dur=0, ended=media.length>0, paused=true;
+  // 只盯「时长最大的」媒体（与 cdp PROBE_JS 同一目标选择）：全页聚合会让
+  // cur/dur 跨元素错位，且伴音/循环元素永不 ended → 任务永远判不了完成。
+  var best=null;
   for (var m=0;m<media.length;m++){
     var el=media[m];
-    cur = Math.max(cur, el.currentTime || 0);
-    dur = Math.max(dur, el.duration || 0);
-    if (!el.ended) ended = false;
-    if (!el.paused) paused = false;
+    var src=(el.currentSrc||el.src||'');
+    if (src && src.indexOf('http')!==0) continue;
+    if (!best || (el.duration||0) > (best.duration||0)) best=el;
+  }
+  var cur=0, dur=0, ended=false, paused=true;
+  if (best){
+    cur = best.currentTime || 0;
+    dur = best.duration || 0;
+    ended = !!best.ended;
+    paused = !!best.paused;
   }
   // 计算「播放按钮」在顶层视口的坐标，供 Python 发真实鼠标事件
   function topPoint(el){
@@ -308,7 +316,8 @@ class _PageJob(QObject):
             profile._cx_seeded = True   # type: ignore[attr-defined]
         except Exception:
             pass
-        emit_log("INFO", MODULE, f"已向浏览器 Profile 注入 {count} 条 Cookie（{uid}）",
+        emit_log("INFO", MODULE,
+                 f"已向浏览器 Profile 提交 {count} 条 Cookie 写入（setCookie 异步，{uid}）",
                  account.get("id"))
 
     # ---------------------------------------------------------- 启动
@@ -451,8 +460,15 @@ class _PageJob(QObject):
         # 其它类型：停留一段时间，交给学习通前端。
         # ⚠️ 不能对媒体类无条件 _finish(True)：视频任务若被路由进 _PageJob，
         # 30 秒“假成功”会掩盖没播完的事实。媒体交给播放驱动判定
-        # （ended 才成功、2 分钟无进度失败），这里只兜非媒体的展示类任务。
+        # （ended 才成功、2 分钟无进展失败）；测验/作业必须由答题链路判定，
+        # 页面模式不能替它报成功；其余停留类任务停留 30 秒兜底。
         if task_type in ("video", "audio"):
+            return
+        if task_type in ("quiz", "homework"):
+            emit_log("WARN", MODULE,
+                     f"任务 {task_type} 不应由页面模式判定完成，按失败收尾",
+                     self.request.get("account_id"))
+            QTimer.singleShot(1000, lambda: self._finish(False))
             return
         grace = 30_000
         emit_log("INFO", MODULE,
@@ -554,11 +570,13 @@ class _PageJob(QObject):
                 self._last_cur = cur
                 self._play_started = True
                 self._click_tries = 0
-            elif not ended and not self._play_started:
-                # 没在播 → 用**真实鼠标事件**点播放器按钮（不用 JS 的 play()，
-                # 那会触发播放器内部递归把进程搞成栈溢出）
-                if self._click_tries < 8:
-                    self._click_play(btn)
+                self._idle_ticks = 0      # 有进展就重置停滞计数
+            elif not ended and paused and self._click_tries < 8:
+                # 没在播（含播放中途被播放器自动暂停——cdp 模式实测 2 秒后
+                # 就会自动暂停，页面模式必须同样能恢复）→ 用**真实鼠标事件**
+                # 点播放器按钮（不用 JS 的 play()，那会触发播放器内部递归
+                # 把进程搞成栈溢出）。只在 paused 时点，避免把在播视频点暂停。
+                self._click_play(btn)
             if ended and dur > 0:
                 emit_log("INFO", MODULE,
                          f"视频播放完毕（{int(dur)}s），等待服务端记账",
@@ -566,10 +584,12 @@ class _PageJob(QObject):
                 self._finish(True)
                 return
 
-        # 兜底：长时间没有任何媒体进度，判定失败（不要卡到超时）
+        # 兜底：长时间没有任何播放进展（没开始、中途卡死都算），判定失败
+        # （不要卡到 600s 超时）
         self._idle_ticks = getattr(self, "_idle_ticks", 0) + 1
-        if self._idle_ticks > 40 and not self._play_started:     # ≈2 分钟
-            emit_log("WARN", MODULE, "两分钟内视频没有开始播放，放弃该任务点",
+        if self._idle_ticks > 40:     # ≈2 分钟无进展
+            emit_log("WARN", MODULE,
+                     "两分钟内没有播放进展（未开始或中途停滞），放弃该任务点",
                      self.request.get("account_id"))
             self._finish(False)
 
@@ -590,8 +610,12 @@ class _PageJob(QObject):
             # focusProxy() 在对象已销毁时会抛 RuntimeError（炸出 Qt 槽），必须在 try 内
             target = self.view.focusProxy() or self.view
             for kind in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease):
+                # buttons 是事件后的按键状态：松开事件必须传 NoButton，
+                # 两个事件都传 LeftButton 会被当成「一直按着」，click 不触发
+                buttons = (Qt.LeftButton if kind == QEvent.MouseButtonPress
+                           else Qt.NoButton)
                 ev = QMouseEvent(kind, pos, target.mapToGlobal(pos.toPoint()),
-                                 Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+                                 Qt.LeftButton, buttons, Qt.NoModifier)
                 QApplication.sendEvent(target, ev)
             emit_log("INFO", MODULE,
                      f"点击播放器按钮 ({x},{y})，第 {self._click_tries} 次",

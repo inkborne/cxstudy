@@ -421,7 +421,15 @@ def test_non_job_document_skips_reporting(env):
         "job_id": "j1",
         "extra": {"jtoken": "token"},
     }
-    engine._do_doc(task, CourseRepo.get(cref))
+    # 非任务点文档：不上报，但必须**按终态跳过**而不是「正常返回」。
+    # 正常返回会让 run_task 去服务端校验完成度 → 永远 remote_not_confirmed → 假失败。
+    import pytest
+
+    from app.engines.study import TaskFailed
+
+    with pytest.raises(TaskFailed) as exc:
+        engine._do_doc(task, CourseRepo.get(cref))
+    assert "非任务点" in str(exc.value)
 
 
 def test_document_page_fallback_propagates_to_verified_path(env):

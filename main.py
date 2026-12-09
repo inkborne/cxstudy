@@ -42,6 +42,16 @@ if "--test-url" in sys.argv:
 START_TS = time.time()
 _keep_alive: list = []
 
+# Web 查课系统模式：在导入 Qt 之前分流——不起 GUI、不 import PySide6，
+# 直接起 web 服务（否则单文件 exe 解压 + Qt 导入会拖很久，浏览器迟迟打不开）。
+# 用法：CxStudy.exe --server --port 8600 --token 口令
+if "--server" in sys.argv:
+    sys.argv = [sys.argv[0]] + [a for a in sys.argv[1:] if a != "--server"]
+    from app.server.http_server import main as _server_main
+
+    _server_main()
+    raise SystemExit(0)
+
 
 def _trace(msg: str) -> None:
     """自检轨迹：即使进程中途崩溃，也能知道停在哪一步。"""

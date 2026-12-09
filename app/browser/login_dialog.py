@@ -77,8 +77,11 @@ class LoginDialog(QDialog):
 
     logged_in = Signal(dict)
 
-    #: 身份类 Cookie：基线里的旧值绝不带出 payload，防止新旧账号串号
-    _IDENTITY_KEYS = ("_uid", "UID", "uid", "puid", "vc", "uf", "fid")
+    #: 身份类 Cookie：基线里的旧值绝不带出 payload，防止新旧账号串号。
+    #: DSSTASH_LOG 内含 US_<uid>（uid_from_cookies 会从中提取 uid），
+    #: 同样不能把旧账号的值带出去。
+    _IDENTITY_KEYS = ("_uid", "UID", "uid", "puid", "vc", "uf", "fid",
+                      "DSSTASH_LOG")
 
     def __init__(self, profile: QWebEngineProfile, parent=None):
         super().__init__(parent)
@@ -87,11 +90,12 @@ class LoginDialog(QDialog):
         self.profile = profile
         self._cookies: dict[str, str] = {}
         self._cookies_scoped: dict[tuple, str] = {}   # (name, domain) → value
-        self._baseline: dict[str, str] = {}   # loadAllCookies 历史基线（800ms 后拍）
+        self._baseline: dict[str, str] = {}   # loadAllCookies 历史基线（分三次拍）
         self._baseline_scoped: dict[tuple, str] = {}
         self._captured = False
         self._loaded_once = False
         self._pending_extract = False
+        self._poll_kicked = False
         self._page_state: dict = {}
         self._closed = False
 
@@ -143,7 +147,11 @@ class LoginDialog(QDialog):
         # 基线快照：loadAllCookies 会把 Profile 全部历史 Cookie 异步回放进
         # _cookies。稍后拍基线，之后只信任「与基线不同」的新增/变更 Cookie，
         # 否则没登录点提取会拿旧账号的 _uid 误判登录成功（串号）。
-        QTimer.singleShot(800, self._snapshot_baseline)
+        # 分三次拍（400/900/1400ms）：回放可能慢于单次固定延迟，漏拍的旧
+        # Cookie 会被当成「本次新增」；三次都远早于用户可能完成的登录动作，
+        # 不会吞掉真正的新 Cookie。
+        for delay in (400, 900, 1400):
+            QTimer.singleShot(delay, self._snapshot_baseline)
         self.page.urlChanged.connect(self._on_url)
 
         self.reload_page()
@@ -238,6 +246,7 @@ class LoginDialog(QDialog):
         if self._captured or self._pending_extract:
             return
         self._pending_extract = True
+        self._poll_kicked = False
         self._page_state = {}
         self.btn_done.setEnabled(False)
         self.tip.setText("正在读取 Cookie 和页面登录状态…")
@@ -272,8 +281,15 @@ class LoginDialog(QDialog):
             0,
             self._on_page_state,
         )
-        # JS 回调异常时也不能永久卡住按钮。
-        QTimer.singleShot(1200, lambda: self._poll_cookies(0))
+        # JS 回调异常时也不能永久卡住按钮。回调成功时 _poll_kicked 已置位，
+        # 这条兜底链不再重复启动第二条轮询链（双链会翻倍 loadAllCookies）。
+        QTimer.singleShot(1200, self._fallback_poll)
+
+    def _fallback_poll(self) -> None:
+        if self._poll_kicked:
+            return
+        self._poll_kicked = True   # 迟到的 JS 回调不再另起一条轮询链
+        self._poll_cookies(0)
 
     def _on_page_state(self, result) -> None:
         self._page_state = parse_page_login_state(result or "{}")
@@ -281,6 +297,7 @@ class LoginDialog(QDialog):
         for name, value in visible.items():
             if name and value is not None:
                 self._cookies[str(name)] = str(value)
+        self._poll_kicked = True
         self._poll_cookies(0)
 
     def _poll_cookies(self, attempt: int) -> None:

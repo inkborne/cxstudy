@@ -584,9 +584,29 @@ class ChaoxingAPI:
         # “考核点已经完成”的假成功，服务端并不会为它新增完成数。
         has_job = att.get("job") is not None
         extra["has_job"] = has_job
-        explicit_done = (_as_bool(att.get("isPassed")) or
-                         _as_bool(att.get("isFiled")) or
-                         _as_bool(att.get("jobFinish")))
+        # 测验/作业的完成**必须**有「交卷」证据（isFiled / jobFinish / submit）。
+        # 不能套用通用的 isPassed：isPassed 在「章节任务点已完成」（PPT+视频都做完）
+        # 时也会是 true，于是测验题一道没答就被判 done——用户看到的「假作答」。
+        # 实测测验卡片常常一个完成字段都不带（prop={}），这种「无从判断」必须
+        # 记成 None（未知），既不能当 False（已交的卷子会被反复重开），
+        # 也不能当 True（那是假完成）。
+        if task_type in (TaskType.QUIZ, TaskType.HOMEWORK):
+            has_quiz_field = (
+                any(k in att for k in ("isFiled", "jobFinish", "submit"))
+                or any(k in prop for k in ("isFiled", "jobFinish", "submit"))
+            )
+            filed_quiz = (_as_bool(att.get("isFiled"))
+                          or _as_bool(att.get("jobFinish"))
+                          or _as_bool(att.get("submit"))
+                          or _as_bool(prop.get("isFiled"))
+                          or _as_bool(prop.get("jobFinish"))
+                          or _as_bool(prop.get("submit")))
+            explicit_done = filed_quiz
+            extra["quiz_filed"] = filed_quiz if has_quiz_field else None
+        else:
+            explicit_done = (_as_bool(att.get("isPassed")) or
+                             _as_bool(att.get("isFiled")) or
+                             _as_bool(att.get("jobFinish")))
 
         return {
             "task_key": f"{job_id or object_id}_{raw_type or 'x'}",
@@ -622,6 +642,18 @@ class ChaoxingAPI:
                 TaskType.DOCUMENT.value, TaskType.PPT.value)
                 and remote.get("has_job") is False):
             return True
+        # 测验/作业：卡片没有任何交卷字段时「无从判断」→ None（未知）。
+        # 返回 False 会让已交卷的卷子每轮被重开重交；返回 True 就是假完成。
+        if remote.get("task_type") in (
+                TaskType.QUIZ.value, TaskType.HOMEWORK.value):
+            ex = remote.get("extra") or {}
+            if "quiz_filed" in ex:
+                qf = ex.get("quiz_filed")
+                return None if qf is None else bool(qf)
+            # 老结构卡片没有 quiz_filed 标记：退回旧语义（信 filed）
+            if "filed" in remote:
+                return bool(remote.get("filed"))
+            return None
         if "filed" in remote:
             return bool(remote.get("filed"))
         prop = (remote.get("extra") or {}).get("property") or {}

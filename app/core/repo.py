@@ -378,10 +378,15 @@ class TaskRepo:
 
     @staticmethod
     def reset_chapter(chapter_ref: int) -> None:
-        """把某章节的任务重新标成待完成（服务端回查发现没做完时用）。"""
+        """把某章节的任务重新标成待完成（服务端回查发现没做完时用）。
+
+        测验/作业已交卷无法重做：回退只会重复提交被判「作答异常」，还让用户
+        以为题没交上。它们不参与章节级回退（章节没完成通常是视频/PPT 还没做完）。
+        """
         db.execute(
             "UPDATE task SET status='pending', attempts=0, last_error=NULL, done_at=NULL "
-            "WHERE chapter_ref=? AND status IN ('done','skipped')",
+            "WHERE chapter_ref=? AND status IN ('done','skipped') "
+            "AND task_type NOT IN ('quiz','homework')",
             (chapter_ref,),
         )
 

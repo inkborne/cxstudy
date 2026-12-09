@@ -134,15 +134,16 @@ def test_submitted_state_not_submitted_wins():
 
 # ---------------------------------------------------- FINAL_SKIP 终态分类
 def test_final_skip_covers_structural_reasons():
-    """403/作图题/展示页等结构性 skip 不能每轮复活重跑。"""
-    import inspect
-
+    """403/作图题/展示页/问卷等结构性 skip 不能每轮复活重跑。"""
     from app.engines import study
 
-    src = inspect.getsource(study.StudyEngine._precheck)
-    assert "作业不可访问" in src
-    assert "含不支持作答" in src
-    assert "内容展示页" in src
+    # 判据已提成模块级常量（_precheck 里直接引用），断言常量本身
+    reasons = study.FINAL_SKIP_HINT
+    assert "作业不可访问" in reasons
+    assert "含不支持作答" in reasons
+    assert "内容展示页" in reasons
+    assert "问卷" in reasons
+    assert "非任务点" in reasons
 
 
 # ---------------------------------------------------- 题库

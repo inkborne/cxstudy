@@ -28,14 +28,15 @@ MODULE = "browser"
 BUILTIN_TYPES = ("document", "ppt", "read")
 
 #: 已被风控的账号 → 解除时间戳。到期自动放开，不用手动重启
-_RISK_BLOCKED: dict[int, float] = {}
+#: key 是 account_id，缺失时退回 uid 字符串（绝不能共享 None 键）
+_RISK_BLOCKED: dict[object, float] = {}
 _RISK_LOCK = threading.Lock()
 
 #: 触发风控后自动冷却多久（实测 20~30 分钟服务端会自己解除）
 RISK_COOLDOWN = 20 * 60
 
 
-def _blocked_for(acc: int) -> float:
+def _blocked_for(acc: object) -> float:
     """返回还需等待的秒数（0 表示已经解除）。"""
     with _RISK_LOCK:
         until = _RISK_BLOCKED.get(acc)
@@ -48,7 +49,7 @@ def _blocked_for(acc: int) -> float:
         return left
 
 
-def _mark_blocked(acc: int) -> None:
+def _mark_blocked(acc: object) -> None:
     with _RISK_LOCK:
         _RISK_BLOCKED[acc] = time.time() + RISK_COOLDOWN
 
@@ -92,6 +93,8 @@ def mixed_executor_factory(session, gate=None):
             qt_executor = PageRunnerService.instance().make_executor(session, gate=gate)
         ttype = str(task.get("task_type") or "")
         acc = getattr(session, "account_id", None)
+        # 风控冷却按账号隔离；account_id 缺失时退回 uid，绝不能共享 None 键
+        risk_key = acc if acc is not None else f"uid:{getattr(session, 'uid', '')}"
         speed_mode = _speed_mode()          # ← 实时读，勾选后立刻生效
         fallback_page = _speed_fallback_page()
         gateway_403 = ""
@@ -102,7 +105,7 @@ def mixed_executor_factory(session, gate=None):
             emit_log("DEBUG", MODULE, f"任务已完成，跳过：{str(task.get('title'))[:24]}", acc)
             return True
         # 账号还在风控冷却期：直接跳过，等自动解除
-        left = _blocked_for(acc)
+        left = _blocked_for(risk_key)
         if left > 0:
             return False
 
@@ -183,7 +186,7 @@ def mixed_executor_factory(session, gate=None):
                         return False
                     break
                 except RiskBlocked as exc:
-                    _mark_blocked(acc)
+                    _mark_blocked(risk_key)
                     emit_log("ERROR", MODULE,
                              f"触发风控（{exc}）→ 自动冷却 {RISK_COOLDOWN // 60} 分钟"
                              "；请在本程序内重新校验/登录账号完成验证，到点后会自动继续",

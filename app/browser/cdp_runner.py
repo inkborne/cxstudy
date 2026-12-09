@@ -13,7 +13,7 @@
 - 纯标准库实现 WebSocket（不依赖 playwright/selenium，pip 装不上也不影响打包）
 - 默认使用 Edge ``--headless=new``：保留 H.264/AAC，但不创建可见浏览器窗口；
   同时关闭后台节流，避免媒体加载卡在 ``readyState=0``
-- 完成条件按页面明示的规则：观看时长 ≥ 总时长 90%
+- 完成条件按页面明示的规则：观看时长 ≥ 总时长 99.5%（``WATCH_RATIO``）
 
 阻塞式同步实现，可直接在工作线程里调用，不需要 Qt 事件循环。
 """
@@ -127,7 +127,7 @@ def pick_free_port() -> int:
 
 
 def release_port(port: int) -> None:
-    """实例彻底关闭后归还端口（注册表只跟踪并发在用的端口）。"""
+    """归还端口（shutdown() 在实例进入销毁流程时调用；注册表只跟踪在用端口）。"""
     with _USED_PORTS_LOCK:
         _USED_PORTS.discard(int(port))
 
@@ -173,10 +173,11 @@ def terminate_process_tree(proc: subprocess.Popen, timeout: float = 8.0) -> None
     except Exception:
         try:
             proc.kill()
+            proc.wait(timeout=timeout)   # kill 后必须 wait：POSIX 否则留僵尸进程
         except Exception:
             pass
 
-#: 页面要求的完成条件（截图里写明）：观看时长 ≥ 总时长 90%
+#: 页面要求的完成条件：观看时长 ≥ 总时长 99.5%（0.995）
 # 页面模式只在末尾仍未结束时才交付。受限视频在 92% 就可能被服务端拒绝，
 # 程序不能提前返回；留 0.5% 给末端心跳和 ended 事件即可。
 WATCH_RATIO = 0.995
@@ -323,14 +324,15 @@ CLICK_JS = r"""
         return JSON.stringify({btn: Object.assign({sel}, p)});
     }
   }
-  // 播放器中途自动暂停时，点控制栏的播放键（只在 video 确实 paused 时点，
-  // 避免把正在播放的视频误暂停）。
+  // 播放器中途自动暂停时，点控制栏的播放键。必须挑「时长最大的视频」，与
+  // PROBE_JS 保持同一目标——否则点了 A 却盯 B 的进度，永远判定为卡住。
   for (const d of docs) {
     let v = null;
     try {
       for (const x of d.querySelectorAll('video')) {
         const src = x.currentSrc || x.src || '';
-        if (src.indexOf('http') === 0) { v = x; break; }
+        if (src.indexOf('http') !== 0) continue;
+        if (!v || (x.duration || 0) > (v.duration || 0)) v = x;
       }
     } catch (e) {}
     if (!v || !v.paused) continue;
@@ -422,7 +424,10 @@ RESUME_JS = r"""
     try {
       for (const x of d.querySelectorAll('video')) {
         const src = x.currentSrc || x.src || '';
-        if (src.indexOf('http') === 0) { v = x; break; }
+        if (src.indexOf('http') !== 0) continue;
+        // 与 PROBE_JS/CLICK_JS 保持同一目标（时长最大的视频），
+        // 否则恢复了 A 却盯 B 的进度，永远判卡住
+        if (!v || (x.duration || 0) > (v.duration || 0)) v = x;
       }
     } catch (e) {}
     if (!v) continue;
@@ -558,7 +563,9 @@ class _WS:
         except Exception:
             # 半截帧不能留在 _buf 里：下次 call 会从非帧边界续读，
             # payload 长度被解析成天文数字，级联“CDP 读取失败”把整个
-            # 会话拆掉。超时/断链一律丢弃缓冲重新同步帧边界。
+            # 会话拆掉。这里丢弃缓冲：断链场景可干净收场；超时场景剩余
+            # 帧字节仍在 socket 流里、帧边界实际无法重同步——所以上层
+            # （_is_cdp_error）把这类异常当链路故障整体重建会话，不复用连接。
             self._buf = b""
             raise
         return b"".join(chunks).decode("utf-8", "replace")
@@ -740,6 +747,9 @@ class CdpPlaybackRunner:
         self._ready = False
         self._stopping = False
         self._lock = threading.Lock()
+        # close() 可能被播放线程（CDP 断链兜底）和后台清理线程并发进入，
+        # 单独一把锁保证不重复杀进程/重复关句柄
+        self._close_lock = threading.Lock()
         # 每次启动都用全新的临时目录：复用旧目录时 Edge 可能把 URL 交给残留实例，
         # 结果新进程立刻退出、我们连到的还是 about:blank。
         # 放在 paths.TEMP_DIR（启动时清空），不要扔系统 TEMP——打包后 TEMP 就是
@@ -768,6 +778,8 @@ class CdpPlaybackRunner:
         try:
             d.mkdir(parents=True, exist_ok=True)
         except OSError:
+            # 兜底才退回系统 TEMP（启动清理不覆盖）：仅在 TEMP_DIR 不可用的
+            # 罕见异常路径触发，正常路径绝不扔系统 TEMP。
             return tempfile.mkdtemp(prefix=f"cxedge_{self.port}_")
         return str(d)
 
@@ -852,6 +864,8 @@ class CdpPlaybackRunner:
                  "浏览器模式：随包 Chromium（无窗口）"),
                 self.account_id,
             )
+            if self._stopping:
+                raise RuntimeError("浏览器实例正在关闭，不再启动新进程")
             self._edge = subprocess.Popen(
                 args, stdin=subprocess.DEVNULL,
                 stdout=self._edge_fh or subprocess.DEVNULL,
@@ -886,6 +900,10 @@ class CdpPlaybackRunner:
                     self._dump_edge_log()
                     raise RuntimeError(f"CDP 上下文不可用：{str(exc)[:80]}") from exc
 
+            if self._stopping:
+                # 与后台清理竞态：清理线程已判定本实例作废时，半初始化状态
+                # 不能就地生效，统一走异常回滚（外层 except 会 close）
+                raise RuntimeError("浏览器实例正在关闭，丢弃半初始化连接")
             self._cdp = cdp
             # 把 Cookie 灌进去（CDP 的 Network.setCookie 需要先有 target）
             injected = 0
@@ -924,6 +942,10 @@ class CdpPlaybackRunner:
             emit_log("WARN", MODULE, f"  {line}", self.account_id)
 
     def close(self) -> None:
+        with self._close_lock:
+            self._close_inner()
+
+    def _close_inner(self) -> None:
         self._ready = False
         if self._cdp:
             self._cdp.close()
@@ -948,11 +970,15 @@ class CdpPlaybackRunner:
         run_task 全程持锁（最长 3600s），无限等锁会把关窗卡死；
         拿不到锁时先置停止标志、断开 CDP 通道让播放循环尽快退出，
         真正的清理交给后台线程兜底。
+
+        ⚠️ 清理线程必须是**非 daemon**：daemon 线程在解释器退出时会被
+        直接掐死，taskkill 没跑完就留下 chrome-headless-shell 僵尸进程
+        （closeEvent → QApplication.quit → sys.exit 之间只有几毫秒）。
         """
         self._stopping = True
         # close() 里的 taskkill(/T) 最长 8s + rmtree，多账号逐个执行会把关窗
-        # 卡十几秒。统一丢后台线程：限时抢锁 → 抢到就关，抢不到等播放循环
-        # 释放后关。GUI 线程只置标志、打断 CDP，立即返回。
+        # 卡十几秒。统一丢后台线程：限时抢锁 → 抢到就关；抢不到也直接关
+        # （runner 已作废，宁可打断在播任务，也不能让清理线程死在锁上）。
         cdp = self._cdp
         if cdp is not None:
             try:
@@ -960,23 +986,30 @@ class CdpPlaybackRunner:
             except Exception:
                 pass
 
-        def _close_bg() -> None:
-            if self._lock.acquire(timeout=15):
-                try:
-                    self.close()
-                finally:
-                    self._lock.release()
-            else:
-                self._shutdown_bg()
-
-        threading.Thread(target=_close_bg, daemon=True,
-                         name=f"cx-shutdown-{self.port}").start()
+        t = threading.Thread(target=self._close_bg,
+                             name=f"cx-shutdown-{self.port}")
+        # ⚠️ 必须**显式**设成非 daemon：Thread 默认继承创建者的 daemon 属性，
+        # 而 shutdown() 常常由工作线程（daemon）调用——那样清理线程也是 daemon，
+        # 解释器退出时被直接掐死，taskkill 没跑完就留下浏览器僵尸进程。
+        # 只写注释不设属性等于没修。
+        t.daemon = False
+        with _SHUTDOWN_THREADS_LOCK:
+            _SHUTDOWN_THREADS.add(t)
+        t.start()
         release_port(self.port)
 
-    def _shutdown_bg(self) -> None:
-        """后台兜底：等播放循环释放锁后真正关掉浏览器。"""
-        with self._lock:
-            self.close()
+    def _close_bg(self) -> None:
+        """后台清理：限时抢锁；拿不到锁就不再等（close 自身幂等且线程安全）。"""
+        try:
+            locked = self._lock.acquire(timeout=15)
+            try:
+                self.close()
+            finally:
+                if locked:
+                    self._lock.release()
+        finally:
+            with _SHUTDOWN_THREADS_LOCK:
+                _SHUTDOWN_THREADS.discard(threading.current_thread())
 
     # ---------------------------------------------------------- 执行
     def run_task(self, course: dict, task: dict, enc: str, max_wait: float = 3600.0,
@@ -1023,9 +1056,13 @@ class CdpPlaybackRunner:
             return False
         x, y = int(target["x"]), int(target["y"])
         try:
-            for kind in ("mousePressed", "mouseReleased"):
-                self._cdp.call("Input.dispatchMouseEvent", type=kind, x=x, y=y,
-                               button="left", clickCount=1, buttons=1)
+            # 按下 buttons=1、松开必须 buttons=0。两个都发 1 时浏览器认为鼠标
+            # 一直按着没松开，click 事件不触发——播放/暂停切换静默失效，
+            # 表现就是点了无数次播放器、进度始终不动。
+            self._cdp.call("Input.dispatchMouseEvent", type="mousePressed",
+                           x=x, y=y, button="left", clickCount=1, buttons=1)
+            self._cdp.call("Input.dispatchMouseEvent", type="mouseReleased",
+                           x=x, y=y, button="left", clickCount=1, buttons=0)
             emit_log("INFO", MODULE,
                      f"点击播放器（{target.get('sel')} @{x},{y}）", self.account_id)
             return True
@@ -1199,7 +1236,11 @@ class CdpPlaybackRunner:
             emit_log("WARN", MODULE, f"finishJob 调用异常：{str(exc)[:70]}", self.account_id)
             return False
         emit_log("DEBUG", MODULE, f"文档完成步骤：{res}", self.account_id)
-        return '"ok":true' in str(res).replace(" ", "")
+        try:
+            data = json.loads(res or "{}")
+        except ValueError:
+            return False
+        return bool(data.get("ok"))
 
     def _finish_insertbook_job(self, should_stop=None) -> bool:
         """完成 Chaoxing ``insertbook`` 电子书任务。
@@ -1351,7 +1392,10 @@ class CdpPlaybackRunner:
 """
         try:
             data = json.loads(self._cdp.evaluate(js, timeout=8, tries=1) or "{}")
-        except Exception:
+        except Exception as exc:
+            if _is_cdp_error(exc):
+                # 链路故障不能当成「没人脸遮罩」吞掉，交给上层重建浏览器
+                raise
             return {"required": False}
         return data if isinstance(data, dict) else {"required": False}
 
@@ -1405,11 +1449,14 @@ class CdpPlaybackRunner:
             self._cdp.evaluate(NET_HOOK_JS)
         except Exception:
             pass
-        # 先点一下内容区，确保焦点在阅读器上
+        # 先点一下内容区，确保焦点在阅读器上。按下 buttons=1、松开必须
+        # buttons=0（与 _click_video 同一约定），否则 click 不触发、页面
+        # 残留鼠标按下态。
         try:
             for kind in ("mousePressed", "mouseReleased"):
                 self._cdp.call("Input.dispatchMouseEvent", type=kind, x=x, y=y,
-                               button="left", clickCount=1, buttons=1)
+                               button="left", clickCount=1,
+                               buttons=1 if kind == "mousePressed" else 0)
         except Exception:
             pass
         done = 0
@@ -1623,6 +1670,19 @@ class CdpPlaybackRunner:
                 time.sleep(4)   # 留时间给播放器上报
                 return True
         return False
+
+    def _read_rate(self, target_object: str = "") -> float:
+        """读当前视频**真实**倍速（倍速探顶用）。
+
+        不能复用 `_apply_speed` 的返回值：那是「设完立刻读」，播放器随后会异步
+        重置，必须等过重申窗口再读才准。
+        """
+        try:
+            data = json.loads(self._cdp.evaluate(
+                PROBE_JS.replace("__TARGET__", json.dumps(target_object or ""))) or "{}")
+        except Exception:
+            return 1.0
+        return float(((data.get("media") or {}).get("rate")) or 1.0)
 
     def _apply_speed(self, speed: float, target_object: str = "") -> float:
         """把页面里所有 video 的 playbackRate 设成 speed，返回**实际生效**的倍速。
@@ -1903,20 +1963,31 @@ class CdpPlaybackRunner:
                      "该课程已被播放器标记为强制 1x，后续视频按 1x 播放",
                      self.account_id)
         if speed > 1.01:
-            # 自动降级倍速重试：从目标倍速逐级往下试（4x→2x→1.5x→1x），
-            # 每级最多重试一次，取播放器实际接受的最高倍速。这样目标 4x 被拒但
-            # 支持 2x 时落到 2x，而不是直接掉到 1x（否则默认 4x 反而比旧默认 2x 慢）。
-            ladder = [s for s in (4.0, 2.0, 1.5, 1.0) if s <= speed + 0.01] or [1.0]
+            # 自动降级倍速重试：从目标倍速逐级往下试（4x→3x→2x→1.5x→1x；
+            # _speed() 已把倍速钳在 4x 以内，8x/6x 档位永远不会进入），
+            # 取播放器**真正接受**的最高倍速。
+            # ⚠️ 每一级必须「设完之后等过播放器的重申窗口再读」（JS 里在
+            # 120/450/1200/2500ms 会重置回默认），否则读到的是瞬时值 4x，
+            # 实际过几秒又变回 1x —— 用户看到的就是「设了倍速还是 1x 播」。
+            ladder = [s for s in (4.0, 3.0, 2.0, 1.5, 1.0)
+                      if s <= speed + 0.01] or [1.0]
             actual = 1.0
             chosen = 1.0
             for cand in ladder:
-                got = self._apply_speed(cand, target_object)
+                self._apply_speed(cand, target_object)
+                time.sleep(2.7 if cand > 1.01 else 0.3)
+                got = self._read_rate(target_object)
                 if got < cand - 0.5:
-                    time.sleep(1.5)
-                    got = self._apply_speed(cand, target_object)   # 该级重试一次
+                    self._apply_speed(cand, target_object)
+                    time.sleep(2.7 if cand > 1.01 else 0.3)
+                    got = self._read_rate(target_object)
                 actual = got
                 if got >= cand - 0.5:
                     chosen = cand
+                    if cand > 1.01:
+                        emit_log("INFO", MODULE,
+                                 f"该视频支持最高 {actual:g}x（目标 {speed:g}x），"
+                                 "按此倍速播放", self.account_id)
                     break
             if chosen <= 1.01:
                 force_course_1x(course)
@@ -1938,9 +2009,13 @@ class CdpPlaybackRunner:
                              f"倍速只到 {actual:g}x（目标 {self._speed():g}x），"
                              f"预计 {duration / max(actual, 1.0):.0f}s 看完", self.account_id)
 
+        # max_wait 只算真正「看片」的窗口：导航重试/等视频出现/倍速阶梯
+        # （合计最长约 2 分钟）不占预算，否则长视频临界时差这几分钟报超时。
+        started = time.time()
         target = duration * WATCH_RATIO
         last = -1.0
         stall = 0
+        stall_since = time.time()       # 上次有进展的时间，按「秒」判定停滞
         speed_tick = 0
         speed_rejections = 0
         resume_count = 0
@@ -1974,8 +2049,9 @@ class CdpPlaybackRunner:
             if tick % 3 == 0 and self._stop_for_face_verification(task):
                 return False
             self._emit(course, task, cur, dur)
-            # 每轮都记下真实倍速和播放状态，倍速没生效一眼能看出来
-            if speed > 1.01:
+            # 每轮都记下真实倍速和播放状态；1x 时也定期打一次（否则 5 分钟没
+            # 日志，用户以为整个程序卡死了）
+            if speed > 1.01 or tick % 6 == 0:
                 emit_log("DEBUG", MODULE,
                          f"进度 {cur:.0f}/{dur:.0f}s  倍速={rate:g}x  "
                          f"paused={media.get('paused')}  ready={media.get('ready')} "
@@ -2025,7 +2101,7 @@ class CdpPlaybackRunner:
                     self._apply_speed(speed, target_object)
             if ended or cur >= target:
                 emit_log("INFO", MODULE,
-                         f"观看进度 {cur:.0f}/{dur:.0f}s（≥{WATCH_RATIO:.0%}），"
+                         f"观看进度 {cur:.0f}/{dur:.0f}s（≥{WATCH_RATIO:.1%}），"
                          "页面播放完成，等待服务端确认",
                          self.account_id)
                 return True
@@ -2037,14 +2113,17 @@ class CdpPlaybackRunner:
                             cdp.evaluate(play_js)
                         except Exception:
                             pass
-                # 2x 时缓冲会短暂停顿，阈值给足（60 次 ≈ 2 分钟不动才放弃）
-                if stall >= 60:
-                    emit_log("WARN", MODULE, f"播放停滞在 {cur:.0f}s，放弃该任务点",
-                             self.account_id)
+                # 按「秒」判停滞：1x 时 tick=5s，原来的 60 次要等 5 分钟，
+                # 用户看到的就是「卡住不动」。90 秒无任何进展就放弃该任务点。
+                if time.time() - stall_since >= 90:
+                    emit_log("WARN", MODULE,
+                             f"播放停滞在 {cur:.0f}/{dur:.0f}s 超过 90 秒，"
+                             "放弃该任务点（下一轮重试）", self.account_id)
                     return False
             else:
                 stall = 0
                 last = cur
+                stall_since = time.time()
         emit_log("WARN", MODULE, "等待观看时长超时", self.account_id)
         return False
 
@@ -2069,6 +2148,10 @@ class CdpPlaybackRunner:
 
 _runners: dict[str, CdpPlaybackRunner] = {}
 _runners_lock = threading.Lock()
+#: 后台清理线程注册表：清理线程是**非 daemon**（daemon 线程在解释器退出时
+#: 被掐死，taskkill 跑不完就留下浏览器僵尸进程），close_all 退出前限时 join。
+_SHUTDOWN_THREADS: set[threading.Thread] = set()
+_SHUTDOWN_THREADS_LOCK = threading.Lock()
 
 
 def runner_for(session) -> CdpPlaybackRunner:
@@ -2124,5 +2207,11 @@ def close_all() -> None:
         _runners.clear()
     for r in runners:
         r.shutdown()
+    # 退出路径：限时等清理线程把 taskkill 跑完，避免留下浏览器僵尸进程。
+    with _SHUTDOWN_THREADS_LOCK:
+        threads = list(_SHUTDOWN_THREADS)
+    deadline = time.time() + 30.0
+    for t in threads:
+        t.join(timeout=max(0.0, deadline - time.time()))
 
 
