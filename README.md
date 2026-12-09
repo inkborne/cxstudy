@@ -5,18 +5,14 @@
 <a href="https://github.com/inkborne/cxstudy/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/inkborne/cxstudy?display_name=tag&label=release&style=flat-square&cache=167"></a>
 <a href="https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml"><img alt="Windows CI" src="https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml/badge.svg?branch=main"></a>
 <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/inkborne/cxstudy?style=flat-square&color=16A34A"></a>
-
 <br>
-
 <img alt="Windows 10/11 x64" src="https://img.shields.io/badge/Windows-10%2F11_x64-0078D4?style=flat-square&logo=windows11&logoColor=white">
 <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white">
 <img alt="PySide6 6.12" src="https://img.shields.io/badge/PySide6-6.12-41CD52?style=flat-square&logo=qt&logoColor=white">
 <img alt="Qt WebEngine 6.12" src="https://img.shields.io/badge/Qt_WebEngine-6.12-41CD52?style=flat-square&logo=qt&logoColor=white">
 <img alt="SQLite" src="https://img.shields.io/badge/SQLite-Local_DB-003B57?style=flat-square&logo=sqlite&logoColor=white">
 <img alt="Bundled Chromium" src="https://img.shields.io/badge/Chromium-Bundled-4285F4?style=flat-square&logo=googlechrome&logoColor=white">
-
 <br>
-
 <img alt="38 test modules" src="https://img.shields.io/badge/tests-38_modules-16A34A?style=flat-square">
 <img alt="Single-file EXE" src="https://img.shields.io/badge/package-Single--File_EXE-475569?style=flat-square">
 <img alt="Multi-account" src="https://img.shields.io/badge/scheduling-Multi--Account-2563EB?style=flat-square">
