@@ -29,7 +29,7 @@ from ..theme import attach_empty_hint
 
 from ...constants import TASK_TYPE_LABEL, TaskType
 from ...core.bus import EV_PROGRESS, EV_SYNC, EV_TASK, bus, emit_log
-from ...core.repo import ChapterRepo, CourseRepo, TaskRepo
+from ...core.repo import ChapterRepo, ConfigRepo, CourseRepo, TaskRepo
 from ...engines.account import account_manager
 from ...engines.course import CourseSync
 from ...engines.progress import chapter_progress, course_progress
@@ -260,7 +260,16 @@ class CoursePage(QWidget):
         rows = []
         signature = []
         total_done = total_all = 0
+        # 「隐藏已结束课程」只是显示开关：课程**一律入库**（见 CourseSync.sync_courses），
+        # 这里按设置过滤显示，并把隐藏数量写进标题——否则用户看到列表突然少一半，
+        # 会以为课程同步失败。
+        hide_finished = str(
+            ConfigRepo.get("sync.filter_finished", "1")) == "1"
+        hidden = 0
         for course in self._courses:
+            if hide_finished and course.get("status") in ("finished", "not_started"):
+                hidden += 1
+                continue
             prog = course_progress(course["id"])
             chapters = chapter_progress(course["id"])
             total_all += prog["total"]
@@ -280,7 +289,10 @@ class CoursePage(QWidget):
         # 按钮的“禁用”状态也会被冲掉。
         if getattr(self, "_syncing", False):
             return
-        self._set_title(f"课程（{len(self._courses)} 门 / {total_done}/{total_all} 任务点）")
+        self._set_title(
+            f"课程（{len(self._courses) - hidden} 门 / {total_done}/{total_all} 任务点）"
+            + (f"，已按设置隐藏 {hidden} 门已结束/未开始（可在配置里关闭「隐藏已结束课程」）"
+               if hidden else ""))
         self.btn_start.setEnabled(bool(self._courses))
         # 「同步选中课程」菜单动作也要在有课程时启用——初始 setEnabled(False)，
         # 之前漏了这里，导致没同步过就一直灰（同步按钮无法点击）。
@@ -321,6 +333,27 @@ class CoursePage(QWidget):
         self.tree.blockSignals(False)
         self._restore_tree_state(saved_expand, saved_scroll)
         self._tree_hint.refresh()
+        self._sync_select_all()
+
+    def _sync_select_all(self) -> None:
+        """按子项真实勾选状态刷新「全选」的三态。
+
+        旧代码从不回写表头：新账号加进来时所有课程默认 `enabled=1`（全是勾上的），
+        表头却还是未勾选，用户看到的就是「没勾全选，课程却全勾上了」；
+        反过来手动取消几门，表头也不会变成半选。
+        """
+        total = self.tree.topLevelItemCount()
+        if total == 0:
+            state = Qt.Unchecked
+        else:
+            checked = sum(1 for i in range(total)
+                          if self.tree.topLevelItem(i).checkState(0) == Qt.Checked)
+            state = (Qt.Checked if checked == total
+                     else Qt.PartiallyChecked if checked else Qt.Unchecked)
+        self.chk_select_all.blockSignals(True)
+        self.chk_select_all.setTristate(True)
+        self.chk_select_all.setCheckState(state)
+        self.chk_select_all.blockSignals(False)
 
     # ---------------------------------------------------------- 树状态保存/恢复
     def _save_tree_state(self) -> tuple[dict, int]:
@@ -359,6 +392,7 @@ class CoursePage(QWidget):
         course_ref = item.data(0, Qt.UserRole)
         if course_ref:
             CourseRepo.set_enabled(int(course_ref), item.checkState(0) == Qt.Checked)
+        self._sync_select_all()
 
     def _persist_checks(self) -> None:
         for i in range(self.tree.topLevelItemCount()):

@@ -31,14 +31,14 @@ class CourseSync:
     # ---------------------------------------------------------- 课程列表
     def sync_courses(self, include_finished: bool = False) -> list[dict]:
         raw = self.api.get_course_list()
-        hide_finished = (
-            not include_finished
-            and ConfigRepo.get("sync.filter_finished", "1") == "1"
-        )
+        # ⚠️ 「隐藏已结束课程」是**显示**设置，不能在这里过滤。
+        # 旧代码在这里 `continue` 掉 finished/not_started 的课程 → 服务端 25 门
+        # 只有 10 门进了本地库，用户看到的就是「部分课程同步不上」（另一部分
+        # 根本不是同步失败，是压根没入库，勾都勾不到）。
+        # 现在一律入库（保留状态），由界面按设置决定是否显示。
         result = []
+        hidden = 0
         for c in raw:
-            if hide_finished and c.get("status") in ("finished", "not_started"):
-                continue
             ref = CourseRepo.upsert(
                 account_id=self.session.account_id,
                 course_id=c["course_id"], clazz_id=c["clazz_id"],
@@ -46,8 +46,13 @@ class CourseSync:
                 status=c.get("status", "running"), raw=c.get("raw", {}),
             )
             c["course_ref"] = ref
+            if c.get("status") in ("finished", "not_started"):
+                hidden += 1
             result.append(c)
-        emit_log("INFO", MODULE, f"同步课程 {len(result)} 门", self.session.account_id)
+        suffix = (f"（其中 {hidden} 门已结束/未开始，按设置只在界面上隐藏，仍已入库）"
+                  if hidden else "")
+        emit_log("INFO", MODULE, f"同步课程 {len(result)} 门{suffix}",
+                 self.session.account_id)
         bus.emit(EV_COURSE, {"account_id": self.session.account_id,
                              "count": len(result), "courses": result})
         return result

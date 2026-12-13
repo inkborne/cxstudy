@@ -524,53 +524,79 @@ class QuizSolver:
         # 优先用 cdp_runner 的进程内端口注册表（避免与视频浏览器撞车），
         # 拿不到时退回 socket 实测空闲端口。
         cdp = None
-        try:
-            from ..browser.cdp_runner import pick_free_port
-
-            port = pick_free_port()
-        except Exception:
-            import socket
-
-            with socket.socket() as _s:
-                _s.bind(("127.0.0.1", 0))
-                port = _s.getsockname()[1]
-        # profile 建在程序的 temp 目录里（启动时清空），用完就删；
-        # 用 tempfile.mkdtemp 会落在系统 TEMP——打包后那就是 exe 同级目录，
-        # 几十个 cxquiz_* 会堆在 dist 里。
+        port = 0
         prof = ""
-        try:
-            from .. import paths as _paths
-            import uuid
-
-            _paths.TEMP_DIR.mkdir(parents=True, exist_ok=True)
-            d = _paths.TEMP_DIR / f"cxquiz_{uuid.uuid4().hex[:8]}"
-            d.mkdir(parents=True, exist_ok=True)
-            prof = str(d)
-        except Exception:
-            prof = tempfile.mkdtemp(prefix="cxquiz_")
-        kwargs = {}
-        if hasattr(subprocess, "CREATE_NO_WINDOW"):
-            kwargs["creationflags"] = 0x08000000
-        try:
-            proc = subprocess.Popen(
-                browser_launch_args(browser_path(), port, prof),
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, **kwargs)
-        except Exception as exc:
-            emit_log("ERROR", MODULE, f"测验浏览器启动失败：{exc}", self.account_id)
-            release_port(port)
+        proc = None
+        last_err = ""
+        # 浏览器启动/CDP attach 失败是**基础设施**问题，不是「这道题答不了」。
+        # 旧代码只试一次，失败就抛给上层 → 上层转接口模式 → 接口没题目 → 整卷
+        # 算「跳过」。用户日志里连续 13 条「没有可用的 CDP 页面目标」，就是这么来的。
+        # 现在换新端口/新 profile 重试一次，并把退出码写进日志便于定位。
+        for attempt in (1, 2):
+            # 端口必须真实空闲：固定区间随机数会与残留/并发的浏览器实例撞车，
+            # attach 连到别人的浏览器就会把本账号 Cookie 灌进去（串号）。
+            # 优先用 cdp_runner 的进程内端口注册表（避免与视频浏览器撞车），
+            # 拿不到时退回 socket 实测空闲端口。
             try:
-                import shutil
+                from ..browser.cdp_runner import pick_free_port
 
-                if prof:
-                    shutil.rmtree(prof, ignore_errors=True)
+                port = pick_free_port()
             except Exception:
-                pass
+                import socket
+
+                with socket.socket() as _s:
+                    _s.bind(("127.0.0.1", 0))
+                    port = _s.getsockname()[1]
+            # profile 建在程序的 temp 目录里（启动时清空），用完就删；
+            # 用 tempfile.mkdtemp 会落在系统 TEMP——打包后那就是 exe 同级目录，
+            # 几十个 cxquiz_* 会堆在 dist 里。
+            prof = ""
+            try:
+                from .. import paths as _paths
+                import uuid
+
+                _paths.TEMP_DIR.mkdir(parents=True, exist_ok=True)
+                d = _paths.TEMP_DIR / f"cxquiz_{uuid.uuid4().hex[:8]}"
+                d.mkdir(parents=True, exist_ok=True)
+                prof = str(d)
+            except Exception:
+                prof = tempfile.mkdtemp(prefix="cxquiz_")
+            kwargs = {}
+            if hasattr(subprocess, "CREATE_NO_WINDOW"):
+                kwargs["creationflags"] = 0x08000000
+            try:
+                proc = subprocess.Popen(
+                    browser_launch_args(browser_path(), port, prof),
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, **kwargs)
+            except Exception as exc:
+                emit_log("ERROR", MODULE, f"测验浏览器启动失败：{exc}", self.account_id)
+                self._cleanup_quiz_browser(None, port, prof)
+                return {}
+            try:
+                self._check_stop()
+                cdp = CDP(port)
+                cdp.attach(timeout=30)
+                break
+            except QuizAborted:
+                self._cleanup_quiz_browser(proc, port, prof)
+                raise
+            except Exception as exc:
+                exit_code = proc.poll()
+                last_err = f"{exc}（端口 {port}，浏览器 exit={exit_code}）"
+                emit_log("WARN", MODULE,
+                         f"测验浏览器连接失败（第 {attempt}/2 次）：{last_err}",
+                         self.account_id)
+                self._cleanup_quiz_browser(proc, port, prof)
+                cdp = None
+                proc = None
+                continue
+        if cdp is None:
+            emit_log("ERROR", MODULE,
+                     f"测验浏览器连续 2 次连不上，本题放弃（下轮重试）：{last_err}",
+                     self.account_id)
             return {}
         try:
-            self._check_stop()
-            cdp = CDP(port)
-            cdp.attach(timeout=25)
             self._nap(3)
             for k, v in (self.session.cookies() or {}).items():
                 try:
@@ -759,14 +785,28 @@ class QuizSolver:
                     cdp.close()
                 except Exception:
                     pass
-            terminate_process_tree(proc)
-            release_port(port)
-            # 删掉这次用的浏览器 profile，别在磁盘留垃圾
+            self._cleanup_quiz_browser(proc, port, prof)
+
+    @staticmethod
+    def _cleanup_quiz_browser(proc, port: int, prof: str) -> None:
+        """杀掉测验浏览器、释放端口、删掉临时 profile（全部容忍失败）。"""
+        from ..browser.cdp_runner import release_port, terminate_process_tree
+
+        if proc is not None:
+            try:
+                terminate_process_tree(proc)
+            except Exception:
+                pass
+        if port:
+            try:
+                release_port(port)
+            except Exception:
+                pass
+        if prof:
             try:
                 import shutil
 
-                if prof:
-                    shutil.rmtree(prof, ignore_errors=True)
+                shutil.rmtree(prof, ignore_errors=True)
             except Exception:
                 pass
 
