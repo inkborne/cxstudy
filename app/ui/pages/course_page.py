@@ -46,6 +46,15 @@ STATUS_COLOR = {"done": "#4ec98b", "running": "#5b9cf8", "failed": "#e2685f",
 TITLE_WIDTH = 520
 
 
+def _is_hidden_course(course: dict, hide_unstarted: bool) -> bool:
+    """课程是否应从列表隐藏。
+
+    ⚠️ 只隐藏「未开始」；**已完成（finished）永不隐藏**——以前这里把 finished
+    也筛掉，一门课刷完就从列表消失，用户以为课程丢了。
+    """
+    return bool(hide_unstarted and str(course.get("status") or "") == "not_started")
+
+
 class CoursePage(QWidget):
     start_requested = Signal(list)   # [course_ref, ...]
     # 启动模式：""=完整刷课，"quiz"=仅答题，"video"=仅视频，"ppt"=仅PPT
@@ -260,14 +269,13 @@ class CoursePage(QWidget):
         rows = []
         signature = []
         total_done = total_all = 0
-        # 「隐藏已结束课程」只是显示开关：课程**一律入库**（见 CourseSync.sync_courses），
-        # 这里按设置过滤显示，并把隐藏数量写进标题——否则用户看到列表突然少一半，
-        # 会以为课程同步失败。
-        hide_finished = str(
+        # 只隐藏「未开始」的课；**已完成的课程始终显示**（以前把 finished 也过滤掉，
+        # 结果一门课刷完就从列表里消失，用户以为丢了）。总开关仍是 sync.filter_finished。
+        hide_unstarted = str(
             ConfigRepo.get("sync.filter_finished", "1")) == "1"
         hidden = 0
         for course in self._courses:
-            if hide_finished and course.get("status") in ("finished", "not_started"):
+            if _is_hidden_course(course, hide_unstarted):
                 hidden += 1
                 continue
             prog = course_progress(course["id"])
@@ -291,7 +299,7 @@ class CoursePage(QWidget):
             return
         self._set_title(
             f"课程（{len(self._courses) - hidden} 门 / {total_done}/{total_all} 任务点）"
-            + (f"，已按设置隐藏 {hidden} 门已结束/未开始（可在配置里关闭「隐藏已结束课程」）"
+            + (f"，已按设置隐藏 {hidden} 门未开始课程（可在配置里关闭「隐藏未开始课程」）"
                if hidden else ""))
         self.btn_start.setEnabled(bool(self._courses))
         # 「同步选中课程」菜单动作也要在有课程时启用——初始 setEnabled(False)，
@@ -308,7 +316,8 @@ class CoursePage(QWidget):
             item = QTreeWidgetItem([
                 course["name"], "课程",
                 f"{prog['done']}/{prog['total']}（{prog['percent']:.0f}%）",
-                ("暂无章节" if course.get("status") == "empty" else
+                ("无任务点" if course.get("status") == "empty" and chapters else
+                 "暂无章节" if course.get("status") == "empty" else
                  "未同步" if prog["total"] == 0 else
                  "已完成" if prog["done"] >= prog["total"] else "进行中"),
             ])
@@ -494,9 +503,12 @@ class CoursePage(QWidget):
             return
         ok = sum(1 for _ref, r in results if r.get("ok"))
         empty = sum(1 for _ref, r in results if r.get("empty"))
+        nopoint = sum(1 for _ref, r in results if r.get("no_points"))
         tasks = sum(r.get("tasks", 0) for _ref, r in results if r.get("ok"))
         title = f"同步完成：{ok}/{len(results)} 门，共 {tasks} 个任务点"
-        if empty:
+        if nopoint:
+            title += f"（{nopoint} 门服务端 0 个任务点，无内容可刷）"
+        elif empty:
             title += f"（{empty} 门无章节内容，非失败）"
         self._set_title(title)
         failed = [(ref, r.get("error", "")) for ref, r in results

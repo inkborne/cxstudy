@@ -278,7 +278,7 @@ class SettingsPage(QWidget):
             "控制课程列表过滤与页面请求身份。",
         )
         self._add_setting(
-            sync_body, "隐藏已结束课程", "仅显示服务端标记为进行中的课程。",
+            sync_body, "隐藏未开始课程", "只显示已开始的课程；已完成的课程始终保留在列表里。",
             self._check("sync.filter_finished", "开启"),
         )
         self._add_wide_setting(

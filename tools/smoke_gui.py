@@ -60,10 +60,12 @@ def seed_demo() -> None:
                     "knowledge_id": f"k{ci}{chi}", "duration": 600,
                 })
                 total += 1
-                if chi == 0 and ti < 2:
+                if ci == 0 or (chi == 0 and ti < 2):
                     TaskRepo.set_status(tid, "done")
                     done += 1
-        CourseRepo.set_counts(cref, total, done)
+        # 第一门课标成「已完成」，用来验证：已完成的课程不会被「隐藏未开始」筛掉。
+        CourseRepo.set_counts(cref, total, done,
+                             "finished" if ci == 0 else None)
     BankRepo.add_many([
         {"qtype": "single", "stem_raw": "极限存在的充分条件是什么？",
          "stem_clean": "极限存在的充分条件是什么", "answer": "A"},

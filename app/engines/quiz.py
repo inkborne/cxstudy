@@ -608,6 +608,44 @@ class QuizSolver:
             cdp.call("Page.navigate", url=url)
             self._nap(16)
             self._check_stop()
+            # ⚠️ 多卡片章节必须先切到「作业所在的那张卡」。
+            # 新版课程把同一知识点拆成多张卡（num=0 视频 / num=1 作业 …），
+            # studentstudy 默认只加载 num=0，页面上根本没有作业 iframe，
+            # 于是「work iframe not found」→ 转接口 → 接口无数据 → 整题算跳过。
+            # 实测幸福心理学 33 个测验全栽在这里。
+            cardid = str((task.get("extra") or {}).get("cardid") or "")
+            if cardid:
+                _pick = r"""
+(function(){
+  const cardid = %CARDID%;
+  const lis = Array.from(document.querySelectorAll('#prev_tab .prev_ul li'));
+  if (!lis.length) return JSON.stringify({ok:true, mode:'single', tabs:0});
+  const li = lis.find(x => String(x.getAttribute('cardid') || '') === cardid);
+  if (!li) return JSON.stringify({ok:false, mode:'multi', tabs:lis.length,
+      cardid:cardid, have:lis.map(x => String(x.getAttribute('cardid') || ''))});
+  const active = li.classList.contains('active');
+  if (!active) { try { li.click(); } catch (e) {} }
+  return JSON.stringify({ok:true, mode:'multi', tabs:lis.length,
+      active:active, text:String(li.innerText || '').replace(/\s+/g,' ').trim().slice(0,30)});
+})()
+""".replace("%CARDID%", json.dumps(cardid))
+                try:
+                    picked = json.loads(cdp.evaluate(_pick) or "{}")
+                except Exception:
+                    picked = {}
+                if picked.get("ok") and picked.get("tabs") and not picked.get("active"):
+                    emit_log("INFO", MODULE,
+                             f"已切换到任务卡 {picked.get('text') or cardid[:12]}"
+                             f"（共 {picked.get('tabs')} 张）", self.account_id)
+                    self._nap(6)          # 等目标卡片的 iframe 加载
+                elif picked and not picked.get("ok"):
+                    emit_log("WARN", MODULE,
+                             f"没找到 cardid={cardid[:12]} 对应的任务卡，"
+                             f"页面卡片={str(picked.get('have'))[:120]}", self.account_id)
+                elif picked.get("tabs"):
+                    emit_log("DEBUG", MODULE,
+                             f"已在目标任务卡：{picked.get('text') or cardid[:12]}",
+                             self.account_id)
             # 按 jobid 精确匹配目标作业的 iframe。
             # ⚠️ 一个章节可能有多个作业（2.2 就是「任务1.2」+「2.2测试更新」两个），
             # 而 cards 页面里作业初始只是 .ans-module 卡片，点开才创建 api/work iframe。

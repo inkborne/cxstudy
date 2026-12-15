@@ -826,6 +826,13 @@ class StudyEngine:
                          f"任务停止（本轮不再重试）：{task['title'][:36]} — {last_err}",
                          self.session.account_id)
                 return False, last_err
+            # 用户已请求停止：这不是「任务失败」，别记失败、别安排重试。
+            # 旧代码在停止后仍打「第 1/4 次执行失败」+「等待 12s 后重试」，
+            # 日志看着像任务坏了，其实是我们自己停的。
+            if not self.gate.wait():
+                TaskRepo.set_status(task_id, TaskState.PENDING.value)
+                self._emit_task(task, course, TaskState.PENDING.value)
+                return False, "aborted"
             TaskRepo.set_status(task_id, TaskState.RUNNING.value, last_err, bump_attempt=True)
             emit_log("WARN", MODULE,
                      f"任务点第 {attempt + 1}/{self.retry_times + 1} 次执行失败："
@@ -853,12 +860,13 @@ class StudyEngine:
     def _dispatch(self, task: dict, course: dict) -> None:
         ttype = task.get("task_type") or TaskType.UNKNOWN.value
         extra = task.get("extra") or {}
-        # 调查问卷/表单类任务点：内容必须真人填，滚动+finishJob 永远不会被服务端确认。
-        # 以前它落到 unknown 分支，每轮都「滚动 24 屏 → 服务端未确认 → 失败」，
-        # 白白拖长整门课还把失败计数拉高。直接按终态跳过，日志写清原因。
+        # 问卷/投票（insertvote）任务点：用无头浏览器打开问卷页，逐题选第一项后提交。
+        # 以前一律「问卷/调查需人工填写」跳过，章节永远差 1 个任务点。
         title_low = str(task.get("title") or "").lower()
-        if any(k in title_low for k in ("调查问卷", "问卷", "调查表", "表单")):
-            raise TaskFailed("skipped:问卷/调查需人工填写")
+        if (str(extra.get("module") or "") == "insertvote"
+                or any(k in title_low for k in ("调查问卷", "问卷", "调查表", "表单"))):
+            self._do_survey(task, course)
+            return
         if (ttype == TaskType.UNKNOWN.value
                 and str(extra.get("module") or "") == "insertimage"
                 and not task.get("job_id")
@@ -1073,6 +1081,149 @@ class StudyEngine:
                      f"文档标记返回无法确认完成：HTTP {res.status} {body[:90]}",
                      self.session.account_id)
         raise NeedPageFallback(f"文档标记失败 {res.status} {res.error}")
+
+    # ---------------------------------------------------------- 问卷/投票
+    def _do_survey(self, task: dict, course: dict) -> None:
+        """完成 问卷/投票（insertvote）任务点。
+
+        学习通问卷是 mobilelearn 的 chaptervote 表单页（radio/checkbox + 「提交」）。
+        用无头 Chromium 打开问卷页 → 每题选第一个选项 → 点提交 → 回查服务端任务点。
+        任何一步失败都退回「需人工填写」跳过，不把任务记成失败。
+        """
+        import json as _json
+        import shutil
+        import subprocess
+        import tempfile
+
+        from ..browser.cdp_runner import (
+            CDP, browser_launch_args, browser_path, pick_free_port,
+            release_port, terminate_process_tree,
+        )
+
+        ex = task.get("extra") or {}
+        prop = ex.get("property") or {}
+        if isinstance(prop, str):
+            try:
+                prop = _json.loads(prop)
+            except Exception:
+                prop = {}
+        vote_id = str(prop.get("id") or ex.get("voteid") or "")
+        kid = str(task.get("knowledge_id") or "")
+        if not vote_id or not kid:
+            raise TaskFailed("skipped:问卷缺 id，需人工填写")
+        try:
+            enc = self.api.get_chapter_enc(course["course_id"], course["clazz_id"], kid) \
+                or str(ex.get("enc") or "")
+        except Exception:
+            enc = str(ex.get("enc") or "")
+        url = ("https://mooc1.chaoxing.com/mooc-ans/api/work?"
+               f"api=1&workId={vote_id}&jobid={task.get('job_id') or ''}"
+               "&needRedirect=true&type=vote"
+               f"&knowledgeid={kid}&clazzId={course['clazz_id']}"
+               f"&courseid={course['course_id']}&enc={enc}&ut=s")
+
+        port = pick_free_port()
+        prof = tempfile.mkdtemp(prefix="cxvote_")
+        kwargs = {"creationflags": 0x08000000} if hasattr(subprocess, "CREATE_NO_WINDOW") else {}
+        proc = subprocess.Popen(
+            browser_launch_args(browser_path(), port, prof),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, **kwargs)
+        cdp = None
+        try:
+            cdp = CDP(port)
+            cdp.attach(timeout=30)
+            self._nap(2)
+            for k, v in (self.session.cookies() or {}).items():
+                try:
+                    cdp.call("Network.setCookie", name=str(k), value=str(v),
+                             domain=".chaoxing.com", path="/")
+                except Exception:
+                    continue
+            cdp.call("Page.navigate", url=url)
+            self._nap(12)
+            self._check_stop()
+            # 逐题选第一个选项（同 name 只选一次），再点「提交」。
+            js = r"""
+(() => {
+  const qs = document.querySelectorAll('input[type=radio], input[type=checkbox]');
+  const groups = {};
+  qs.forEach(i => {
+    const key = i.name || i.id || ('q' + Math.random());
+    if (!groups[key]) groups[key] = i;
+  });
+  let picked = 0;
+  Object.keys(groups).forEach(k => {
+    const el = groups[k];
+    try { el.click(); el.dispatchEvent(new Event('change', {bubbles: true})); }
+    catch (e) { el.checked = true; }
+    picked++;
+  });
+  // 问卷最后一题常是 textarea 填空题，不填会弹「还有未填题目」确认框。
+  document.querySelectorAll('textarea').forEach(ta => {
+    if (!(ta.value || '').trim()) {
+      ta.value = '很好，满意';
+      ta.dispatchEvent(new Event('input', {bubbles: true}));
+      ta.dispatchEvent(new Event('change', {bubbles: true}));
+      picked++;
+    }
+  });
+  const btn = document.querySelector('.SubmitBtn') || document.querySelector('#submit')
+            || Array.from(document.querySelectorAll('a,button')).find(x => (x.innerText || '').trim() === '提交');
+  if (!btn) return JSON.stringify({inputs: qs.length, picked: picked, clicked: false,
+                                   text: (document.body.innerText || '').slice(0, 120)});
+  if (picked === 0) return JSON.stringify({inputs: qs.length, picked: 0, clicked: false});
+  btn.click();
+  return JSON.stringify({inputs: qs.length, picked: picked, clicked: true});
+})()
+"""
+            try:
+                res = _json.loads(cdp.evaluate(js) or "{}")
+            except Exception as exc:
+                res = {"error": str(exc)[:60]}
+            emit_log("INFO", MODULE,
+                     f"问卷页已填：{res.get('picked', 0)} 题 / {res.get('inputs', 0)} 个选项控件"
+                     f"，已点提交={res.get('clicked')}", self.session.account_id)
+            if not res.get("clicked"):
+                raise TaskFailed("skipped:问卷页面没找到提交按钮，需人工填写")
+            self._nap(2)
+            # 可能弹「还有未填题目，确定提交？」确认框：点「确定」。
+            try:
+                cdp.evaluate(r"""
+(() => {
+  const el = Array.from(document.querySelectorAll('.confirm, a, button, span'))
+    .find(x => (x.innerText || '').trim() === '确定' && x.offsetParent !== null);
+  if (el) el.click();
+  return 'ok';
+})()
+""")
+            except Exception:
+                pass
+            self._nap(5)
+            state = self._confirm_remote_settled(task, course)
+            if state is True:
+                emit_log("INFO", MODULE,
+                         f"问卷已提交并由服务端确认完成：{str(task.get('title'))[:26]}",
+                         self.session.account_id)
+                return
+            raise TaskFailed("skipped:问卷已提交但服务端未确认，需人工核对")
+        except TaskFailed:
+            raise
+        except Exception as exc:
+            emit_log("WARN", MODULE, f"问卷处理异常：{str(exc)[:80]}", self.session.account_id)
+            raise TaskFailed("skipped:问卷处理异常，需人工填写") from exc
+        finally:
+            if cdp is not None:
+                try:
+                    cdp.close()
+                except Exception:
+                    pass
+            try:
+                terminate_process_tree(proc)
+            except Exception:
+                pass
+            release_port(port)
+            shutil.rmtree(prof, ignore_errors=True)
 
     # ---------------------------------------------------------- 测验/作业
     def _do_quiz(self, task: dict, course: dict) -> None:

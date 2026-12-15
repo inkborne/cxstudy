@@ -107,6 +107,8 @@ class CourseSync:
             to_fetch.append(item)
 
         total_tasks = 0
+        empty_chapters: list[str] = []
+        session_expired = False
         if to_fetch:
             workers = int(ConfigRepo.get("sync.concurrency", "4") or 4)
             workers = max(1, min(8, workers))
@@ -127,6 +129,13 @@ class CourseSync:
                                  self.session.account_id)
                         fetched = {"ok": False, "tasks": [], "truncated": True}
                     tasks = fetched.get("tasks") or []
+                    if not fetched.get("ok") or not tasks:
+                        # 空章节/抓取失败都要留痕：否则整门课「章节 N 章、
+                        # 刷新任务点 0」在日志里毫无原因，只能靠猜。
+                        reason = str(fetched.get("error") or "未知原因")
+                        empty_chapters.append(f"{ch['name'][:18]}（{reason}）")
+                        if "会话已过期" in reason:
+                            session_expired = True
                     try:
                         for task in tasks:
                             TaskRepo.upsert(course_ref, ch["_chapter_ref"], task)
@@ -152,6 +161,16 @@ class CourseSync:
                         "total": len(to_fetch), "chapter": ch["name"],
                     })
 
+        # 会话过期要**在写库之前**拦下：否则下面会拿服务端 0/0 覆盖课程统计、
+        # 还会顺手清掉「服务端已删除章节」，把本地课程刷成空壳。
+        if session_expired:
+            emit_log("ERROR", MODULE,
+                     f"课程「{course['name']}」拉任务点时被跳转登录页——会话已过期，"
+                     "请重新登录后重试同步",
+                     self.session.account_id)
+            return {"ok": False, "error": "会话已过期，请重新登录",
+                    "chapters": len(target), "tasks": total_tasks}
+
         counts = self._update_counts(course_ref, write=False)
 
         # 服务端已删除的章节：级联清掉本地残留（含其任务），否则残留 pending
@@ -169,11 +188,21 @@ class CourseSync:
                 emit_log("WARN", MODULE, f"清理残留章节失败：{exc}", self.session.account_id)
 
         # 以服务端数字覆盖本地统计：本地把任务标 done 不代表学习通认账
+        server_total: int | None = None
+        server: dict = {}
         try:
             server = self.api.get_server_progress(course["course_id"], course["clazz_id"])
             if server.get("ok"):
                 local_done = counts["done"]
-                CourseRepo.set_counts(course_ref, server["total"], server["done"])
+                server_total = int(server.get("total") or 0)
+                # 状态必须跟着服务端数字走：本地曾经把 66 条任务都标 done 写过
+                # 「已完成 66/66」，可服务端只认 7/66，若沿用旧 status=finished，
+                # 界面上就成了「7/66 已完成」这种自相矛盾的样子。
+                server_status = ("finished"
+                                 if server_total and int(server.get("done") or 0) >= server_total
+                                 else "running")
+                CourseRepo.set_counts(course_ref, server["total"], server["done"],
+                                      server_status)
                 emit_log("INFO", MODULE,
                          f"课程「{course['name']}」服务端进度：{server['done']}/{server['total']}"
                          f"（本地标完成 {local_done} 个）",
@@ -200,10 +229,38 @@ class CourseSync:
             "course_name": course["name"], "current": len(to_fetch),
             "total": len(to_fetch), "chapter": "", "finished": True,
         })
+        # 服务端 0 个任务点 = 这门课本来就没东西可刷（教师只放了资料/未发布任务点）。
+        # 这种情况和「同步失败」必须分开报：否则用户看到满屏
+        # 「N 章没抓到任务点」会以为同步坏了，其实是这门课没有任务点。
+        no_points = (server_total == 0 and total_tasks == 0) if server_total is not None \
+            else (total_tasks == 0 and bool(empty_chapters))
+        if no_points:
+            try:
+                CourseRepo.set_counts(course_ref, 0, 0, "empty")
+            except Exception:
+                pass
+            node_done = int(server.get("node_done") or 0) if isinstance(server, dict) else 0
+            node_total = int(server.get("node_total") or 0) if isinstance(server, dict) else 0
+            marks = (f"，章节 {node_done}/{node_total} 已标记完成" if node_total else "")
+            emit_log("INFO", MODULE,
+                     f"课程「{course['name']}」本课开放 0 个任务点"
+                     f"（{len(target)} 章{marks}）——没有可刷内容，不是同步失败",
+                     self.session.account_id)
+            return {"ok": True, "empty": True, "no_points": True,
+                    "chapters": len(target), "tasks": 0, "skipped": 0}
+        if empty_chapters:
+            head = "；".join(empty_chapters[:3])
+            more = f" 等 {len(empty_chapters)} 章" if len(empty_chapters) > 3 else ""
+            emit_log("WARN", MODULE,
+                     f"课程「{course['name']}」有 {len(empty_chapters)} 章没抓到任务点："
+                     f"{head}{more}",
+                     self.session.account_id)
         emit_log("INFO", MODULE,
-                 f"课程「{course['name']}」同步完成：{len(target)} 章 / 刷新任务点 {total_tasks}",
+                 f"课程「{course['name']}」同步完成：{len(target)} 章 / 刷新任务点 {total_tasks}"
+                 + (f"（{len(empty_chapters)} 章为空，原因见上）" if empty_chapters else ""),
                  self.session.account_id)
-        return {"ok": True, "chapters": len(target), "tasks": total_tasks, "skipped": 0}
+        return {"ok": True, "chapters": len(target), "tasks": total_tasks,
+                "empty_chapters": len(empty_chapters), "skipped": 0}
 
     def _fetch_tasks(self, course: dict, chapter: dict) -> dict:
         """在工作线程里跑：只做网络 IO，不碰数据库。
@@ -216,38 +273,55 @@ class CourseSync:
         调用方不得据此做删除校对。
         """
         parent = self.session.api.client
-        client = HttpClient(
-            cookies=parent.cookies_dict(),
-            ua=parent.session.headers.get("User-Agent") or DESKTOP_UA,
-            retries=parent.retries,
-            jitter=parent.jitter,
-        )
-        thread_api = ChaoxingAPI(client)
-        try:
-            cards = thread_api.get_cards(
-                course["course_id"], course["clazz_id"],
-                chapter.get("knowledge_id") or chapter["chapter_id"],
-                num=0, cpi=course.get("cpi") or "",
+        # 抓不到任务点时**换一条新连接重试一次**：部分课程第一次会拿到登录跳转/
+        # 空壳页（Cookie 刚写入、或 keep-alive 连接被服务端提前关掉），
+        # 重建 Session 再取往往就正常了。两次都失败才把原因带上去。
+        last_error = ""
+        cookie_count = 0
+        for attempt in (1, 2):
+            client = HttpClient(
+                cookies=parent.cookies_dict(),
+                ua=parent.session.headers.get("User-Agent") or DESKTOP_UA,
+                retries=parent.retries,
+                jitter=parent.jitter,
             )
-            if not cards.get("ok"):
-                return {"ok": False, "tasks": [], "truncated": True}
-            tasks = cards["tasks"]
-            for task in tasks:
-                # 视频/音频要补真实时长与 dtoken（cards 里不带）
-                if task["task_type"] in (TaskType.VIDEO.value, TaskType.AUDIO.value) \
-                        and not task.get("duration"):
-                    meta = thread_api.get_video_meta(
-                        task.get("object_id") or "",
-                        course_id=course["course_id"], clazz_id=course["clazz_id"],
-                    )
-                    if meta.get("duration"):
-                        task["duration"] = float(meta["duration"])
-                        task["extra"]["dtoken"] = meta.get("dtoken", "")
-                        task["extra"]["video_length"] = meta.get("length", 0)
-            return {"ok": True, "tasks": tasks,
-                    "truncated": bool(cards.get("truncated"))}
-        finally:
-            client.close()
+            thread_api = ChaoxingAPI(client)
+            try:
+                cookie_count = len(parent.cookies_dict())
+                cards = thread_api.get_cards(
+                    course["course_id"], course["clazz_id"],
+                    chapter.get("knowledge_id") or chapter["chapter_id"],
+                    num=0, cpi=course.get("cpi") or "",
+                )
+                tasks = cards.get("tasks") if cards.get("ok") else None
+                if cards.get("ok") and tasks:
+                    for task in tasks:
+                        # 视频/音频要补真实时长与 dtoken（cards 里不带）
+                        if task["task_type"] in (TaskType.VIDEO.value,
+                                                 TaskType.AUDIO.value) \
+                                and not task.get("duration"):
+                            meta = thread_api.get_video_meta(
+                                task.get("object_id") or "",
+                                course_id=course["course_id"],
+                                clazz_id=course["clazz_id"],
+                            )
+                            if meta.get("duration"):
+                                task["duration"] = float(meta["duration"])
+                                task["extra"]["dtoken"] = meta.get("dtoken", "")
+                                task["extra"]["video_length"] = meta.get("length", 0)
+                    return {"ok": True, "tasks": tasks,
+                            "truncated": bool(cards.get("truncated"))}
+                last_error = str(cards.get("error") or
+                                 ("该章节没有任务点（空章节）" if cards.get("ok")
+                                  else "卡片接口未返回任务点"))
+            finally:
+                client.close()
+            if attempt == 1:
+                import time as _time
+
+                _time.sleep(0.8)
+        return {"ok": False, "tasks": [], "truncated": True,
+                "error": f"{last_error}（cookies={cookie_count}）"}
 
     def sync_all(self, include_finished: bool = False, force: bool = False) -> dict:
         """全量同步（所有课程）。注意：34 门课可能要很久，UI 默认按需同步单门。"""
@@ -282,10 +356,13 @@ class CourseSync:
         """
         counts = TaskRepo.counts(course_ref)
         if write:
-            status = None
-            if counts["total"] and counts["done"] >= counts["total"]:
-                status = "finished"
-            CourseRepo.set_counts(course_ref, counts["total"], counts["done"], status)
+            # 服务端读不到时才回落到本地条数，而且**只在这门课还没有服务端数字时**才写。
+            # 以前这里直接拿本地条数覆盖：本地把 66 条任务都标 done → 写成 66/66 已完成；
+            # 下次同步拿到服务端 7/66 又写回来 → 界面在两者之间来回跳，
+            # 用户看到的就是「刷完的课程进度没了」。
+            cur = CourseRepo.get(course_ref) or {}
+            if not int(cur.get("total_points") or 0):
+                CourseRepo.set_counts(course_ref, counts["total"], counts["done"], None)
         return counts
 
     def _broadcast_progress(self) -> None:

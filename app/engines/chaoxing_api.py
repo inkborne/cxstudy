@@ -98,6 +98,23 @@ def _extract_balanced(text: str, start: int) -> str:
     return ""
 
 
+def _looks_like_login(final_url: str, html: str) -> bool:
+    """被抓到的页面是不是登录页（= 会话/凭证过期，不是「课程没内容」）。
+
+    章节树一直有这条判定，但卡片接口没有：会话被踢回登录页时，
+    `knowledge/cards` 只回一个空壳，`get_cards` 便以「0 个任务点」收场，
+    课程同步出来就是「章节 14 章、刷新任务点 0、服务端进度 0/0」——
+    用户看到的「无法同步」，其实是要重新登录。
+    """
+    url = str(final_url or "")
+    text = str(html or "")
+    if "passport2.chaoxing.com/login" in url:
+        return True
+    if "用户登录" in text and "mArg" not in text:
+        return True
+    return False
+
+
 class ChaoxingAPI:
     """学习通接口集合。一个实例绑定一个账号的 HttpClient。"""
 
@@ -322,6 +339,7 @@ class ChaoxingAPI:
         defaults: dict = {}
         userid = ""
         last_error = ""
+        self.last_cards_expired = False
         parsed_valid = False
         page_records: list[dict] = []
         # 从 num 指定的卡片序号开始逐张翻页，直到某张卡片没有任务点为止
@@ -342,6 +360,11 @@ class ChaoxingAPI:
                 "_t": int(time.time() * 1000),
             }
             res = self.client.get(API["knowledge_cards"], params=params)
+            if _looks_like_login(getattr(res, "url", ""), getattr(res, "text", "") or ""):
+                # 会话过期：不能当「空章节」继续翻页，更不能让上层把它记成 0 个任务点。
+                self.last_cards_expired = True
+                last_error = "会话已过期（跳转登录页，请重新登录）"
+                break
             if not res.ok:
                 last_error = res.error or f"HTTP {res.status}"
                 # 中途失败：已收集的部分保留，但必须标出“结果被截断”，
@@ -360,7 +383,19 @@ class ChaoxingAPI:
                 data = self.extract_marg(res.text or "")
             if not data:
                 last_error = "任务点数据解析失败（mArg 未找到）"
-                break
+                # 兜底：部分院系/归档课程的 knowledge/cards 只回空壳页，
+                # 但学生端章节页（studentstudy）正文里同样带 mArg。
+                # 先只在起始卡片上试一次，避免翻页时反复打同一个页面。
+                if card_num == num:
+                    alt = self._cards_from_studentstudy(
+                        course_id, clazz_id, knowledge_id, cpi)
+                    if alt:
+                        data = alt
+                        last_error = ""
+                        page_records.append({"num": card_num, "cardid": "studentstudy",
+                                             "raw_count": len(alt.get("attachments") or [])})
+                if not data:
+                    break
             parsed_valid = True
             raw_attachments = data.get("attachments")
             if not isinstance(raw_attachments, list):
@@ -446,6 +481,28 @@ class ChaoxingAPI:
             "error": last_error if (last_error and unique) else
                      ("" if unique or parsed_valid else last_error),
         }
+
+    def _cards_from_studentstudy(self, course_id: str, clazz_id: str,
+                                 knowledge_id: str, cpi: str) -> dict | None:
+        """兜底：从学生端章节页（studentstudy）抠 mArg。
+
+        `knowledge/cards` 对部分课程（院系定制页/归档课/未解锁章节）只回空壳，
+        而浏览器打开章节页时正文里同样带完整的 mArg——同步时就照这个路子再取一次，
+        避免整门课「章节 14 章、任务点 0 个」。
+        """
+        try:
+            res = self.client.get(
+                f"{MOOC1}/mycourse/studentstudy",
+                params={
+                    "chapterId": knowledge_id, "courseId": course_id,
+                    "clazzid": clazz_id, "cpi": cpi, "mooc2": "1",
+                },
+            )
+        except Exception:
+            return None
+        if not getattr(res, "ok", False):
+            return None
+        return self.extract_marg(getattr(res, "text", "") or "")
 
     @staticmethod
     def extract_marg(html: str) -> dict | None:
@@ -718,6 +775,11 @@ class ChaoxingAPI:
                 current = pending_by_kid.get(kid)
                 if not isinstance(current, int) or current <= 0:
                     pending_by_kid[kid] = 1
+        # ⚠️ 「已完成任务点 X/Y」才是**任务点**口径，章节的 ✔/⭕ 只是章节级标记。
+        # 实测：本课任务点为 0 时页面写 0/0，但章节仍可能带 icon_yiwanc（✔）。
+        # 早先我用节点数覆盖 total，结果把「0 个任务点」的课报成 3/14、11/11，
+        # 让用户以为还有东西没刷。所以这里**不再覆盖**任务点数字，只额外返回
+        # 节点统计给界面参考。
         if total < 0 and node_count:
             done, total = completed_nodes, node_count
         return {
@@ -725,6 +787,8 @@ class ChaoxingAPI:
             "done": done,
             "total": total,
             "pending_by_kid": pending_by_kid,
+            "node_done": completed_nodes,
+            "node_total": node_count,
             "len": len(html),
         }
 
