@@ -630,6 +630,19 @@ class _WS:
             pass
 
 
+def _loopback_open(url: str, timeout: float = 5.0):
+    """访问本机回环地址的 CDP HTTP 端点，**强制直连、绕开系统代理**。
+
+    Windows 注册表里一旦配了 HTTP 代理（加速器 / VPN / 安全软件 / 公司代理），
+    ``urllib.request.urlopen("http://127.0.0.1:PORT/json")`` 也会把请求发给代理
+    （IE 的「绕过本地地址」在 Python 这边不生效），代理回 404/502。
+    实测某台机器上 127.0.0.1、[::1]、localhost 三个地址**全都回 HTTP 404**，
+    而浏览器其实好好地监听着——于是误报「没有可用的 CDP 页面目标」。
+    """
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    return opener.open(url, timeout=timeout)
+
+
 class CDP:
     # DevTools HTTP 端点可能只监听其中一个回环地址：
     # Chromium 先试 127.0.0.1，**IPv4 绑定失败时回退到 [::1]**（Chrome 147+ 实测有
@@ -653,7 +666,7 @@ class CDP:
             for host in self.HOSTS:
                 url = f"http://{host}:{self.port}/json"
                 try:
-                    with urllib.request.urlopen(url, timeout=2.5) as resp:
+                    with _loopback_open(url, timeout=2.5) as resp:
                         pages = [t for t in json.loads(resp.read().decode("utf-8"))
                                  if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
                         # 优先挑已经有真实 URL 的页面，避免连到启动时那个 about:blank 标签
@@ -661,7 +674,10 @@ class CDP:
                                 if str(p.get("url", "")).startswith("http")]
                         target = (real or pages or [None])[-1]
                 except Exception as exc:
-                    diag.append(f"{host}={type(exc).__name__}:{str(exc)[:40]}")
+                    code = getattr(exc, "code", None)
+                    tag = (f"HTTP {code}" if code else
+                           f"{type(exc).__name__}:{str(exc)[:36]}")
+                    diag.append(f"{host}={tag}")
                     target = None
                     continue
                 if target:
@@ -881,7 +897,7 @@ class CdpPlaybackRunner:
                 "CDP 归属校验失败：本实例启动的浏览器进程已退出"
                 "（端口可能被残留实例占用）")
         try:
-            with urllib.request.urlopen(
+            with _loopback_open(
                     f"http://{getattr(cdp, 'host', '127.0.0.1')}:{cdp.port}/json/version",
                     timeout=5) as resp:
                 info = json.loads(resp.read().decode("utf-8"))

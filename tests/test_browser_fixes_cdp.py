@@ -116,7 +116,7 @@ def test_verify_attach_rejects_dead_process():
 
 
 def test_verify_attach_rejects_foreign_browser(monkeypatch):
-    monkeypatch.setattr("urllib.request.urlopen",
+    monkeypatch.setattr("app.browser.cdp_runner._loopback_open",
                         _fake_urlopen({"Browser": "Firefox/128.0"}))
     runner = CdpPlaybackRunner(Session())
     try:
@@ -130,7 +130,7 @@ def test_verify_attach_rejects_foreign_browser(monkeypatch):
 
 
 def test_verify_attach_accepts_headless_chromium(monkeypatch):
-    monkeypatch.setattr("urllib.request.urlopen",
+    monkeypatch.setattr("app.browser.cdp_runner._loopback_open",
                         _fake_urlopen({"Browser": "HeadlessChrome/120.0.0.0"}))
     runner = CdpPlaybackRunner(Session())
     try:

@@ -43,7 +43,7 @@ def test_attach_falls_back_to_ipv6_loopback(monkeypatch):
         raise OSError("no route")
 
     fake_ws = type("FakeWS", (), {"__init__": lambda self, url, timeout=20.0: None})
-    monkeypatch.setattr(cdp_runner.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(cdp_runner, "_loopback_open", fake_urlopen)
     monkeypatch.setattr(cdp_runner, "_WS", fake_ws)
 
     cdp = cdp_runner.CDP(9333)
@@ -66,7 +66,7 @@ def test_attach_uses_ipv4_when_it_works(monkeypatch):
         seen.append(url)
         return _Resp(pages)
 
-    monkeypatch.setattr(cdp_runner.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(cdp_runner, "_loopback_open", fake_urlopen)
     monkeypatch.setattr(cdp_runner, "_WS",
                         type("FakeWS", (), {"__init__": lambda self, url, timeout=20.0: None}))
     cdp = cdp_runner.CDP(9334)
@@ -97,11 +97,46 @@ def test_bundled_missing_but_system_browser_exists(monkeypatch):
         cr.browser_launch_candidates()
 
 
+def test_loopback_probe_bypasses_http_proxy(monkeypatch):
+    """系统/环境里配了 HTTP 代理时，127.0.0.1 的 CDP 探测不能被代理截走。
+
+    实测某台机器上探测结果全是 HTTP 404（代理回的），浏览器其实活着。
+    """
+    import http.server
+    import threading
+
+    class _H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b'[{"type":"page","url":"about:blank","webSocketDebuggerUrl":"ws://127.0.0.1:1/x"}]'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _H)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        port = srv.server_address[1]
+        monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+        monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+        monkeypatch.setenv("no_proxy", "")
+        with cdp_runner._loopback_open(f"http://127.0.0.1:{port}/json", timeout=3) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        assert data[0]["type"] == "page"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 def test_attach_reports_all_hosts_when_nothing_listens(monkeypatch):
     def fake_urlopen(url, timeout=5):
         raise OSError("refused")
 
-    monkeypatch.setattr(cdp_runner.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(cdp_runner, "_loopback_open", fake_urlopen)
     cdp = cdp_runner.CDP(9335)
     with pytest.raises(RuntimeError, match="没有可用的 CDP 页面目标"):
         cdp.attach(timeout=1.2)
