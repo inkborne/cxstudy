@@ -507,6 +507,7 @@ class QuizSolver:
         from ..browser.cdp_runner import (
             CDP,
             browser_launch_args,
+            browser_launch_candidates,
             browser_path,
             release_port,
             terminate_process_tree,
@@ -532,7 +533,14 @@ class QuizSolver:
         # 旧代码只试一次，失败就抛给上层 → 上层转接口模式 → 接口没题目 → 整卷
         # 算「跳过」。用户日志里连续 13 条「没有可用的 CDP 页面目标」，就是这么来的。
         # 现在换新端口/新 profile 重试一次，并把退出码写进日志便于定位。
+        # 候选浏览器：随包 Chromium 优先，起不来（杀软拦 / 只绑 IPv6 / 超时）时第二次
+        # 换系统 Edge 兜底——否则整台机器所有测验都会连环跳过。
+        try:
+            _candidates = browser_launch_candidates()
+        except Exception:
+            _candidates = [browser_path()]
         for attempt in (1, 2):
+            _exe = _candidates[min(attempt - 1, len(_candidates) - 1)]
             # 端口必须真实空闲：固定区间随机数会与残留/并发的浏览器实例撞车，
             # attach 连到别人的浏览器就会把本账号 Cookie 灌进去（串号）。
             # 优先用 cdp_runner 的进程内端口注册表（避免与视频浏览器撞车），
@@ -566,7 +574,7 @@ class QuizSolver:
                 kwargs["creationflags"] = 0x08000000
             try:
                 proc = subprocess.Popen(
-                    browser_launch_args(browser_path(), port, prof),
+                    browser_launch_args(_exe, port, prof),
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL, **kwargs)
             except Exception as exc:
@@ -576,14 +584,17 @@ class QuizSolver:
             try:
                 self._check_stop()
                 cdp = CDP(port)
-                cdp.attach(timeout=30)
+                cdp.attach(timeout=40)
                 break
             except QuizAborted:
                 self._cleanup_quiz_browser(proc, port, prof)
                 raise
             except Exception as exc:
                 exit_code = proc.poll()
-                last_err = f"{exc}（端口 {port}，浏览器 exit={exit_code}）"
+                _diag = getattr(locals().get("cdp"), "last_diag", "")
+                last_err = (f"{exc}（端口 {port}，浏览器 exit={exit_code}，"
+                            f"候选={_exe.rsplit(chr(92), 1)[-1]}，"
+                            f"探测：{_diag or '无'}）")
                 emit_log("WARN", MODULE,
                          f"测验浏览器连接失败（第 {attempt}/2 次）：{last_err}",
                          self.account_id)

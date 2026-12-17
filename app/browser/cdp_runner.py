@@ -78,6 +78,53 @@ def is_headless_shell(browser: str) -> bool:
     return Path(browser).name.lower() == "chrome-headless-shell.exe"
 
 
+def system_browser_candidates() -> list[str]:
+    """本机已安装的 Chromium 系浏览器（Edge / Chrome）。
+
+    只在**随包 Chromium 起不来**时兜底（见 CdpPlaybackRunner.ensure）：有的机器上
+    随包 headless shell 拿不到 CDP 端口（安全软件拦、或 IPv4 绑定失败只绑了
+    [::1] 等），而系统 Edge/Chrome 是现成能用的。正常路径永远优先随包 Chromium，
+    这样「发行包缺少随包 Chromium」的报错语义不变，只在启动失败时才追加备选。
+    """
+    import shutil
+
+    out: list[str] = []
+    bases = (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"),
+             os.environ.get("LOCALAPPDATA"))
+    for base in bases:
+        if not base:
+            continue
+        for rel in (r"Microsoft\Edge\Application\msedge.exe",
+                    r"Google\Chrome\Application\chrome.exe"):
+            try:
+                p = Path(base) / rel
+                if p.exists() and str(p) not in out:
+                    out.append(str(p))
+            except OSError:
+                continue
+    for name in ("msedge.exe", "chrome.exe"):
+        w = shutil.which(name)
+        if w and w not in out:
+            out.append(w)
+    return out
+
+
+def browser_launch_candidates() -> list[str]:
+    """启动浏览器时的候选顺序：随包 Chromium → 系统 Edge → 系统 Chrome。"""
+    out: list[str] = []
+    try:
+        out.append(browser_path())
+    except Exception:
+        pass
+    for p in system_browser_candidates():
+        if p not in out:
+            out.append(p)
+    if not out:
+        raise RuntimeError(
+            "发行包缺少随包 Chromium 运行时，且系统未安装 Edge/Chrome")
+    return out
+
+
 def browser_launch_args(browser: str, port: int, profile_dir: str) -> list[str]:
     """构造随包 Chromium 的无窗口启动参数。"""
     args = [
@@ -492,7 +539,13 @@ class _WS:
     def __init__(self, url: str, timeout: float = 20.0):
         rest = url[5:] if url.startswith("ws://") else url
         hostport, _, path = rest.partition("/")
-        host, _, port = hostport.partition(":")
+        # ⚠️ IPv6 的 ws 地址是 ws://[::1]:port/...。旧的 partition(":") 会把 host 解析成
+        # "["、int(port) 抛 ValueError —— 即使 /json 走 [::1] 能连上，WebSocket 也连不上。
+        if hostport.startswith("["):
+            host, _, after = hostport[1:].partition("]")
+            port = after.lstrip(":") or "80"
+        else:
+            host, _, port = hostport.partition(":")
         self.sock = socket.create_connection((host, int(port or 80)), timeout=timeout)
         key = base64.b64encode(os.urandom(16)).decode()
         req = (f"GET /{path} HTTP/1.1\r\nHost: {hostport}\r\n"
@@ -578,29 +631,47 @@ class _WS:
 
 
 class CDP:
+    # DevTools HTTP 端点可能只监听其中一个回环地址：
+    # Chromium 先试 127.0.0.1，**IPv4 绑定失败时回退到 [::1]**（Chrome 147+ 实测有
+    # 整机只绑 IPv6 的情况，见 openclaw#68666）。旧代码把 probe 写死成 127.0.0.1，
+    # 于是那种机器上浏览器进程明明活着（exit=None），却永远「没有可用的 CDP 页面目标」。
+    HOSTS = ("127.0.0.1", "[::1]", "localhost")
+
     def __init__(self, port: int):
         self.port = port
         self.ws: _WS | None = None
         self._id = 0
+        self.host = "127.0.0.1"
+        self.last_diag = ""
 
     def attach(self, timeout: float = 25.0) -> None:
         deadline = time.time() + timeout
         target = None
+        diag: list[str] = []
         while time.time() < deadline:
-            try:
-                with urllib.request.urlopen(
-                        f"http://127.0.0.1:{self.port}/json", timeout=5) as resp:
-                    pages = [t for t in json.loads(resp.read().decode("utf-8"))
-                             if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
-                    # 优先挑已经有真实 URL 的页面，避免连到启动时那个 about:blank 标签
-                    real = [p for p in pages
-                            if str(p.get("url", "")).startswith("http")]
-                    target = (real or pages or [None])[-1]
-            except Exception:
-                pass
+            diag = []
+            for host in self.HOSTS:
+                url = f"http://{host}:{self.port}/json"
+                try:
+                    with urllib.request.urlopen(url, timeout=2.5) as resp:
+                        pages = [t for t in json.loads(resp.read().decode("utf-8"))
+                                 if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+                        # 优先挑已经有真实 URL 的页面，避免连到启动时那个 about:blank 标签
+                        real = [p for p in pages
+                                if str(p.get("url", "")).startswith("http")]
+                        target = (real or pages or [None])[-1]
+                except Exception as exc:
+                    diag.append(f"{host}={type(exc).__name__}:{str(exc)[:40]}")
+                    target = None
+                    continue
+                if target:
+                    self.host = host
+                    break
+                diag.append(f"{host}=no-page-target")
             if target:
                 break
             time.sleep(0.5)
+        self.last_diag = "；".join(diag)
         if not target:
             raise RuntimeError("没有可用的 CDP 页面目标")
         self.ws = _WS(target["webSocketDebuggerUrl"])
@@ -811,7 +882,8 @@ class CdpPlaybackRunner:
                 "（端口可能被残留实例占用）")
         try:
             with urllib.request.urlopen(
-                    f"http://127.0.0.1:{cdp.port}/json/version", timeout=5) as resp:
+                    f"http://{getattr(cdp, 'host', '127.0.0.1')}:{cdp.port}/json/version",
+                    timeout=5) as resp:
                 info = json.loads(resp.read().decode("utf-8"))
         except Exception as exc:
             cdp.close()
@@ -844,62 +916,27 @@ class CdpPlaybackRunner:
             if self._cdp is not None or self._edge is not None:
                 self.close()
             Path(self._profile_dir).mkdir(parents=True, exist_ok=True)
-            # 打包成 windowed 程序后没有控制台，直接 Popen 浏览器会让它的控制台
-            # 初始化卡住，因此必须显式给 DEVNULL + CREATE_NO_WINDOW。
-            kwargs: dict = {}
-            if os.name == "nt":
-                kwargs["creationflags"] = 0x08000000
-            self._edge_log = Path(self._profile_dir) / "edge.log"
-            try:
-                self._edge_fh = open(self._edge_log, "wb")
-            except OSError:
-                self._edge_fh = None
-            executable = self._browser_path()
-            bundled_shell = is_headless_shell(executable)
-            args = browser_launch_args(executable, self.port, self._profile_dir)
-            emit_log(
-                "INFO", MODULE,
-                ("浏览器模式：随包无窗口 Chromium（H.264/AAC）"
-                 if bundled_shell else
-                 "浏览器模式：随包 Chromium（无窗口）"),
-                self.account_id,
-            )
-            if self._stopping:
-                raise RuntimeError("浏览器实例正在关闭，不再启动新进程")
-            self._edge = subprocess.Popen(
-                args, stdin=subprocess.DEVNULL,
-                stdout=self._edge_fh or subprocess.DEVNULL,
-                stderr=self._edge_fh or subprocess.DEVNULL, **kwargs)
-
-            cdp = CDP(self.port)
-            cdp.attach()
-            self._verify_attach(cdp)   # 校验连的是本实例启动的浏览器
-            # 等 Edge 把 window/渲染进程初始化好，再开始导航。
-            time.sleep(4)
-            ready = False
-            for attempt in range(3):
+            candidates = browser_launch_candidates()
+            cdp = None
+            last_exc: Exception | None = None
+            for idx, executable in enumerate(candidates):
                 try:
-                    cdp.evaluate("1+1", timeout=6, tries=1)
-                    ready = True
-                    emit_log("DEBUG", MODULE, "CDP 上下文就绪", self.account_id)
+                    cdp = self._launch_ready(executable)
                     break
                 except Exception as exc:
-                    emit_log("DEBUG", MODULE,
-                             f"CDP 上下文第 {attempt + 1} 次探测失败：{str(exc)[:60]}",
-                             self.account_id)
-                    time.sleep(2)
-            if not ready:
-                try:
-                    cdp.close()
-                    cdp.attach(timeout=10)
-                    self._verify_attach(cdp)
-                    cdp.evaluate("1+1", timeout=6, tries=1)
-                    ready = True
-                    emit_log("INFO", MODULE, "重新连接后 CDP 上下文就绪", self.account_id)
-                except Exception as exc:
-                    self._dump_edge_log()
-                    raise RuntimeError(f"CDP 上下文不可用：{str(exc)[:80]}") from exc
-
+                    last_exc = exc
+                    # 随包 Chromium 起不来（安全软件拦 / 只绑 IPv6 / 启动超时）→ 换系统
+                    # Edge 再试，别让整台机器「所有视频都失败」。日志写明是哪个候选。
+                    emit_log(
+                        "WARN", MODULE,
+                        f"浏览器启动失败（候选 {idx + 1}/{len(candidates)}："
+                        f"{Path(executable).name}）：{exc}",
+                        self.account_id)
+                    self._teardown_launch()
+                    Path(self._profile_dir).mkdir(parents=True, exist_ok=True)
+                    continue
+            if cdp is None:
+                raise last_exc or RuntimeError("浏览器启动失败")
             if self._stopping:
                 # 与后台清理竞态：清理线程已判定本实例作废时，半初始化状态
                 # 不能就地生效，统一走异常回滚（外层 except 会 close）
@@ -922,6 +959,96 @@ class CdpPlaybackRunner:
             # 半初始化状态必须回滚，否则下一次 ensure() 会误以为浏览器可用。
             self.close()
             raise
+
+    def _teardown_launch(self) -> None:
+        """放弃一次失败的启动：杀进程 / 关 ws / 关日志句柄（profile 目录留给 close 删）。"""
+        if self._cdp is not None:
+            try:
+                self._cdp.close()
+            except Exception:
+                pass
+            self._cdp = None
+        if self._edge is not None:
+            try:
+                terminate_process_tree(self._edge)
+            except Exception:
+                pass
+            self._edge = None
+        fh = getattr(self, "_edge_fh", None)
+        if fh:
+            try:
+                fh.close()
+            except Exception:
+                pass
+            self._edge_fh = None
+
+    def _launch_ready(self, executable: str) -> "CDP":
+        """启动指定浏览器并等到 CDP 上下文可用；失败抛带诊断的 RuntimeError。"""
+        # 打包成 windowed 程序后没有控制台，直接 Popen 浏览器会让它的控制台
+        # 初始化卡住，因此必须显式给 DEVNULL + CREATE_NO_WINDOW。
+        kwargs: dict = {}
+        if os.name == "nt":
+            kwargs["creationflags"] = 0x08000000
+        self._edge_log = Path(self._profile_dir) / "edge.log"
+        try:
+            self._edge_fh = open(self._edge_log, "wb")
+        except OSError:
+            self._edge_fh = None
+        bundled_shell = is_headless_shell(executable)
+        args = browser_launch_args(executable, self.port, self._profile_dir)
+        bundled = str(executable) == (bundled_browser_path() or "")
+        if bundled_shell:
+            mode = "浏览器模式：随包无窗口 Chromium（H.264/AAC）"
+        elif bundled:
+            mode = "浏览器模式：随包 Chromium（无窗口）"
+        else:
+            mode = f"浏览器模式：系统浏览器兜底（{Path(executable).name}）"
+        emit_log("INFO", MODULE, mode, self.account_id)
+        if self._stopping:
+            raise RuntimeError("浏览器实例正在关闭，不再启动新进程")
+        self._edge = subprocess.Popen(
+            args, stdin=subprocess.DEVNULL,
+            stdout=self._edge_fh or subprocess.DEVNULL,
+            stderr=self._edge_fh or subprocess.DEVNULL, **kwargs)
+
+        cdp = CDP(self.port)
+        try:
+            cdp.attach(timeout=40)
+        except Exception as exc:
+            # 浏览器没起来时必须留下证据：exit 码（None=进程还活着但没开 CDP 端口）
+            # + 每个回环地址各自的探测结果 + 浏览器自己的 stderr。
+            code = self._edge.poll() if self._edge is not None else None
+            self._dump_edge_log()
+            raise RuntimeError(
+                f"{exc}（exit={code}，端口 {self.port}，"
+                f"探测：{cdp.last_diag or '无'}）") from exc
+        self._verify_attach(cdp)   # 校验连的是本实例启动的浏览器
+        # 等浏览器的 window/渲染进程初始化好，再开始导航。
+        time.sleep(4)
+        ready = False
+        for attempt in range(3):
+            try:
+                cdp.evaluate("1+1", timeout=6, tries=1)
+                ready = True
+                emit_log("DEBUG", MODULE, "CDP 上下文就绪", self.account_id)
+                break
+            except Exception as exc:
+                emit_log("DEBUG", MODULE,
+                         f"CDP 上下文第 {attempt + 1} 次探测失败：{str(exc)[:60]}",
+                         self.account_id)
+                time.sleep(2)
+        if not ready:
+            try:
+                cdp.close()
+                cdp.attach(timeout=10)
+                self._verify_attach(cdp)
+                cdp.evaluate("1+1", timeout=6, tries=1)
+                ready = True
+                emit_log("INFO", MODULE, "重新连接后 CDP 上下文就绪", self.account_id)
+            except Exception as exc:
+                self._dump_edge_log()
+                raise RuntimeError(f"CDP 上下文不可用：{str(exc)[:80]}") from exc
+        return cdp
 
     def _dump_edge_log(self) -> None:
         """把 Edge 自己的报错挑出来写进日志——这是排查「Runtime 不响应」的关键。"""

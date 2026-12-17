@@ -1,7 +1,76 @@
 # 更新日志 / 修复说明
 
-> 本文件记录本项目历次实质性修复。最近一次为 **2026-12-15**：同步抓取诊断、
-> 测验多卡片切卡、问卷自动作答、进度口径统一（0.0.169 → 0.0.176）。
+> 本文件记录本项目历次实质性修复。最近一次为 **2026-12-17**：同学电脑（无独显 + McAfee/
+> Defender）浏览器全量起不来 → 回环地址双栈探测 + 系统 Edge 兜底 + 启动诊断（0.0.177）。
+
+---
+
+## 2026-12-17 — 随包 Chromium 起不来：CDP 只探测 127.0.0.1，IPv6 回环机器全量失败（0.0.177）
+
+用户同学电脑（Win11 新版本 / 16G 内存 / 仅核显 / McAfee + Defender）上运行：
+**所有视频、测验、文档任务全部失败**。
+
+### 现象（'cxstudy_logs(2).csv'，1000 行 / 2.2 小时）
+
+- 144 次 'cdp: 浏览器启动失败：没有可用的 CDP 页面目标'
+- 144 次 'study: 任务点第 N/4 次执行失败：<视频> — 页面模式未能完成该任务点'
+- 14 次 'quiz: 测验浏览器连接失败（第 N/2 次）：…' → 7 次 '题目接口无数据，跳过'
+- 全程 0 次 '已启动浏览器' / 'CDP 归属校验通过'
+
+关键线索在测验那条日志的括号里：
+
+```
+测验浏览器连接失败（第 2/2 次）：没有可用的 CDP 页面目标（端口 59714，浏览器 exit=None）
+```
+
+'浏览器 exit=None' → **进程还活着，不是崩溃、不是文件缺失**；是 CDP HTTP 端点连不上。
+'16:35:51 浏览器模式… → 16:36:17 失败' 正好 25 秒 = 'CDP.attach(timeout=25)' 等满超时。
+
+### 根因：CDP 探测把地址写死成 127.0.0.1
+
+Chromium 先绑 127.0.0.1，**IPv4 绑定失败时回退到 [::1]**（Chrome 136+/147+ 在 Windows
+上有整机只绑 IPv6 回环的实例，见 openclaw#68666 / #54669）。旧代码：
+
+```python
+urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json", ...)   # 只会 IPv4
+_WS(target["webSocketDebuggerUrl"])   # ws://[::1]:port/... 会被 partition(":") 解坏
+```
+
+在开发机实测 Chrome for Testing 157 绑 127.0.0.1（IPv4 可用）：所以本机一直正常。
+同学那台只绑到了 [::1] → 我们的 IPv4 探测一次次超时 → 「没有可用的 CDP 页面目标」。
+
+**不是显卡问题**：启动参数本来就带 '--disable-gpu --disable-gpu-compositing'，
+无窗口 headless 不需要独立显卡（报告里的 Intel Iris Xe 核显足够）。
+
+### 修复
+
+- 'CDP.attach()' 依次探测 '127.0.0.1' → '[::1]' → 'localhost'，谁通就连谁
+  （'cdp.host' 记录实际地址，'_verify_attach' 也用这个 host）；
+- '_WS' 支持 IPv6 方括号 URL（'ws://[::1]:port/...'，Host 头保留 '[::1]:port'），
+  否则 /json 通了 WebSocket 仍会挂；
+- attach 超时 25s → 40s，'ensure()' / 测验 / 问卷三处启动都改；
+- **启动诊断**：失败时日志带上 'exit' 码 + 每个回环地址各自的探测结果 + 浏览器
+  自己的 stderr（edge.log），不再只有一句「没有可用的 CDP 页面目标」；
+- **候选浏览器兜底**：'browser_launch_candidates()' = 随包 Chromium → 系统 Edge →
+  系统 Chrome；随包起不来时自动换 Edge 再试（视频/文档页 'ensure()'、测验
+  '_entry_from_browser'、问卷 '_do_survey' 三处都走它）。正常机器仍只用随包。
+- 新增 'tests/test_cdp_ipv6_loopback.py'（7 项）：IPv6 回退、IPv4 正常路径、
+  全失败时的诊断串、'ws://[::1]' 解析、候选顺序与缺失兜底。
+
+### 排查提示（给以后）
+
+新版本日志若再出现浏览器起不来，形如：
+
+```
+浏览器启动失败（候选 1/3：chrome-headless-shell.exe）：没有可用的 CDP 页面目标
+（exit=None，端口 58524，探测：127.0.0.1=URLError:…；[::1]=URLError:…；localhost=…）
+```
+
+- '探测' 里 '[::1]' 通了 → 这次修复已覆盖；
+- 三个地址都 timeout、exit=None → 浏览器卡在启动（杀软扫描 / 机器太慢），
+  日志里会有 edge.log 摘要；
+- exit 非 None → 进程崩了，看 edge.log。
+
 
 ---
 

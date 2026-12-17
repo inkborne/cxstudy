@@ -1096,8 +1096,8 @@ class StudyEngine:
         import tempfile
 
         from ..browser.cdp_runner import (
-            CDP, browser_launch_args, browser_path, pick_free_port,
-            release_port, terminate_process_tree,
+            CDP, browser_launch_args, browser_launch_candidates, browser_path,
+            pick_free_port, release_port, terminate_process_tree,
         )
 
         ex = task.get("extra") or {}
@@ -1125,14 +1125,37 @@ class StudyEngine:
         port = pick_free_port()
         prof = tempfile.mkdtemp(prefix="cxvote_")
         kwargs = {"creationflags": 0x08000000} if hasattr(subprocess, "CREATE_NO_WINDOW") else {}
-        proc = subprocess.Popen(
-            browser_launch_args(browser_path(), port, prof),
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, **kwargs)
-        cdp = None
         try:
-            cdp = CDP(port)
-            cdp.attach(timeout=30)
+            _cands = browser_launch_candidates()
+        except Exception:
+            _cands = [browser_path()]
+        proc = None
+        cdp = None
+        for _exe in _cands[:2]:
+            proc = subprocess.Popen(
+                browser_launch_args(_exe, port, prof),
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, **kwargs)
+            try:
+                cdp = CDP(port)
+                cdp.attach(timeout=40)
+                break
+            except Exception as _exc:
+                emit_log("WARN", MODULE,
+                         f"问卷浏览器启动失败（{_exe.rsplit(chr(92), 1)[-1]}）："
+                         f"{str(_exc)[:80]}", self.session.account_id)
+                try:
+                    terminate_process_tree(proc)
+                except Exception:
+                    pass
+                cdp = None
+                proc = None
+                continue
+        if cdp is None:
+            shutil.rmtree(prof, ignore_errors=True)
+            release_port(port)
+            raise TaskFailed("skipped:问卷浏览器起不来，需人工填写")
+        try:
             self._nap(2)
             for k, v in (self.session.cookies() or {}).items():
                 try:
