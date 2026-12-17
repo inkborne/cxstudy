@@ -132,6 +132,17 @@ def test_loopback_probe_bypasses_http_proxy(monkeypatch):
         srv.server_close()
 
 
+def test_launch_args_force_direct_connection():
+    """浏览器启动参数必须禁用系统代理（程序和 requests 本来就直连）。"""
+    args = cdp_runner.browser_launch_args("chrome-headless-shell.exe", 9600, "p")
+    assert "--no-proxy-server" in args
+
+
+def test_system_proxy_info_is_safe():
+    """系统代理探测只用于日志，任何环境都不该抛异常。"""
+    assert isinstance(cdp_runner.system_proxy_info(), str)
+
+
 def test_attach_reports_all_hosts_when_nothing_listens(monkeypatch):
     def fake_urlopen(url, timeout=5):
         raise OSError("refused")

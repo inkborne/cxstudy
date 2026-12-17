@@ -141,6 +141,11 @@ def browser_launch_args(browser: str, port: int, profile_dir: str) -> list[str]:
         "--disable-features=CalculateNativeWinOcclusion",
         "--disable-gpu", "--disable-gpu-compositing",
         "--disable-dev-shm-usage", "--no-sandbox",
+        # 不认系统 HTTP 代理：Windows 注册表代理开着时（加速器/VPN/安全软件），
+        # Chromium 的页面请求会走代理。Python 这边 requests 本来就不读注册表代理
+        # （实测接口能通），浏览器却走代理 → 会造成「探测通了但页面加载失败」。
+        # 强制直连，和程序其它网络请求保持一致。
+        "--no-proxy-server",
         "--window-size=1280,860",
         "--headless=new",
         "about:blank",
@@ -643,6 +648,49 @@ def _loopback_open(url: str, timeout: float = 5.0):
     return opener.open(url, timeout=timeout)
 
 
+_PROXY_LOGGED = False
+
+
+def system_proxy_info() -> str:
+    """当前用户的 Windows 系统代理（HKCU Internet Settings）。没开返回 ''。
+
+    只用于**打日志**：浏览器已强制 --no-proxy-server、CDP 探测也直连，不受它影响；
+    但系统代理开着这件事本身值得在日志里留痕（用户报「浏览器起不来」时一眼可见）。
+    """
+    if os.name != "nt":
+        return ""
+    try:
+        import winreg
+        with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Internet Settings") as k:
+            try:
+                enabled, _ = winreg.QueryValueEx(k, "ProxyEnable")
+            except OSError:
+                enabled = 0
+            if not int(enabled or 0):
+                return ""
+            try:
+                server, _ = winreg.QueryValueEx(k, "ProxyServer")
+            except OSError:
+                server = ""
+            return str(server or "已启用（未读到地址）")
+    except Exception:
+        return ""
+
+
+def _log_proxy_once(account_id) -> None:
+    global _PROXY_LOGGED
+    if _PROXY_LOGGED:
+        return
+    _PROXY_LOGGED = True
+    info = system_proxy_info()
+    if info:
+        emit_log("INFO", MODULE,
+                 f"检测到系统代理 {info}：浏览器已 --no-proxy-server 强制直连、"
+                 "CDP 探测也绕开代理（无需关闭系统代理）", account_id)
+
+
 class CDP:
     # DevTools HTTP 端点可能只监听其中一个回环地址：
     # Chromium 先试 127.0.0.1，**IPv4 绑定失败时回退到 [::1]**（Chrome 147+ 实测有
@@ -1020,6 +1068,10 @@ class CdpPlaybackRunner:
         else:
             mode = f"浏览器模式：系统浏览器兜底（{Path(executable).name}）"
         emit_log("INFO", MODULE, mode, self.account_id)
+        try:
+            _log_proxy_once(self.account_id)
+        except Exception:
+            pass
         if self._stopping:
             raise RuntimeError("浏览器实例正在关闭，不再启动新进程")
         self._edge = subprocess.Popen(
