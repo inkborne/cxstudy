@@ -57,6 +57,24 @@ def test_all_synced_zero_task_courses_do_not_block_start(tmp_path):
     db.close_current()
 
 
+def test_course_with_tasks_but_zero_total_points_is_usable(tmp_path):
+    """服务端汇总 0/0 但本地确实抓到了任务点 → 算「有任务」，不能当未同步拦下。"""
+    from app.core.repo import TaskRepo
+    from app.ui.pages.course_page import classify_unstartable
+
+    aid = _seed(tmp_path)
+    ref = _course(aid, "t0", "有任务但total=0", total=0, status="running")
+    chref = ChapterRepo.upsert(ref, "ch0", "k0", "第一章", 1)
+    TaskRepo.upsert(ref, chref, {
+        "task_key": "job1", "task_type": "video", "title": "视频1",
+        "object_id": "o1", "job_id": "j1", "knowledge_id": "k0", "duration": 60,
+    })
+    unsynced, no_points = classify_unstartable([ref])
+    assert unsynced == []
+    assert no_points == []
+    db.close_current()
+
+
 def test_start_flow_uses_classifier_and_skips_no_point_courses():
     """源码断言：_start_with_mode 必须走 classify_unstartable，且把 no_points 剔掉再 emit。"""
     import inspect

@@ -64,15 +64,20 @@ def classify_unstartable(refs: list[int]) -> tuple[list[int], list[int]]:
     - ``no_points``：已同步（有章节或已标 empty），但本课开放 0 个任务点 →
       本来就没有可刷内容，**自动跳过即可，不能拦着其它能刷的课**。
 
-    ⚠️ 旧逻辑只判 ``total_points == 0``，把第二类也算成「未同步」：全选刷课时
-    被这些本来就没任务的课整批拦下（「同步完了还提示有未同步课程」），
-    而单勾一门能刷的课却正常——用户报的就是这个。
+    判定「有任务可刷」看两处：服务端任务点数 ``total_points > 0`` **或本地已有任务条**
+    （``TaskRepo.counts``）。有的课程服务端汇总写 0/0、卡片却抓到了一堆任务点
+    （total_points 没跟上），这种当然算有任务，不能在开始前被拦下。
     """
     unsynced: list[int] = []
     no_points: list[int] = []
     for r in refs:
         course = CourseRepo.get(r) or {}
-        if int(course.get("total_points") or 0) > 0:
+        total_pts = int(course.get("total_points") or 0)
+        try:
+            local_tasks = int((TaskRepo.counts(r) or {}).get("total") or 0)
+        except Exception:
+            local_tasks = 0
+        if total_pts > 0 or local_tasks > 0:
             continue
         has_chapters = bool(ChapterRepo.list_for_course(r))
         if has_chapters or str(course.get("status") or "") == "empty":
@@ -604,10 +609,16 @@ class CoursePage(QWidget):
         # 后者没有可刷内容，自动跳过，不能把其它能刷的课一起拦下。
         unsynced, no_points = classify_unstartable(refs)
         if unsynced:
+            names = "、".join(
+                str((CourseRepo.get(r) or {}).get("name") or "")[:14] for r in unsynced[:8])
+            tail = f" 等 {len(unsynced)} 门" if len(unsynced) > 8 else ""
+            emit_log("WARN", "course",
+                     f"开始刷课被拦：{len(unsynced)} 门勾选的课程尚未同步章节/任务点"
+                     f"（{names}{tail}）")
             if QMessageBox.question(
                 self, "课程还没有任务点",
-                f"有 {len(unsynced)} 门勾选的课程尚未同步章节/任务点，无法开始。\n\n"
-                "是否现在同步这些课程？（单门约 1~2 分钟）",
+                f"有 {len(unsynced)} 门勾选的课程尚未同步章节/任务点（{names}{tail}），"
+                "无法开始。\n\n是否现在同步这些课程？（单门约 1~2 分钟）",
             ) == QMessageBox.Yes:
                 self._sync_selected()
             return
