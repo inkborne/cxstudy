@@ -55,6 +55,33 @@ def _is_hidden_course(course: dict, hide_unstarted: bool) -> bool:
     return bool(hide_unstarted and str(course.get("status") or "") == "not_started")
 
 
+def classify_unstartable(refs: list[int]) -> tuple[list[int], list[int]]:
+    """把「不能直接开始刷课」的勾选课程分成两类。
+
+    返回 ``(unsynced, no_points)``：
+
+    - ``unsynced``：真还没同步过（没有章节、没有任务点、也没被标成 empty）→ 要先去同步；
+    - ``no_points``：已同步（有章节或已标 empty），但本课开放 0 个任务点 →
+      本来就没有可刷内容，**自动跳过即可，不能拦着其它能刷的课**。
+
+    ⚠️ 旧逻辑只判 ``total_points == 0``，把第二类也算成「未同步」：全选刷课时
+    被这些本来就没任务的课整批拦下（「同步完了还提示有未同步课程」），
+    而单勾一门能刷的课却正常——用户报的就是这个。
+    """
+    unsynced: list[int] = []
+    no_points: list[int] = []
+    for r in refs:
+        course = CourseRepo.get(r) or {}
+        if int(course.get("total_points") or 0) > 0:
+            continue
+        has_chapters = bool(ChapterRepo.list_for_course(r))
+        if has_chapters or str(course.get("status") or "") == "empty":
+            no_points.append(r)
+        else:
+            unsynced.append(r)
+    return unsynced, no_points
+
+
 class CoursePage(QWidget):
     start_requested = Signal(list)   # [course_ref, ...]
     # 启动模式：""=完整刷课，"quiz"=仅答题，"video"=仅视频，"ppt"=仅PPT
@@ -312,17 +339,22 @@ class CoursePage(QWidget):
         self.tree.blockSignals(True)
         self.tree.clear()
         for course, prog, chapters in rows:
+            # 有章节但 0 任务点（旧数据 status 可能还是 running）也算「无任务点」，
+            # 别再显示「未同步」误导用户。
+            has_chapters = bool(chapters) or bool(ChapterRepo.list_for_course(course["id"]))
             empty_course = course.get("status") == "empty" or prog["total"] == 0
             item = QTreeWidgetItem([
                 course["name"], "课程",
                 f"{prog['done']}/{prog['total']}（{prog['percent']:.0f}%）",
-                ("无任务点" if course.get("status") == "empty" and chapters else
+                ("无任务点" if prog["total"] == 0 and has_chapters else
                  "暂无章节" if course.get("status") == "empty" else
                  "未同步" if prog["total"] == 0 else
                  "已完成" if prog["done"] >= prog["total"] else "进行中"),
             ])
             item.setData(0, Qt.UserRole, course["id"])
-            if course.get("status") == "empty":
+            if prog["total"] == 0 and has_chapters:
+                item.setToolTip(0, "该课程本课开放 0 个任务点（教师未发布任务点），没有可刷内容")
+            elif course.get("status") == "empty":
                 item.setToolTip(0, "该课程教师未发布章节内容，或课程已归档，无法刷课")
             elif prog["total"] == 0:
                 item.setToolTip(0, "尚未拉取章节/任务点，勾选后点「同步选中课程」")
@@ -568,16 +600,28 @@ class CoursePage(QWidget):
         if not refs:
             QMessageBox.information(self, "提示", "至少勾选一门课程")
             return
-        empty = [r for r in refs
-                 if (CourseRepo.get(r) or {}).get("total_points", 0) == 0]
-        if empty:
+        # 区分「真没同步过」和「同步过但本课 0 个任务点」：
+        # 后者没有可刷内容，自动跳过，不能把其它能刷的课一起拦下。
+        unsynced, no_points = classify_unstartable(refs)
+        if unsynced:
             if QMessageBox.question(
                 self, "课程还没有任务点",
-                f"有 {len(empty)} 门勾选的课程尚未同步章节/任务点，无法开始。\n\n"
+                f"有 {len(unsynced)} 门勾选的课程尚未同步章节/任务点，无法开始。\n\n"
                 "是否现在同步这些课程？（单门约 1~2 分钟）",
             ) == QMessageBox.Yes:
                 self._sync_selected()
             return
+        if no_points:
+            names = "、".join(
+                str((CourseRepo.get(r) or {}).get("name") or "")[:14] for r in no_points[:6])
+            tail = f" 等 {len(no_points)} 门" if len(no_points) > 6 else ""
+            QMessageBox.information(
+                self, "已跳过无任务点的课程",
+                f"{len(no_points)} 门勾选的课程没有可刷的任务点（{names}{tail}），"
+                "已自动跳过，继续刷其余课程。")
+            refs = [r for r in refs if r not in set(no_points)]
+            if not refs:
+                return
         self.only_mode_requested.emit(mode)
         self.start_requested.emit(refs)
 
