@@ -80,8 +80,7 @@ class WebSettingsPage(QWidget):
         title = QLabel("查询系统设置")
         title.setObjectName("pageTitle")
         subtitle = QLabel(
-            "启动内网查课 Web 服务，内网任意设备打开地址即可查看课程进度"
-            "（含章节明细、课程搜索、网页端重刷）。")
+            "启动内网查课页面：同网设备打开地址即可查看进度、章节明细，并可在网页端重刷。")
         subtitle.setObjectName("pageSubtitle")
         subtitle.setWordWrap(True)
         header.addWidget(title)

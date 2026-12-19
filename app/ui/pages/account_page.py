@@ -93,7 +93,7 @@ class AccountPage(QWidget):
             bar.addWidget(b)
         root.addLayout(bar)
 
-        self.tip = QLabel("添加账号会打开内置浏览器：用密码 / 扫码 / 滑块完成官方登录，程序自动抓取会话。")
+        self.tip = QLabel("添加账号会打开内置浏览器，登录后自动保存会话。")
         self.tip.setObjectName("pageSubtitle")
         # 动态状态文本（同步进度/失败原因）不撑布局最小宽度
         self.tip.setMinimumWidth(0)

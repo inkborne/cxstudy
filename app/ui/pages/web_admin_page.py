@@ -57,8 +57,7 @@ class WebAdminPage(QWidget):
         title = QLabel("后台系统管理")
         title.setObjectName("pageTitle")
         subtitle = QLabel(
-            "管理查课后台的登录账号：角色、权限、启停、重置密码与解锁。"
-            "管理员为最高权限，不可删除或停用。")
+            "管理后台登录账号：角色、权限、启停、改密码与解锁。管理员不可删除或停用。")
         subtitle.setObjectName("pageSubtitle")
         subtitle.setWordWrap(True)
         heading.addWidget(title)

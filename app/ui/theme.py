@@ -52,15 +52,7 @@ QLabel#brandMark {
 }
 QLabel#headerTitle { font-size: 19px; font-weight: 700; color: $text; }
 QLabel#headerSub { color: $textSecondary; font-size: 12px; }
-QLabel#headerVersion {
-    background: $accentSoft;
-    color: $accent;
-    border: 1px solid $accentBorder;
-    border-radius: 8px;
-    padding: 4px 9px;
-    font-size: 11px;
-    font-weight: 600;
-}
+QLabel#statusVersion { color: $textTertiary; font-size: 11px; }
 QFrame#progressCard {
     background: $surface;
     border: 1px solid $border;
@@ -75,14 +67,7 @@ QFrame#sidePanel {
     border: none;
     border-right: 1px solid $divider;
 }
-QLabel#sideEyebrow {
-    color: $textTertiary;
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 1px;
-}
 QLabel#sideTitle { color: $text; font-size: 15px; font-weight: 700; }
-QLabel#sideHint { color: $textTertiary; font-size: 11px; }
 QPushButton#addAccount {
     background: $accentSoft;
     border: 1px solid $accentBorder;

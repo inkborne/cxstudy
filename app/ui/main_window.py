@@ -151,19 +151,19 @@ class MainWindow(QMainWindow):
         title.setObjectName("headerTitle")
         from .. import VERSION_TAG
 
-        sub = QLabel("学习任务工作台 · 多账号调度与会话隔离")
+        sub = QLabel("多账号自动刷课")
         sub.setObjectName("headerSub")
         brand.addWidget(title)
         brand.addWidget(sub)
 
+        # 版本号不做成顶栏徽标（badge），放状态栏右侧当一行灰字
         version = QLabel(VERSION_TAG)
-        version.setObjectName("headerVersion")
+        version.setObjectName("statusVersion")
         version.setToolTip("测试版版本号")
+        self._version_label = version
 
         hl.addWidget(mark)
         hl.addLayout(brand)
-        hl.addSpacing(4)
-        hl.addWidget(version, 0, Qt.AlignTop)
         hl.addStretch(1)
 
         progress_card = QFrame()
@@ -209,6 +209,7 @@ class MainWindow(QMainWindow):
         self.queue_label = QLabel("队列 0")
         self.queue_label.setFixedWidth(160)
         self.statusBar().addPermanentWidget(self.queue_label)
+        self.statusBar().addPermanentWidget(self._version_label)
 
         self._build_tray()
 
@@ -226,11 +227,8 @@ class MainWindow(QMainWindow):
         row.setSpacing(8)
         heading = QVBoxLayout()
         heading.setSpacing(1)
-        eyebrow = QLabel("ACCOUNT SPACE")
-        eyebrow.setObjectName("sideEyebrow")
-        label = QLabel("账号工作区")
+        label = QLabel("账号")
         label.setObjectName("sideTitle")
-        heading.addWidget(eyebrow)
         heading.addWidget(label)
         row.addLayout(heading, 1)
 
@@ -240,11 +238,6 @@ class MainWindow(QMainWindow):
         self.btn_new.setToolTip("添加账号")
         row.addWidget(self.btn_new, 0, Qt.AlignTop)
         layout.addLayout(row)
-
-        hint = QLabel("每个账号拥有独立的登录态与课程空间")
-        hint.setObjectName("sideHint")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
 
         self.account_list = QListWidget()
         self.account_list.setObjectName("accountList")

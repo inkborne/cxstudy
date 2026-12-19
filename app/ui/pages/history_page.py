@@ -120,7 +120,7 @@ class HistoryPage(QWidget):
         heading.setSpacing(3)
         title = QLabel("历史日志")
         title.setObjectName("pageTitle")
-        subtitle = QLabel("定位页面加载、视频上报、文档完成和测验提交问题。日志持久保存在本机数据库。")
+        subtitle = QLabel("页面加载、视频上报、文档完成与测验提交的记录，保存在本机。")
         subtitle.setObjectName("pageSubtitle")
         heading.addWidget(title)
         heading.addWidget(subtitle)

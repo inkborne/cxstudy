@@ -55,7 +55,7 @@ class SettingsPage(QWidget):
         heading.setSpacing(3)
         title = QLabel("配置中心")
         title.setObjectName("pageTitle")
-        subtitle = QLabel("开关勾选后立即保存，其他参数点击“保存配置”后生效；新值在下一轮任务开始时读取。")
+        subtitle = QLabel("开关立即生效；其余设置点「保存配置」后生效。")
         subtitle.setObjectName("pageSubtitle")
         heading.addWidget(title)
         heading.addWidget(subtitle)
