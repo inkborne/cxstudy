@@ -1,7 +1,39 @@
 # 更新日志 / 修复说明
 
 > 本文件记录本项目历次实质性修复。最近一次为 **2026-12-19**：UI 重设计 —— 语义 token 系统 +
-> 深/浅双主题；实机点击测试发现「全选」三态点击失效（int 与枚举比较恒 False）并修复（0.0.183）。
+> 深/浅双主题 + **液态玻璃（动态磨砂）**可选效果（默认关闭）；实机点击测试修「全选」三态失效（0.0.183/0.0.184）。
+
+---
+
+## 2026-12-19（续 2）— 液态玻璃（动态磨砂）：可选效果，默认关闭（0.0.184）
+
+参考 **桌宠项目「鲸鱼娘桌宠」** 的 `LiquidGlassTheme`（WPF 版）：窗口用 Windows DWM 的
+系统级 **Acrylic** 做动态磨砂（背后内容/窗口移动时模糊实时跟着变），面板再叠半透明色。
+
+### 新增 `app/ui/glass.py`
+
+- `SetWindowCompositionAttribute(19, ACCENT_ENABLE_ACRYLICBLURBEHIND=4)`（Win10 1803+ / Win11）
+  + `DwmExtendFrameIntoClientArea(-1)` 让整窗进入玻璃区；
+- 深/浅主题不同 tint：深色 `(18,38,72,200)`（对齐桌宠的深蓝玻璃），浅色 `(244,248,254,170)`；
+- 不再设 `DWMWA_SYSTEMBACKDROP_TYPE(38)`——与经典 Acrylic 同时开会互相打架（实测系统
+  backdrop 生效时只剩普通透明、磨砂不出来）；
+- `apply(hwnd, theme)` / `remove(hwnd)` / `available()`，非 Windows 返回 False。
+
+### 主题 / 主窗口 / 设置
+
+- `theme.build_qss(theme, glass=True)`：**玻璃变体 QSS** —— `bg / chrome / surface / border /
+  fieldBg / track / selectionBg …` 全部换成半透明 `rgba()`（深/浅各一套），配合 Acrylic 透出磨砂；
+- `MainWindow.apply_glass(enabled, theme)`：设置/取消 `WA_TranslucentBackground` + DWM Acrylic；
+  启动时（`ui.glass=1`）在 show 之前应用；切换时由 `apply_theme` 遍历 `topLevelWidgets` 通知；
+- **配置 → 外观 → 「液态玻璃（动态磨砂）」** 勾选框：**默认关闭**（`ui.glass = "0"`），
+  选中即写库并 `apply_theme` 生效；关掉恢复纯色主题。`DEFAULT_CONFIG` 新增 `ui.glass`。
+
+### 实测
+
+- 源码运行（Win11 26300）：勾选后日志 `液态玻璃：开启（主题 dark）`，窗口变半透明、背后桌面
+  透出；重启后按配置自动生效；取消勾选恢复不透明主题；
+- 默认关：新配置 `ui.glass=0`、QSS 与之前完全一致（不产生 rgba 半透明）；
+- 测试新增 2 项（默认关 + 玻璃 QSS 变体、设置页接线），全量 **328 项通过**。
 
 ---
 

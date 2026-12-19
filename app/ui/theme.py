@@ -413,11 +413,52 @@ def theme_label(theme: str | None = None) -> str:
     return THEME_LABELS.get(normalize_theme(theme or _CURRENT), "深色")
 
 
-def build_qss(theme: str | None = None) -> str:
-    """生成某主题的完整 QSS。"""
+# 液态玻璃（ui.glass=1）：把不透明的色块换成半透明 rgba，让背后的 DWM Acrylic
+# 动态磨砂透出来。参考桌宠项目 LiquidGlassTheme 的玻璃面板参数（深蓝 tint / 亮边）。
+_GLASS_OVERRIDES = {
+    "dark": {
+        "bg": "rgba(14,17,22,120)", "chrome": "rgba(18,22,28,110)",
+        "surface": "rgba(26,32,40,140)", "surfaceAlt": "rgba(26,32,40,80)",
+        "surfaceHover": "rgba(48,60,76,150)", "surfaceActive": "rgba(56,70,88,160)",
+        "border": "rgba(255,255,255,28)", "borderStrong": "rgba(255,255,255,52)",
+        "divider": "rgba(255,255,255,16)",
+        "fieldBg": "rgba(12,16,21,120)", "fieldBorder": "rgba(255,255,255,42)",
+        "tableHeaderBg": "rgba(255,255,255,14)", "track": "rgba(255,255,255,30)",
+        "selectionBg": "rgba(10,132,255,70)",
+        "scroll": "rgba(255,255,255,40)", "scrollHover": "rgba(255,255,255,70)",
+        "accentSoft": "rgba(10,132,255,60)", "accentBorder": "rgba(10,132,255,120)",
+    },
+    "light": {
+        "bg": "rgba(242,243,245,130)", "chrome": "rgba(255,255,255,140)",
+        "surface": "rgba(255,255,255,150)", "surfaceAlt": "rgba(247,248,250,110)",
+        "surfaceHover": "rgba(255,255,255,200)", "surfaceActive": "rgba(240,244,248,210)",
+        "border": "rgba(0,0,0,24)", "borderStrong": "rgba(0,0,0,46)",
+        "divider": "rgba(0,0,0,16)",
+        "fieldBg": "rgba(255,255,255,160)", "fieldBorder": "rgba(0,0,0,42)",
+        "tableHeaderBg": "rgba(255,255,255,110)", "track": "rgba(0,0,0,20)",
+        "selectionBg": "rgba(0,122,255,50)",
+        "scroll": "rgba(0,0,0,45)", "scrollHover": "rgba(0,0,0,75)",
+        "accentSoft": "rgba(0,122,255,40)", "accentBorder": "rgba(0,122,255,90)",
+    },
+}
+
+
+def glass_enabled() -> bool:
+    """液态玻璃是否开启（配置 ui.glass，默认关）。"""
+    try:
+        from ..core.repo import ConfigRepo
+        return str(ConfigRepo.get("ui.glass", "0")).strip() == "1"
+    except Exception:
+        return False
+
+
+def build_qss(theme: str | None = None, glass: bool = False) -> str:
+    """生成某主题的完整 QSS。``glass=True`` 时用半透明色块（配合 DWM Acrylic）。"""
     name = normalize_theme(theme)
     ctx = tokens_for(name)
     ctx = {k: v for k, v in ctx.items() if isinstance(v, (str, int, float))}
+    if glass:
+        ctx.update(_GLASS_OVERRIDES.get(name, {}))
     # 勾选态：深色=暗底亮勾；浅色=强调色实心 + 白勾
     ctx["checkBg"] = ctx["accent"] if name == "light" else ctx["fieldBg"]
     ctx["checkBorder"] = ctx["accent"]
@@ -472,10 +513,13 @@ def attach_empty_hint(view, text: str):
     return label
 
 
-def apply_theme(app, theme: str | None = None) -> str:
-    """应用统一字体与 QSS（主题：dark / light）。返回实际生效的主题名。"""
+def apply_theme(app, theme: str | None = None, glass: bool | None = None) -> str:
+    """应用统一字体与 QSS（主题：dark / light；glass：液态玻璃）。返回生效主题名。"""
     global _CURRENT
     name = normalize_theme(theme) if theme else _configured_theme()
+    glass_on = glass_enabled() if glass is None else bool(glass)
+    if glass_on and not _glass_available():
+        glass_on = False
     for filename in ("msyh.ttc", "msyhbd.ttc", "segoeui.ttf"):
         path = Path("C:/Windows/Fonts") / filename
         if path.exists():
@@ -485,6 +529,24 @@ def apply_theme(app, theme: str | None = None) -> str:
                 pass
     app.setStyle("Fusion")
     app.setFont(QFont("Microsoft YaHei UI", 10))
-    app.setStyleSheet(build_qss(name))
+    app.setStyleSheet(build_qss(name, glass=glass_on))
+    _CURRENT = name
+    # 让主窗口按需开/关 DWM Acrylic（液态玻璃）
+    try:
+        for w in app.topLevelWidgets():
+            fn = getattr(w, "apply_glass", None)
+            if callable(fn):
+                fn(glass_on, name)
+    except Exception:
+        pass
+    return name
+
+
+def _glass_available() -> bool:
+    try:
+        from . import glass as _glass
+        return bool(_glass.available())
+    except Exception:
+        return False
     _CURRENT = name
     return name

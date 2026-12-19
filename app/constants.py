@@ -154,6 +154,8 @@ DEFAULT_CONFIG: dict[str, str] = {
     "sync.filter_finished": "1",
     # 界面主题：dark（默认，低眩光深色）/ light（浅色 macOS 风）。配置页「外观」可切。
     "ui.theme": "dark",
+    # 液态玻璃（动态磨砂，Windows 11 DWM Acrylic）：默认关闭，配置 → 外观里开启。
+    "ui.glass": "0",
     "browser.ua": DESKTOP_UA,
     # 页面自动化：注入 ocs_bridge.js / 用 JS 遍历 iframe 驱动播放，在部分课程页
     # 会触发 C++ 栈溢出（0xC00000FD，进程直接消失），因此默认关闭。

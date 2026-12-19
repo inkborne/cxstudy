@@ -89,6 +89,32 @@ def test_apply_theme_reads_saved_choice(qt_app, tmp_path):
         db.close_current()
 
 
+def test_glass_default_off_and_qss_variant(qt_app):
+    """液态玻璃：默认关闭；开启时 QSS 用半透明 rgba（配合 DWM Acrylic）。"""
+    assert DEFAULT_CONFIG.get("ui.glass") == "0"
+    from app.ui import glass
+
+    assert isinstance(glass.available(), bool)
+
+    q_plain = theme.build_qss("dark", glass=False)
+    q_glass = theme.build_qss("dark", glass=True)
+    assert q_glass != q_plain
+    assert "rgba(" in q_glass
+    assert "rgba(" not in q_plain
+    # 深浅两套玻璃变体都生成得出来
+    assert "rgba(" in theme.build_qss("light", glass=True)
+
+
+def test_settings_page_has_glass_switch():
+    import inspect
+
+    from app.ui.pages import settings_page
+
+    src = inspect.getsource(settings_page.SettingsPage)
+    assert "ui.glass" in src
+    assert "_apply_glass_choice" in src
+
+
 def test_settings_page_has_theme_selector():
     import inspect
 

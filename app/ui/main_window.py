@@ -124,6 +124,48 @@ class MainWindow(QMainWindow):
         self._build()
         self._wire()
         self._startup()
+        # 液态玻璃（ui.glass，默认关）：启动时按配置给主窗口上 DWM Acrylic 动态磨砂
+        try:
+            from . import theme as _theme
+
+            if _theme.glass_enabled():
+                self.apply_glass(True, _theme.current_theme())
+        except Exception:
+            pass
+
+    def apply_glass(self, enabled: bool, theme: str = "dark") -> bool:
+        """液态玻璃（动态磨砂）：给主窗口 HWND 上 DWM Acrylic。
+
+        - 开：``WA_TranslucentBackground`` + Acrylic；QSS 的玻璃变体把面板换成
+          半透明 rgba（theme.build_qss(..., glass=True)），两者配合才有毛玻璃感。
+        - 关：去掉 Acrylic，恢复不透明主题。
+        由 ``theme.apply_theme()`` 在主题/玻璃开关变化时调用（它遍历 topLevelWidgets
+        找 ``apply_glass``），启动时也会按配置调用一次。
+        """
+        try:
+            from . import glass as _glass
+
+            if not _glass.available():
+                return False
+            hwnd = int(self.winId())
+            if enabled:
+                self.setAttribute(Qt.WA_TranslucentBackground, True)
+                self.setAttribute(Qt.WA_NoSystemBackground, True)
+                ok = _glass.apply(hwnd, theme)
+                if not ok:
+                    self.setAttribute(Qt.WA_TranslucentBackground, False)
+                    self.setAttribute(Qt.WA_NoSystemBackground, False)
+                    emit_log("WARN", "ui", "液态玻璃不可用（DWM Acrylic 未生效），已回退普通主题")
+                self.update()
+                return bool(ok)
+            _glass.remove(hwnd)
+            self.setAttribute(Qt.WA_TranslucentBackground, False)
+            self.setAttribute(Qt.WA_NoSystemBackground, False)
+            self.update()
+            return True
+        except Exception as exc:
+            emit_log("WARN", "ui", f"液态玻璃切换失败：{str(exc)[:80]}")
+            return False
 
     # ============================================================== 布局
     def _build(self) -> None:
