@@ -98,3 +98,21 @@ def test_settings_page_has_theme_selector():
     assert "_theme_combo" in src
     assert 'ui.theme' in src
     assert "apply_theme" in src
+
+
+def test_checkboxes_are_toggle_switches(qt_app):
+    """所有 QCheckBox / 树里的勾选一律是左右拨动开关：QSS 引用三态图片，不再用对勾图。"""
+    import os
+
+    for name in THEMES:
+        q = theme.build_qss(name)
+        assert "__TOGGLE_" not in q and "__CHECK_IMG__" not in q
+        assert "QCheckBox::indicator" in q and "QTreeWidget::indicator" in q
+        assert ":indeterminate" in q
+        imgs = theme._toggle_images(name)
+        for key in ("off", "on", "half"):
+            assert os.path.exists(imgs[key]) and imgs[key].endswith(".png")
+        assert "url(" + imgs["off"] + ")" in q
+        assert "url(" + imgs["on"] + ")" in q
+        assert "url(" + imgs["half"] + ")" in q
+    assert theme._toggle_images("dark")["on"] != theme._toggle_images("light")["on"]

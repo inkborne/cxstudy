@@ -177,6 +177,8 @@ QTableWidget::item:selected, QTreeWidget::item:selected, QTableView::item:select
     background: $selectionBg;
     color: $selectionText;
 }
+/* 行高留够：课程树的开关是 40×22 的图，默认行高 ~21 会把开关裁掉半个 */
+QTreeWidget::item { padding: 4px 0px; }
 QHeaderView::section {
     background: $tableHeaderBg;
     color: $textSecondary;
@@ -253,21 +255,21 @@ QSpinBox::down-button, QDoubleSpinBox::down-button {
     border: none;
 }
 
-QCheckBox { spacing: 8px; color: $textSecondary; }
-QCheckBox::indicator, QTreeWidget::indicator {
-    width: 17px;
-    height: 17px;
-    border: 1px solid $borderStrong;
-    border-radius: 5px;
-    background: $fieldBg;
+/* 开关：QCheckBox / 树里的勾选 一律画成左右滑动的开关（取代 √ 方框）。
+   图片由 _toggle_images() 按当前主题现画：未选=灰轨+左圆钮，选中=强调色轨+右圆钮，半选=居中。 */
+QCheckBox { spacing: 10px; color: $textSecondary; }
+QCheckBox::indicator, QTreeWidget::indicator, QTreeView::indicator {
+    width: 40px;
+    height: 22px;
+    border: none;
+    background: transparent;
+    image: url(__TOGGLE_OFF__);
 }
-QCheckBox::indicator:hover, QTreeWidget::indicator:hover { border-color: $accent; }
-QCheckBox::indicator:checked, QTreeWidget::indicator:checked {
-    background: $checkBg;
-    border-color: $accent;
-    background-image: url(__CHECK_IMG__);
-    background-repeat: no-repeat;
-    background-position: center;
+QCheckBox::indicator:checked, QTreeWidget::indicator:checked, QTreeView::indicator:checked {
+    image: url(__TOGGLE_ON__);
+}
+QCheckBox::indicator:indeterminate, QTreeWidget::indicator:indeterminate, QTreeView::indicator:indeterminate {
+    image: url(__TOGGLE_HALF__);
 }
 
 /* 空状态提示：居中叠在空表/树上，给引导 */
@@ -374,6 +376,65 @@ def _check_image_path() -> str:
     return _CHECK_IMG_PATH
 
 
+_TOGGLE_IMG_PATHS: dict[str, dict[str, str]] = {}
+
+
+def _toggle_images(theme: str) -> dict[str, str]:
+    """按主题现画三张「左右拨动开关」图片（off / on / half），返回 QSS 引用的路径。
+
+    - off：灰轨 + 左圆钮
+    - on：强调色轨 + 右圆钮（白）
+    - half（三态半选，如「全选」）：强调色半透明轨 + 居中圆钮
+    QImage 绘制不依赖 QApplication（单测里也能跑）。
+    """
+    name = normalize_theme(theme)
+    cached = _TOGGLE_IMG_PATHS.get(name)
+    if cached:
+        return cached
+    import os
+    import tempfile
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QImage, QPainter
+
+    tk = tokens_for(name)
+    if name == "dark":
+        off_track, off_knob = "#2B3442", "#AEB8C6"
+    else:
+        off_track, off_knob = "#CBD2DB", "#FFFFFF"
+    on_track = tk["accent"]
+    on_knob = "#FFFFFF"
+
+    W, H = 40, 22
+    margin = 3
+    knob_d = H - margin * 2
+    radius = H / 2.0
+
+    out: dict[str, str] = {}
+    tmp = tempfile.gettempdir()
+    for state, track, knob, knob_x, track_alpha in (
+            ("off", off_track, off_knob, margin, 255),
+            ("on", on_track, on_knob, W - margin - knob_d, 255),
+            ("half", on_track, on_knob, (W - knob_d) / 2.0, 120),
+    ):
+        img = QImage(W, H, QImage.Format_ARGB32_Premultiplied)
+        img.fill(Qt.transparent)
+        p = QPainter(img)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setPen(Qt.NoPen)
+        col = QColor(track)
+        col.setAlpha(track_alpha)
+        p.setBrush(col)
+        p.drawRoundedRect(QRectF(0, 0, W, H), radius, radius)
+        p.setBrush(QColor(knob))
+        p.drawEllipse(QRectF(knob_x, margin, knob_d, knob_d))
+        p.end()
+        fpath = os.path.join(tmp, f"cxstudy_toggle_{name}_{state}.png")
+        img.save(fpath, "PNG")
+        out[state] = fpath.replace("\\", "/")
+    _TOGGLE_IMG_PATHS[name] = out
+    return out
+
+
 # ------------------------------------------------------------------ token 取用
 def current_theme() -> str:
     """当前生效的主题（dark / light）。"""
@@ -418,11 +479,11 @@ def build_qss(theme: str | None = None) -> str:
     name = normalize_theme(theme)
     ctx = tokens_for(name)
     ctx = {k: v for k, v in ctx.items() if isinstance(v, (str, int, float))}
-    # 勾选态：深色=暗底亮勾；浅色=强调色实心 + 白勾
-    ctx["checkBg"] = ctx["accent"] if name == "light" else ctx["fieldBg"]
-    ctx["checkBorder"] = ctx["accent"]
     qss = Template(_QSS_TEMPLATE).substitute(ctx)
-    return qss.replace("__CHECK_IMG__", _check_image_path())
+    imgs = _toggle_images(name)
+    return (qss.replace("__TOGGLE_OFF__", imgs["off"])
+               .replace("__TOGGLE_ON__", imgs["on"])
+               .replace("__TOGGLE_HALF__", imgs["half"]))
 
 
 def _configured_theme() -> str:
