@@ -241,7 +241,7 @@ QSpinBox::down-button, QDoubleSpinBox::down-button {
 }
 
 /* 开关：QCheckBox / 树里的勾选 一律画成左右滑动的开关（取代 √ 方框）。
-   图片由 _toggle_images() 按当前主题现画：未选=灰轨+左圆钮，选中=强调色轨+右圆钮，半选=居中。 */
+   图片由 _toggle_images() 按当前主题现画：未选=灰轨+左圆钮，选中=强调色轨+右圆钮，半选=灰轨+左圆钮+短横线「–」。 */
 QCheckBox { spacing: 10px; color: $textSecondary; }
 QCheckBox::indicator, QTreeWidget::indicator, QTreeView::indicator {
     width: 40px;
@@ -369,7 +369,7 @@ def _toggle_images(theme: str) -> dict[str, str]:
 
     - off：灰轨 + 左圆钮
     - on：强调色轨 + 右圆钮（白）
-    - half（三态半选，如「全选」）：灰色轨（不亮）+ 居中圆钮
+    - half（三态半选，如「全选」）：灰轨 + 圆钮留在最左（不滑动）+ 右侧短横线「–」
     QImage 绘制不依赖 QApplication（单测里也能跑）。
     """
     name = normalize_theme(theme)
@@ -411,7 +411,8 @@ def _toggle_images(theme: str) -> dict[str, str]:
     for state, track, knob, knob_x, track_alpha in (
             ("off", off_track, off_knob, margin, 255),
             ("on", on_track, on_knob, LW - margin - knob_d, 255),
-            ("half", off_track, off_knob, (LW - knob_d) / 2.0, 255),   # 半选=灰轨+居中钮（不亮，明确不是「全选」）
+            # 半选：灰轨 + 圆钮**留在最左**（与「关」同位置，不来回滑动）+ 轨道右侧一条短横线「–」表示部分选中
+            ("half", off_track, off_knob, margin, 255),
     ):
         img = QImage(W, H, QImage.Format_ARGB32_Premultiplied)
         img.fill(Qt.transparent)
@@ -425,6 +426,11 @@ def _toggle_images(theme: str) -> dict[str, str]:
         p.drawRoundedRect(QRectF(0, 0, LW, LH), radius, radius)
         p.setBrush(QColor(knob))
         p.drawEllipse(QRectF(knob_x, margin, knob_d, knob_d))
+        if state == "half":
+            # 短横线「–」：画在右侧空位中间
+            dash_w, dash_h = 10.0, 2.4
+            dx = knob_x + knob_d + (LW - margin - (knob_x + knob_d) - dash_w) / 2.0
+            p.drawRoundedRect(QRectF(dx, (LH - dash_h) / 2.0, dash_w, dash_h), 1.2, 1.2)
         p.end()
         tag = cache_key.replace("@", "_").replace(".", "_")
         fpath = os.path.join(tmp, f"cxstudy_toggle_{tag}_{state}.png")
