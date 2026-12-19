@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..constants import PASSPORT_URL
+from ..ui.anim import MotionButton
 from ..core.bus import emit_log
 
 MODULE = "browser"
@@ -109,11 +110,11 @@ class LoginDialog(QDialog):
             "在下方页面完成登录（密码 / 扫码 / 滑块），完成后点击右侧按钮提取会话。")
         self.tip.setStyleSheet("color:#8a8f99;")
         self.tip.setWordWrap(True)
-        self.btn_retry = QPushButton("重新加载")
+        self.btn_retry = MotionButton("重新加载")
         self.btn_retry.setObjectName("ghost")
         self.btn_retry.clicked.connect(self.reload_page)
         self.btn_retry.hide()
-        self.btn_done = QPushButton("我已登录，提取会话")
+        self.btn_done = MotionButton("我已登录，提取会话")
         self.btn_done.setObjectName("primary")
         self.btn_done.clicked.connect(self._extract_and_finish)
         bar.addWidget(self.tip, 1)

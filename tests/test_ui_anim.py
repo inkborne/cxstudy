@@ -57,7 +57,7 @@ def test_buttons_use_motion_button():
     import ast
     from pathlib import Path
 
-    root = Path(__file__).resolve().parent.parent / "app" / "ui"
+    root = Path(__file__).resolve().parent.parent / "app"
     offenders = []
     for p in root.rglob("*.py"):
         tree = ast.parse(p.read_text(encoding="utf-8"))

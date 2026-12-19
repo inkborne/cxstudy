@@ -22,6 +22,7 @@ from ..engines.daxue import (
     poll_daxue_qr_login,
     verify_daxue_cookies,
 )
+from ..ui.anim import MotionButton
 from ..ui.workers import run_async
 
 MODULE = "daxue"
@@ -76,10 +77,10 @@ class DaxueLoginDialog(QDialog):
 
         buttons = QHBoxLayout()
         buttons.setSpacing(12)
-        self.btn_refresh = QPushButton("刷新二维码")
+        self.btn_refresh = MotionButton("刷新二维码")
         self.btn_refresh.setObjectName("ghost")
         self.btn_refresh.clicked.connect(self.refresh_qr)
-        self.btn_close = QPushButton("取消")
+        self.btn_close = MotionButton("取消")
         self.btn_close.setObjectName("primary")
         self.btn_close.clicked.connect(self.reject)
         buttons.addStretch(1)

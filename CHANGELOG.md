@@ -3,8 +3,22 @@
 > 本文件记录本项目历次实质性修复。最近一次为 **2026-12-19**：UI 重设计（语义 token + 深/浅双主题）
 > → 实机点击测试修「全选」三态失效（0.0.183）→ 全站勾选框换成左右拨动开关（0.0.186）
 > → 按 Taste Skill 2.6 做界面收敛（0.0.187）→ DPI 清晰度审查（0.0.188）→ 撤回切页淡入，改做
-> 按钮悬停 / 右键菜单的过渡动画 + 修「全选」半选看起来亮着（0.0.189）。
+> 按钮悬停 / 右键菜单的过渡动画 + 修「全选」半选看起来亮着（0.0.189）→ 整体代码/UI 审核补漏（0.0.190）。
 > 0.0.184 的「液态玻璃」尝试实测有重影且无磨砂，已在 0.0.185 撤回。
+
+---
+
+## 2026-12-19（续 8）— 整体审核补漏（0.0.190）
+
+- 全量 `compileall` 通过、`pytest` **331 项全过**、双主题 smoke 8 页截图正常。
+- 审核发现：0.0.189 的「全站按钮 → MotionButton」漏了 `app/browser/` 下两个对话框里的
+  4 个 `QPushButton` 构造（`daxue_login_dialog.py` 刷新二维码 / 取消，
+  `login_dialog.py` 重新加载 / 我已登录，提取会话）——已补换为 `MotionButton` 并加导入；
+  `tests/test_ui_anim.py::test_buttons_use_motion_button` 的扫描范围从 `app/ui` 扩到整个 `app/`。
+- 死引用检查：`fade_in_page` / `_animate_tab_switch` / `headerVersion` / `sideEyebrow` / `sideHint` /
+  `ui.glass` 相关标识符在 app/tests/tools 里已无残留；QSS 里无对应已删除 objectName 的孤儿规则。
+- 既有小项（未改）：`pyflakes` 全项目仍有一批 unused import / 未用局部变量（如 `cdp_runner.py`、
+  `page_runner.py`），不影响运行；`theme._check_image_path()` 已无调用方（对勾图被开关图取代），留作兼容。
 
 ---
 
