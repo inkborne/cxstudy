@@ -241,7 +241,7 @@ QSpinBox::down-button, QDoubleSpinBox::down-button {
 }
 
 /* 开关：QCheckBox / 树里的勾选 一律画成左右滑动的开关（取代 √ 方框）。
-   图片由 _toggle_images() 按当前主题现画：未选=灰轨+左圆钮，选中=强调色轨+右圆钮，半选=灰轨+左圆钮+短横线「–」。 */
+   图片由 _toggle_images() 按当前主题现画：未选=灰轨+左圆钮，选中=强调色轨+右圆钮；半选直接复用「未选」图（不加记号、不滑动）。 */
 QCheckBox { spacing: 10px; color: $textSecondary; }
 QCheckBox::indicator, QTreeWidget::indicator, QTreeView::indicator {
     width: 40px;
@@ -365,11 +365,11 @@ _TOGGLE_IMG_PATHS: dict[str, dict[str, str]] = {}
 
 
 def _toggle_images(theme: str) -> dict[str, str]:
-    """按主题现画三张「左右拨动开关」图片（off / on / half），返回 QSS 引用的路径。
+    """按主题现画「左右拨动开关」图片（off / on 两张；half 复用 off），返回 QSS 引用的路径。
 
     - off：灰轨 + 左圆钮
     - on：强调色轨 + 右圆钮（白）
-    - half（三态半选，如「全选」）：灰轨 + 圆钮留在最左（不滑动）+ 右侧短横线「–」
+    - half（三态半选，如「全选」）：与 off 完全相同（灰轨、左钮、无记号），不会滑动
     QImage 绘制不依赖 QApplication（单测里也能跑）。
     """
     name = normalize_theme(theme)
@@ -408,11 +408,12 @@ def _toggle_images(theme: str) -> dict[str, str]:
 
     out: dict[str, str] = {}
     tmp = tempfile.gettempdir()
+    # 只画两张图：关（灰轨左钮）/ 开（强调色轨右钮）。
+    # 三态「半选」不单独画图 —— 直接复用「关」的图：灰轨、钮在左、不亮、没有任何多余记号，
+    # 圆钮也不会滑动；「全选」只有真的全部勾上才显示成「开」。
     for state, track, knob, knob_x, track_alpha in (
             ("off", off_track, off_knob, margin, 255),
             ("on", on_track, on_knob, LW - margin - knob_d, 255),
-            # 半选：灰轨 + 圆钮**留在最左**（与「关」同位置，不来回滑动）+ 轨道右侧一条短横线「–」表示部分选中
-            ("half", off_track, off_knob, margin, 255),
     ):
         img = QImage(W, H, QImage.Format_ARGB32_Premultiplied)
         img.fill(Qt.transparent)
@@ -426,16 +427,12 @@ def _toggle_images(theme: str) -> dict[str, str]:
         p.drawRoundedRect(QRectF(0, 0, LW, LH), radius, radius)
         p.setBrush(QColor(knob))
         p.drawEllipse(QRectF(knob_x, margin, knob_d, knob_d))
-        if state == "half":
-            # 短横线「–」：画在右侧空位中间
-            dash_w, dash_h = 10.0, 2.4
-            dx = knob_x + knob_d + (LW - margin - (knob_x + knob_d) - dash_w) / 2.0
-            p.drawRoundedRect(QRectF(dx, (LH - dash_h) / 2.0, dash_w, dash_h), 1.2, 1.2)
         p.end()
         tag = cache_key.replace("@", "_").replace(".", "_")
         fpath = os.path.join(tmp, f"cxstudy_toggle_{tag}_{state}.png")
         img.save(fpath, "PNG")
         out[state] = fpath.replace("\\", "/")
+    out["half"] = out["off"]   # 半选 == 关：不加短横线、不滑动、不亮
     _TOGGLE_IMG_PATHS[cache_key] = out
     return out
 
