@@ -126,6 +126,15 @@ class BankPage(QWidget):
         al.addLayout(row)
         self.tabs.addTab(api_tab, "在线搜题接口")
         root.addWidget(self.tabs, 1)
+        self.tabs.currentChanged.connect(self._animate_tab_switch)
+
+    def _animate_tab_switch(self, _index: int) -> None:
+        try:
+            from ..anim import fade_in_page
+
+            fade_in_page(self.tabs.currentWidget())
+        except Exception:
+            pass
 
     # ---------------------------------------------------------- 渲染
     def reload(self) -> None:

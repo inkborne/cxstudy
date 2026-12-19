@@ -68,19 +68,24 @@ class _AccountDelegate(QStyledItemDelegate):
         xh = str(index.data(Qt.UserRole + 2) or "")
         rect = option.rect
         painter.save()
+        # 像素字号而不是磅值：15pt/10pt/9pt 在 96dpi 是 20/13.33/12px，13.33 落在分数像素上会发虚
+        f_name = QFont("Microsoft YaHei")
+        f_name.setPixelSize(20)
+        f_small = QFont("Microsoft YaHei")
+        f_small.setPixelSize(12)
         # 姓名
-        painter.setFont(QFont("Microsoft YaHei", 15))
+        painter.setFont(f_name)
         painter.setPen(QColor(theme_color("text")))
         painter.drawText(rect.adjusted(12, 2, -12, -22),
                          Qt.AlignLeft | Qt.AlignVCenter, name)
         # 学号
-        painter.setFont(QFont("Microsoft YaHei", 10))
+        painter.setFont(f_small)
         painter.setPen(QColor(theme_color("textSecondary")))
         painter.drawText(rect.adjusted(12, 22, -12, -2),
                          Qt.AlignLeft | Qt.AlignVCenter, xh)
         # 会话失效的账号在右侧标「需重登」，一眼看出哪些没校验通过
         if bool(index.data(Qt.UserRole + 3)):
-            painter.setFont(QFont("Microsoft YaHei", 9))
+            painter.setFont(f_small)
             painter.setPen(QColor(theme_color("danger")))
             painter.drawText(rect.adjusted(0, 2, -12, -22),
                              Qt.AlignRight | Qt.AlignVCenter, "需重登")
@@ -277,7 +282,17 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.web_settings_page, "查询系统设置")
         self.tabs.addTab(self.web_admin_page, "后台系统管理")
         self.tabs.tabBar().setExpanding(False)
+        # 切页过渡：新页面淡入（见 anim.fade_in_page）
+        self.tabs.currentChanged.connect(self._animate_tab_switch)
         return self.tabs
+
+    def _animate_tab_switch(self, _index: int) -> None:
+        try:
+            from .anim import fade_in_page
+
+            fade_in_page(self.tabs.currentWidget())
+        except Exception:
+            pass
 
     def profiles(self):
         from ..browser.profile import profile_manager

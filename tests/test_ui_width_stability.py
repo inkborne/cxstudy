@@ -60,8 +60,8 @@ def test_course_title_elides_long_text(tmp_path):
     from app.ui.pages.course_page import CoursePage, TITLE_WIDTH  # noqa: PLC0415
 
     page = CoursePage()
-    page._set_title(LONG)
-    assert page.title.text() != LONG
+    page._set_title(LONG * 2)   # 字号收敛到 12px 后单倍 LONG 已放得下，用两倍确保超宽
+    assert page.title.text() != LONG * 2
     assert page.title.text().endswith("…")
     assert page.title.width() <= TITLE_WIDTH
     # 完整文本仍可追加（append 基于 _title_full 而不是截断文本）

@@ -101,9 +101,19 @@ def main() -> int:
 
     names = ["course", "monitor", "account", "bank", "history", "settings",
              "web_settings", "web_admin"]
+    import time
+
+    def _pump(ms: int) -> None:
+        # 切页有淡入过渡动画（anim.fade_in_page, 180ms）：截图前把事件循环泵够时间，
+        # 否则抓到的是 opacity=0 的空页面。
+        end = time.time() + ms / 1000.0
+        while time.time() < end:
+            app.processEvents()
+            time.sleep(0.01)
+
     for i, name in enumerate(names):
         win.tabs.setCurrentIndex(i)
-        app.processEvents()
+        _pump(320)
         path = out / f"gui_{i}_{name}.png"
         win.grab().save(str(path))
         print("saved", path)

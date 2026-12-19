@@ -25,7 +25,7 @@ _CURRENT = DEFAULT_THEME
 _QSS_TEMPLATE = r"""
 * {
     font-family: "Microsoft YaHei UI", "Segoe UI Variable Text", "Segoe UI", sans-serif;
-    font-size: 13px;
+    font-size: 12px;
     outline: none;
 }
 QMainWindow, QDialog { background: $bg; }
@@ -50,16 +50,16 @@ QLabel#brandMark {
     font-weight: 700;
     padding: 8px 11px;
 }
-QLabel#headerTitle { font-size: 19px; font-weight: 700; color: $text; }
+QLabel#headerTitle { font-size: 20px; font-weight: 700; color: $text; }
 QLabel#headerSub { color: $textSecondary; font-size: 12px; }
-QLabel#statusVersion { color: $textTertiary; font-size: 11px; }
+QLabel#statusVersion { color: $textTertiary; font-size: 12px; }
 QFrame#progressCard {
     background: $surface;
     border: 1px solid $border;
     border-radius: 12px;
 }
-QLabel#progressLabel { color: $textSecondary; font-size: 11px; }
-QLabel#progressValue { color: $text; font-weight: 700; font-size: 18px; }
+QLabel#progressLabel { color: $textSecondary; font-size: 12px; }
+QLabel#progressValue { color: $text; font-weight: 700; font-size: 20px; }
 
 /* ------------------------------------------------ 侧栏 */
 QFrame#sidePanel {
@@ -67,13 +67,13 @@ QFrame#sidePanel {
     border: none;
     border-right: 1px solid $divider;
 }
-QLabel#sideTitle { color: $text; font-size: 15px; font-weight: 700; }
+QLabel#sideTitle { color: $text; font-size: 16px; font-weight: 700; }
 QPushButton#addAccount {
     background: $accentSoft;
     border: 1px solid $accentBorder;
     border-radius: 9px;
     color: $accent;
-    font-size: 18px;
+    font-size: 20px;
     font-weight: 500;
 }
 QPushButton#addAccount:hover { background: $accent; border-color: $accent; color: $accentText; }
@@ -117,22 +117,22 @@ QTabBar::tab:selected {
 /* ------------------------------------------------ 标题 / 卡片 */
 QLabel#pageTitle { font-size: 20px; font-weight: 700; color: $text; }
 QLabel#pageSubtitle { color: $textSecondary; font-size: 12px; }
-QLabel#sectionLabel { color: $textTertiary; font-size: 11px; font-weight: 700; }
+QLabel#sectionLabel { color: $textTertiary; font-size: 12px; font-weight: 700; }
 
 QFrame#sectionCard, QFrame#metricCard, QFrame#infoBanner {
     background: $surface;
     border: 1px solid $border;
     border-radius: 12px;
 }
-QLabel#cardTitle { color: $text; font-size: 15px; font-weight: 700; }
-QLabel#cardSubtitle { color: $textSecondary; font-size: 11px; }
+QLabel#cardTitle { color: $text; font-size: 16px; font-weight: 700; }
+QLabel#cardSubtitle { color: $textSecondary; font-size: 12px; }
 QFrame#settingRow {
     background: transparent;
     border: none;
     border-bottom: 1px solid $divider;
 }
-QLabel#settingLabel { color: $text; font-size: 13px; }
-QLabel#settingDesc { color: $textSecondary; font-size: 11px; }
+QLabel#settingLabel { color: $text; font-size: 12px; }
+QLabel#settingDesc { color: $textSecondary; font-size: 12px; }
 QLabel#infoBanner {
     background: $accentSoft;
     color: $text;
@@ -171,7 +171,7 @@ QHeaderView::section {
     border-right: 1px solid $divider;
     border-bottom: 1px solid $border;
     padding: 9px 10px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
 }
 QTableCornerButton::section { background: $tableHeaderBg; border: none; }
@@ -260,7 +260,7 @@ QCheckBox::indicator:indeterminate, QTreeWidget::indicator:indeterminate, QTreeV
 /* 空状态提示：居中叠在空表/树上，给引导 */
 QLabel#emptyHint {
     color: $textTertiary;
-    font-size: 13px;
+    font-size: 12px;
     background: transparent;
 }
 
@@ -273,7 +273,7 @@ QProgressBar {
     max-height: 10px;
     text-align: center;
     color: $text;
-    font-size: 10px;
+    font-size: 12px;
 }
 QProgressBar::chunk {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
@@ -287,7 +287,7 @@ QStatusBar {
     color: $textSecondary;
     min-height: 26px;
 }
-QStatusBar QLabel { color: $textSecondary; font-size: 11px; }
+QStatusBar QLabel { color: $textSecondary; font-size: 12px; }
 
 QGroupBox {
     border: 1px solid $border;
@@ -373,7 +373,18 @@ def _toggle_images(theme: str) -> dict[str, str]:
     QImage 绘制不依赖 QApplication（单测里也能跑）。
     """
     name = normalize_theme(theme)
-    cached = _TOGGLE_IMG_PATHS.get(name)
+    # 按屏幕缩放画到「设备像素」：125% 屏 → 50×28，而不是 40×22 再让 Qt 放大（那样边缘发虚）。
+    dpr = 1.0
+    try:
+        from PySide6.QtGui import QGuiApplication
+
+        scr = QGuiApplication.primaryScreen()
+        if scr is not None:
+            dpr = float(scr.devicePixelRatio()) or 1.0
+    except Exception:
+        dpr = 1.0
+    cache_key = f"{name}@{dpr:.2f}"
+    cached = _TOGGLE_IMG_PATHS.get(cache_key)
     if cached:
         return cached
     import os
@@ -389,34 +400,37 @@ def _toggle_images(theme: str) -> dict[str, str]:
     on_track = tk["accent"]
     on_knob = "#FFFFFF"
 
-    W, H = 40, 22
-    margin = 3
-    knob_d = H - margin * 2
-    radius = H / 2.0
+    LW, LH = 40.0, 22.0                       # 逻辑尺寸（QSS 里的 width/height）
+    W, H = int(round(LW * dpr)), int(round(LH * dpr))   # 实际像素
+    margin = 3.0
+    knob_d = LH - margin * 2
+    radius = LH / 2.0
 
     out: dict[str, str] = {}
     tmp = tempfile.gettempdir()
     for state, track, knob, knob_x, track_alpha in (
             ("off", off_track, off_knob, margin, 255),
-            ("on", on_track, on_knob, W - margin - knob_d, 255),
-            ("half", on_track, on_knob, (W - knob_d) / 2.0, 120),
+            ("on", on_track, on_knob, LW - margin - knob_d, 255),
+            ("half", on_track, on_knob, (LW - knob_d) / 2.0, 120),
     ):
         img = QImage(W, H, QImage.Format_ARGB32_Premultiplied)
         img.fill(Qt.transparent)
         p = QPainter(img)
         p.setRenderHint(QPainter.Antialiasing, True)
+        p.scale(W / LW, H / LH)               # 之后都用逻辑坐标画
         p.setPen(Qt.NoPen)
         col = QColor(track)
         col.setAlpha(track_alpha)
         p.setBrush(col)
-        p.drawRoundedRect(QRectF(0, 0, W, H), radius, radius)
+        p.drawRoundedRect(QRectF(0, 0, LW, LH), radius, radius)
         p.setBrush(QColor(knob))
         p.drawEllipse(QRectF(knob_x, margin, knob_d, knob_d))
         p.end()
-        fpath = os.path.join(tmp, f"cxstudy_toggle_{name}_{state}.png")
+        tag = cache_key.replace("@", "_").replace(".", "_")
+        fpath = os.path.join(tmp, f"cxstudy_toggle_{tag}_{state}.png")
         img.save(fpath, "PNG")
         out[state] = fpath.replace("\\", "/")
-    _TOGGLE_IMG_PATHS[name] = out
+    _TOGGLE_IMG_PATHS[cache_key] = out
     return out
 
 
@@ -530,7 +544,9 @@ def apply_theme(app, theme: str | None = None) -> str:
             except Exception:
                 pass
     app.setStyle("Fusion")
-    app.setFont(QFont("Microsoft YaHei UI", 10))
+    base_font = QFont("Microsoft YaHei UI")
+    base_font.setPixelSize(12)   # 12 逻辑 px → 125% 屏 15 设备 px（整数，不走 13.33px 的分数像素）
+    app.setFont(base_font)
     app.setStyleSheet(build_qss(name))
     _CURRENT = name
     return name

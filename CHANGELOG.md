@@ -2,7 +2,39 @@
 
 > 本文件记录本项目历次实质性修复。最近一次为 **2026-12-19**：UI 重设计（语义 token + 深/浅双主题）
 > → 实机点击测试修「全选」三态失效（0.0.183）→ 全站勾选框换成左右拨动开关（0.0.186）
-> → 按 Taste Skill 2.6 做界面收敛（0.0.187）。0.0.184 的「液态玻璃」尝试实测有重影且无磨砂，已在 0.0.185 撤回。
+> → 按 Taste Skill 2.6 做界面收敛（0.0.187）→ DPI 清晰度审查 + 切页过渡动画（0.0.188）。
+> 0.0.184 的「液态玻璃」尝试实测有重影且无磨砂，已在 0.0.185 撤回。
+
+---
+
+## 2026-12-19（续 6）— DPI 清晰度审查 + 切页过渡动画（0.0.188）
+
+### ① 「按钮像素太低」：分数 DPI 缩放下的字号 & 位图
+
+实测本机屏幕 2560×1600、Windows 缩放 125%：Qt 以 `devicePixelRatio = 1.25` 渲染，
+设备像素 = 逻辑 px × 1.25。
+
+- QSS 里 13 / 11 / 19 / 15 / 18 / 10 px 的字号 → 设备像素 16.25 / 13.75 / 23.75 / 18.75 / 22.5 / 12.5
+  **全是分数** → 字形落在半像素上发虚（放大对比可见按钮白字边缘一片灰）。
+  **修**：字号全部收敛到能被 1.25 整除成整数的 12 / 16 / 20 px（→ 15 / 20 / 25 设备像素）；
+  `QFont("Microsoft YaHei UI", 10)`（10pt=13.33px，同样分数）改成 `setPixelSize(12)`；
+  账号列表自定义 delegate 的 15pt / 10pt / 9pt 改成像素字号 20 / 12。
+- 开关图片：原来固定 40×22 位图，125% 下被 Qt 拉伸为 50×27.5 → 边缘发虚。
+  **修**：`_toggle_images()` 现在读 `QGuiApplication.primaryScreen().devicePixelRatio()`，
+  按设备像素画（125% → 50×28，`p.scale(W/40, H/22)` 后按逻辑坐标绘制），缓存键带 dpr。
+- 其余位图审查：窗口图标为多分辨率 `app.ico` + 64px 代码绘制兜底；无其它图片资源被缩放。
+
+### ② 切页过渡动画
+
+- 新增 `app/ui/anim.py`：`fade_in_page(widget)` —— `QGraphicsOpacityEffect` + `QPropertyAnimation`
+  把新页面 opacity 0→1（180 ms，OutCubic）；动画结束立即 `setGraphicsEffect(None)` 撤掉特效
+  （不长期挂离屏合成，避免滚动/大表格变慢或发虚）；窗口不可见、页面含 WebEngine 原生子窗时跳过。
+- 接线：主窗口 8 个页签（`MainWindow._animate_tab_switch`）、题库 3 个子页签
+  （`BankPage._animate_tab_switch`）、添加账号对话框 2 个页签（`AddAccountDialog._animate_tab_switch`）。
+- `tools/smoke_gui.py`：切页后等 320 ms 再 `grab()`（否则截到 opacity=0 的空页面）。
+- 测试：新增 `tests/test_ui_anim.py`（3 项：淡入后自动撤 effect / 隐藏控件跳过 / 三处 Tab 接线）；
+  `test_course_title_elides_long_text` 的样例改成 `LONG * 2`（字号变小后单倍已放得下）。
+  全量 **330 项通过**。
 
 ---
 

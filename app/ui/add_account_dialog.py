@@ -51,6 +51,14 @@ class AddAccountDialog(QDialog):
         if default_tab:
             self.tabs.setCurrentIndex(default_tab)
 
+    def _animate_tab_switch(self, _index: int) -> None:
+        try:
+            from .anim import fade_in_page
+
+            fade_in_page(self.tabs.currentWidget())
+        except Exception:
+            pass
+
     # ---------------------------------------------------------- 布局
     def _build(self) -> None:
         root = QVBoxLayout(self)
@@ -61,6 +69,7 @@ class AddAccountDialog(QDialog):
         self.tabs.addTab(self._build_password_tab(), "账号密码登录")
         self.tabs.addTab(self._build_browser_tab(), "内置浏览器（扫码/滑块）")
         root.addWidget(self.tabs, 1)
+        self.tabs.currentChanged.connect(self._animate_tab_switch)
 
         self.status = QLabel("")
         self.status.setStyleSheet(f"color:{theme_color('textSecondary')};")
