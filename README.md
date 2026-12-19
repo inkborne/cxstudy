@@ -2,7 +2,7 @@
 
 <div align="center">
 
-<a href="https://github.com/inkborne/cxstudy/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/inkborne/cxstudy?display_name=tag&label=release&style=flat-square&cache=192"></a>
+<a href="https://github.com/inkborne/cxstudy/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/inkborne/cxstudy?display_name=tag&label=release&style=flat-square&cache=193"></a>
 <a href="https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml"><img alt="Windows CI" src="https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml/badge.svg?branch=main"></a>
 <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/inkborne/cxstudy?style=flat-square&color=16A34A"></a>
 <br>
@@ -99,14 +99,16 @@ pip install -r requirements-dev.txt
 
 ## 1.2 界面预览
 
-**内网查课系统（`查询系统设置`）**：启动后在局域网内开一个只读网页，学生用自己的学号
-就能查课程与章节进度；地址可一键复制，端口只在后台可见可改，学生端没有改端口的入口。
+**内网查课系统（`查询系统设置`）**：启动后在局域网内开一个查课网页，学生用自己的学号
+就能查课程与章节进度，并可在访问口令保护下重刷指定课程；地址可一键复制，端口只在后台可见可改，
+学生端没有改端口的入口。
 页面只输出该账号自己的课程，`pwd_enc`、Cookie 等敏感字段永不外泄。
 
 ![查询系统设置](docs/screenshots/gui_6_web_settings.png)
 
 **后台权限管理（`后台系统管理`）**：网页端 `/admin` 需要登录才能进，分管理员和普通用户；
 管理员是最高权限，可以给普通用户勾选「查看 / 重刷」，也可以改密码、启停、删除、解锁。
+首次初始化不再使用固定密码：程序生成一次性随机初始管理员密码，由桌面端提示或服务启动输出，登录后请立即修改。
 密码连续错 5 次锁定 5 分钟，再错翻倍（10/20/40 分钟…）。管理员账号不可删除、不可停用。
 
 ![后台系统管理](docs/screenshots/gui_7_web_admin.png)
@@ -198,7 +200,7 @@ powershell -ExecutionPolicy Bypass -File tools/package_release.ps1
 | **业务引擎层** | `app/engines/*.py` | `chaoxing_api` 接口封装、`account` 会话、`course` 同步、`study` 刷课、`answer` 三级答题、`progress` 四级进度 |
 | **任务调度层** | `app/scheduler/scheduler.py` `app/scheduler/task.py` | QThreadPool + 优先级队列 + 单元状态机 + 暂停/继续/停止 + 熔断 |
 | **GUI 交互层** | `app/ui/main_window.py` `app/ui/pages/*` | 左账号 / 右八页（课程·监控·账号·题库·历史日志·配置·查询系统设置·后台系统管理）+ 状态栏 + 托盘 |
-| **内网服务层** | `app/server/http_server.py` `app/server/auth.py` `app/server/*.html` | stdlib `http.server` 只读查课页 + `/admin` 后台；账号密码 PBKDF2 加盐、会话 Cookie、按请求实时读权限、失败锁定逐级加倍 |
+| **内网服务层** | `app/server/http_server.py` `app/server/auth.py` `app/server/*.html` | stdlib `http.server` 查课/重刷页 + `/admin` 后台；账号密码 PBKDF2 加盐、会话 Cookie、按请求实时读权限、失败锁定逐级加倍 |
 | **内置浏览器** | `app/browser/*` `app/browser/js/ocs_bridge.js` | 独立 Profile、登录窗、CDP 无头真实播放、状态轮询桥、跨线程页面执行器、OCS 移植脚本 |
 
 ### 完整目录

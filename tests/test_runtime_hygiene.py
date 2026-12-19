@@ -87,6 +87,8 @@ def test_stale_pyinstaller_directories_are_removed(tmp_path, monkeypatch):
     unrelated = tmp_path / "keep-me"
     for path in (current, stale, unrelated):
         path.mkdir()
+    (current / paths.RUNTIME_MARKER).write_text(paths.APP_NAME, encoding="utf-8")
+    (stale / paths.RUNTIME_MARKER).write_text(paths.APP_NAME, encoding="utf-8")
     old = time.time() - 8 * 24 * 3600
     stale.touch()
     import os

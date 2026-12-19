@@ -83,16 +83,19 @@ def att_duration_enc(duration) -> str:
 class MediaReporter:
     """把一门课/一个任务点的进度用 HTTP 直接推上去。"""
 
-    def __init__(self, session):
+    def __init__(self, session, config: dict[str, str] | None = None):
         self.session = session
         self.account_id = getattr(session, "account_id", None)
         self.uid = getattr(session, "uid", "")
-        try:
-            from ..core.repo import ConfigRepo
+        if config is not None:
+            self.config = dict(config)
+        else:
+            try:
+                from ..core.repo import ConfigRepo
 
-            self.config = ConfigRepo.load_all()
-        except Exception:
-            self.config = {}
+                self.config = ConfigRepo.load_all()
+            except Exception:
+                self.config = {}
 
     # ---------------------------------------------------------- 单任务
     def report_task(self, course: dict, task: dict, on_progress=None,

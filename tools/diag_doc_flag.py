@@ -29,7 +29,7 @@ CASES = [
 ]
 
 
-def dump_att(course: Session, s, kid: str, label: str) -> None:  # noqa: ANN001
+def dump_att(course: AccountSession, s, kid: str, label: str) -> None:  # noqa: ANN001
     pass
 
 

@@ -15,17 +15,20 @@ from app.core import db  # noqa: E402
 from app.server import auth  # noqa: E402
 
 
-def _fresh(tmp_path, name="admin_auth.db"):
+def _fresh(tmp_path, name="admin_auth.db") -> str:
     db.close_current()
     db.init_db(tmp_path / name)
-    auth.ensure_schema()
+    password = auth.ensure_schema() or auth.take_bootstrap_password() or ""
+    assert password
+    return password
 
 
 def test_default_admin_and_login(tmp_path):
-    _fresh(tmp_path)
+    password = _fresh(tmp_path)
+    assert password != "admin123"
     assert any(u["username"] == "admin" and u["role"] == "admin"
                for u in auth.list_users())
-    r = auth.login("admin", "admin123")
+    r = auth.login("admin", password)
     assert r["ok"] and r["user"]["role"] == "admin"
     bad = auth.login("admin", "wrong")
     assert bad["ok"] is False and "还可尝试" in bad["error"]
@@ -53,14 +56,21 @@ def test_role_and_permission_management(tmp_path):
     assert auth.create_user("staff", "123456")["ok"] is False   # 重名
     uid = [u["id"] for u in auth.list_users() if u["username"] == "staff"][0]
 
-    assert auth.update_user(uid, perms={"view": 0, "rebuild": 1})["ok"]
-    staff = [u for u in auth.list_users() if u["id"] == uid][0]
+    assert auth.update_user(uid, role="admin")["ok"]
+    assert auth.get_user(uid)["role"] == "admin"
+    assert auth.update_user(uid, role="user")["ok"] is False
+    assert auth.get_user(uid)["role"] == "admin"
+
+    assert auth.create_user("staff2", "123456", perms={"view": 1, "rebuild": 0})["ok"]
+    uid2 = [u["id"] for u in auth.list_users() if u["username"] == "staff2"][0]
+    assert auth.update_user(uid2, perms={"view": 0, "rebuild": 1})["ok"]
+    staff = [u for u in auth.list_users() if u["id"] == uid2][0]
     assert staff["perms"] == {"view": 0, "rebuild": 1}
 
     admin_id = [u["id"] for u in auth.list_users() if u["role"] == "admin"][0]
     assert auth.delete_user(admin_id)["ok"] is False            # 管理员不可删
     assert auth.update_user(admin_id, state="disabled")["ok"] is False
-    assert auth.delete_user(uid)["ok"] is True
+    assert auth.delete_user(uid2)["ok"] is True
 
 
 def test_session_perms_live_refresh(tmp_path):
@@ -103,7 +113,7 @@ def test_admin_toggle_switch_off(tmp_path):
 
 
 def test_http_admin_login_and_perm_isolation(tmp_path):
-    _fresh(tmp_path)
+    admin_password = _fresh(tmp_path)
     auth.create_user("staff3", "123456", perms={"view": 1})
 
     from app.server.http_server import start  # noqa: PLC0415
@@ -141,7 +151,7 @@ def test_http_admin_login_and_perm_isolation(tmp_path):
 
         admin = opener()
         assert post(admin, "/api/admin/login",
-                    {"username": "admin", "password": "admin123"})["ok"]
+                    {"username": "admin", "password": admin_password})["ok"]
         assert code(admin, "/api/admin/users") == 200
     finally:
         httpd.shutdown()

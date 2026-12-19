@@ -146,7 +146,8 @@ class CourseSync:
                         if fetched.get("ok") and not fetched.get("truncated"):
                             keep = {t["task_key"] for t in tasks}
                             removed = TaskRepo.delete_missing(
-                                course_ref, ch["_chapter_ref"], keep)
+                                course_ref, ch["_chapter_ref"], keep,
+                                allow_empty=True)
                             if removed:
                                 emit_log("INFO", MODULE,
                                          f"清理已删除附件残留 {removed} 条：{ch['name'][:20]}",

@@ -65,10 +65,13 @@ class HttpClient:
         headers["User-Agent"] = ua
         self.session.headers.update(headers)
         if cookies:
-            self.set_cookies(cookies)
+            self.set_cookies(cookies, clear=True)
 
     # ---------------------------------------------------------- Cookie
-    def set_cookies(self, cookies: dict[str, str]) -> None:
+    def set_cookies(self, cookies: dict[str, str], clear: bool = False) -> None:
+        """写入 Cookie；``clear=True`` 时先清空旧 Cookie，保证内存态与调用方快照一致。"""
+        if clear:
+            self.session.cookies.clear()
         for k, v in (cookies or {}).items():
             if v is None:
                 continue

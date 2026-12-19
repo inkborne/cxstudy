@@ -474,7 +474,7 @@ class SettingsPage(QWidget):
             if not any(
                     isinstance(control, QCheckBox) and control.isChecked()
                     for control in controls):
-                blocker = QSignalBlocker(widget)
+                blocker = QSignalBlocker(widget)  # noqa: F841
                 widget.setChecked(True)
                 del blocker
                 emit_log("WARN", "config",

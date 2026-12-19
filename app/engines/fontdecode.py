@@ -17,9 +17,10 @@ GB2312 一级 3755 字做像素比对，反查出「乱码码位 → 真汉字�
 from __future__ import annotations
 
 import base64
+import hashlib
+import io
 import json
 import re
-import tempfile
 from pathlib import Path
 
 from ..core.bus import emit_log
@@ -47,14 +48,15 @@ def _gb2312_level1() -> list[str]:
     return out
 
 
-def _render(path: str, char: str):
+def _render(path: str | bytes, char: str):
     """渲染成一个多分辨率特征向量列表（每个网格一份）。"""
     from PIL import Image, ImageDraw, ImageFont
 
     box = SIZE * 3
     img = Image.new("L", (box, box), 255)
     try:
-        font = ImageFont.truetype(path, SIZE)
+        source = io.BytesIO(path) if isinstance(path, bytes) else path
+        font = ImageFont.truetype(source, SIZE)
         ImageDraw.Draw(img).text((box / 2, box / 2), char, font=font,
                                  fill=0, anchor="mm")
     except Exception:
@@ -105,25 +107,9 @@ def build_map(font_bytes: bytes, *, ref_fonts: list[str] | None = None,
         emit_log("WARN", MODULE, "缺 fontTools，无法解字体混淆", account_id)
         return {}
 
-    # 临时 TTF 放到程序自己的 temp 目录，不要用系统 TEMP：
-    # 打包后 CX_RT="." 会把 TEMP 指到 exe 同级目录，几十个 cxsecret_*.ttf
-    # 全堆在 dist 里很难看。paths.TEMP_DIR 会在启动时清空。
-    # 文件名带 uuid：仅按字节长度命名时，多账号并发解码同长度字体会互相
-    # 覆盖临时文件，可能把 B 字体的映射按 A 的键缓存（整轮解码全错）。
-    import uuid
-
-    fname = f"cxsecret_{len(font_bytes)}_{uuid.uuid4().hex[:8]}.ttf"
-    tmp = Path(tempfile.gettempdir()) / fname
+    # 直接从内存解析/渲染，避免临时 TTF 在长任务中堆积。
     try:
-        from .. import paths as _paths
-
-        _paths.TEMP_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = _paths.TEMP_DIR / fname
-    except Exception:
-        pass
-    try:
-        tmp.write_bytes(font_bytes)
-        font = TTFont(str(tmp))
+        font = TTFont(io.BytesIO(font_bytes))
     except Exception as exc:
         emit_log("WARN", MODULE, f"字体解析失败：{str(exc)[:60]}", account_id)
         return {}
@@ -150,8 +136,8 @@ def build_map(font_bytes: bytes, *, ref_fonts: list[str] | None = None,
         return {}
     ref = refs[0]
     key = (
-        base64.b64encode(font_bytes[:64]).decode()
-        + str(len(font_bytes)) + ":" + Path(ref).name
+        hashlib.sha256(font_bytes).hexdigest()
+        + ":" + Path(ref).name
     )
     if key in _MAP_CACHE:
         return _MAP_CACHE[key]
@@ -168,7 +154,7 @@ def build_map(font_bytes: bytes, *, ref_fonts: list[str] | None = None,
     mapping: dict[str, str] = {}
     for code in codes:
         bad = chr(code)
-        img = _render(str(tmp), bad)
+        img = _render(font_bytes, bad)
         if not img:
             continue
         best, best_score = "", 1e9

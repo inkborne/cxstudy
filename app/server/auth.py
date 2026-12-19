@@ -3,7 +3,7 @@
 
 设计要点：
 - 密码用 PBKDF2-SHA256（12 万次）加盐哈希，绝不明文/可逆加密存；
-- 角色：``admin``（最高，不可被降级/删除）与 ``user``（权限由管理员逐项授予）；
+- 角色：``admin``（最高，不可被降级/删除）与 ``user``（权限由管理员逐项授予）；首次初始化生成随机管理员密码；
 - 失败锁定：连续错 5 次锁 5 分钟，再错锁 10 分钟，之后 20/40…（指数升级），
   管理员可手动解锁；登录成功清空失败计数但保留锁定等级（防试探）。
 """
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import secrets
 import threading
 import time
@@ -46,6 +47,7 @@ ADMIN_PERMS = {"view": 1, "rebuild": 1, "manage": 1, "settings": 1}
 
 _lock = threading.Lock()
 _sessions: dict[str, dict] = {}
+_bootstrap_password: str | None = None
 
 
 # ---------------------------------------------------------------- 密码
@@ -65,14 +67,32 @@ def _verify_password(password: str, stored: str) -> bool:
 
 
 # ---------------------------------------------------------------- 初始化
-def ensure_schema() -> None:
-    """建表 + 保证至少有一个管理员（默认 admin/admin123，登录后请立即改）。"""
+def ensure_schema() -> str | None:
+    """建表 + 保证至少有一个管理员。
+
+    首次创建管理员时生成随机密码，不再使用固定的 admin/admin123。
+    返回值只在本次创建时出现，调用方应立即展示给本机管理员或通过
+    ``take_bootstrap_password()`` 领取一次。
+    """
+    global _bootstrap_password
     db.execute(SCHEMA)
     with _lock:
         row = db.query_one("SELECT id FROM web_user WHERE role='admin' LIMIT 1")
-        if not row:
-            _create_locked("admin", "admin123", role="admin",
-                           perms=dict(ADMIN_PERMS))
+        if row:
+            return None
+        password = os.environ.get("CX_WEB_ADMIN_PASSWORD", "").strip() or secrets.token_urlsafe(16)
+        _create_locked("admin", password, role="admin", perms=dict(ADMIN_PERMS))
+        _bootstrap_password = password
+        return password
+
+
+def take_bootstrap_password() -> str | None:
+    """领取一次性初始管理员密码；领取后不再保留明文。"""
+    global _bootstrap_password
+    with _lock:
+        password = _bootstrap_password
+        _bootstrap_password = None
+        return password
 
 
 def _row_to_user(row) -> dict | None:
@@ -147,11 +167,19 @@ def update_user(user_id: int, *, password: str | None = None,
     user = get_user(user_id)
     if not user:
         return {"ok": False, "error": "用户不存在"}
+    if role is not None and role not in ("admin", "user"):
+        return {"ok": False, "error": "角色非法"}
     if user["role"] == "admin" and role and role != "admin":
         return {"ok": False, "error": "管理员不可降级"}
     if user["role"] == "admin" and state == "disabled":
         return {"ok": False, "error": "管理员不可停用"}
     with _lock:
+        if role is not None and role != user["role"]:
+            db.execute("UPDATE web_user SET role=? WHERE id=?", (role, user_id))
+            if role == "admin":
+                db.execute(
+                    "UPDATE web_user SET perms=? WHERE id=?",
+                    (json.dumps(ADMIN_PERMS, ensure_ascii=False), user_id))
         if password is not None:
             if len(password) < 6:
                 return {"ok": False, "error": "密码至少 6 位"}

@@ -91,7 +91,7 @@ class AccountSession:
     def update_cookies(self, cookies: dict, storage: dict | None = None) -> None:
         """内置浏览器抓到的 Cookie 回填到会话 + 数据库。"""
         with self._lock:
-            self.client.set_cookies(cookies)
+            self.client.set_cookies(cookies, clear=True)
             AccountRepo.upsert(
                 uid=self.uid,
                 phone=self.record.get("phone", ""),
@@ -108,6 +108,12 @@ class AccountSession:
 
     def cookies(self) -> dict:
         return self.client.cookies_dict()
+
+    def close(self) -> None:
+        try:
+            self.client.close()
+        except Exception:
+            pass
 
     # ---------------------------------------------------------- 校验 / 保活
     def verify(self) -> bool:
@@ -185,6 +191,11 @@ class AccountManager:
                 return existing
             self._sessions[int(account_id)] = s
         return s
+
+    def worker_session(self, account_id: int) -> AccountSession | None:
+        """为 Web/后台工作线程创建独立会话，避免共享 requests.Session。"""
+        rec = AccountRepo.get(int(account_id))
+        return AccountSession(rec) if rec else None
 
     def register_cookies(self, uid: str, cookies: dict, storage: dict | None = None,
                          phone: str = "", remark: str = "") -> AccountSession:

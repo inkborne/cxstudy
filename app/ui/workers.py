@@ -105,6 +105,7 @@ def shutdown(wait_ms: int = 3000) -> None:
             except Exception:  # noqa: BLE001  信号源已销毁/无连接，清理不许中断
                 pass
     # 注意：_live_jobs 必须等线程池收尾后才能清，否则在途 Job 失去强引用
-    # 被 GC，_Signals 先于 run() 消失 → "Signal source has been deleted"
-    _pool.waitForDone(wait_ms)
-    _live_jobs.clear()
+    # 被 GC，_Signals 先于 run() 消失 → "Signal source has been deleted"。
+    # 超时时保留强引用，宁可进程退出后由解释器统一回收，也不能提前 GC。
+    if _pool.waitForDone(wait_ms):
+        _live_jobs.clear()

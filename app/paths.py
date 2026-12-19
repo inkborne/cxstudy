@@ -50,6 +50,7 @@ EXPORT_DIR = DATA_DIR / "export"
 #: 于是几百个 cxsecret_*.ttf / cxedge_* / cxquiz_* 全堆在 dist 里。
 TEMP_DIR = DATA_DIR / "temp"
 CACHE_COURSE_DAYS = 7  # 课程缓存有效期（天）
+RUNTIME_MARKER = ".cxstudy-runtime"
 
 
 def resource(*parts: str) -> Path:
@@ -111,6 +112,10 @@ def cleanup_stale_runtime_extracts(min_age_seconds: int = 7 * 24 * 3600) -> int:
     if not FROZEN:
         return 0
     current = BUNDLE_ROOT.resolve()
+    try:
+        (current / RUNTIME_MARKER).write_text(APP_NAME, encoding="utf-8")
+    except OSError:
+        pass
     roots = {APP_ROOT.resolve(), current.parent}
     cutoff = time.time() - max(0, int(min_age_seconds))
     removed = 0
@@ -121,9 +126,15 @@ def cleanup_stale_runtime_extracts(min_age_seconds: int = 7 * 24 * 3600) -> int:
             continue
         for path in entries:
             try:
+                marker = path / RUNTIME_MARKER
+                try:
+                    owned = marker.read_text(encoding="utf-8").strip() == APP_NAME
+                except OSError:
+                    owned = False
                 if (path.is_symlink() or not path.is_dir()
                         or not path.name.startswith("_MEI")
                         or path.resolve() == current
+                        or not owned
                         or path.stat().st_mtime > cutoff):
                     continue
                 shutil.rmtree(path)

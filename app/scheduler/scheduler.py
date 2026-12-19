@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from typing import Callable
 
 from ..constants import AccountState
@@ -22,7 +23,7 @@ from ..engines.study import FuseTripped, PauseGate, StudyEngine
 from .task import TaskUnit, UnitState
 
 try:
-    from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
+    from PySide6.QtCore import QCoreApplication, QObject, QRunnable, QThreadPool, QTimer, Signal
 
     HAS_QT = True
 except Exception:  # pragma: no cover
@@ -56,8 +57,17 @@ class UnitRunnable(QRunnable if HAS_QT else object):  # type: ignore[misc]
                 raise RuntimeError("账号会话不存在")
             if session.state in (AccountState.NEED_LOGIN.value, AccountState.EXPIRED.value):
                 raise RuntimeError("会话已失效，需重新登录")
-            page_executor = (sched.page_executor_factory(session, unit.gate)
-                             if sched.page_executor_factory else None)
+            if sched.page_executor_factory:
+                try:
+                    page_executor = sched.page_executor_factory(
+                        session, unit.gate, config=unit.config or sched.config)
+                except TypeError as exc:
+                    # 兼容旧的两参数工厂；只回退参数签名错误，不能吞工厂内部异常。
+                    if "config" not in str(exc):
+                        raise
+                    page_executor = sched.page_executor_factory(session, unit.gate)
+            else:
+                page_executor = None
             engine = StudyEngine(
                 session, config=unit.config or sched.config, gate=unit.gate,
                 page_executor=page_executor,
@@ -287,7 +297,7 @@ class Scheduler(QObject if HAS_QT else object):  # type: ignore[misc]
         )
 
     def _schedule_pump(self) -> None:
-        if HAS_QT:
+        if HAS_QT and QCoreApplication.instance() is not None:
             self._kick.emit()
         else:
             self._pump()
@@ -341,10 +351,24 @@ class Scheduler(QObject if HAS_QT else object):  # type: ignore[misc]
 
     # ---------------------------------------------------------- 生命周期
     def wait_all(self, timeout_ms: int = 0) -> bool:
-        if self.pool:
-            return self.pool.waitForDone(timeout_ms)
+        """等待队列和运行单元全部结束。
+
+        不能只调用 ``QThreadPool.waitForDone``：同一账号串行时，后续任务还在
+        自己的队列里，线程池可能已经空闲但调度并未结束。GUI 主线程还必须
+        processEvents，否则排队用的 ``_kick`` 信号永远得不到派发。
+        """
+        deadline = None if timeout_ms <= 0 else time.time() + timeout_ms / 1000.0
         while not self.is_idle:
-            threading.Event().wait(0.2)
+            if deadline is not None and time.time() >= deadline:
+                return False
+            self._schedule_pump()
+            if HAS_QT and QCoreApplication.instance() is not None:
+                QCoreApplication.processEvents()
+                wait_ms = 100 if deadline is None else max(
+                    1, min(100, int((deadline - time.time()) * 1000)))
+                self.pool.waitForDone(wait_ms)
+            else:
+                threading.Event().wait(0.1)
         return True
 
     def shutdown(self) -> None:

@@ -298,6 +298,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("CxStudy")
     app.setOrganizationName("CxStudy")
+    app.setProperty("cx_smoke", SMOKE)
     # 最小化到托盘后会隐藏主窗口；不能因此触发“最后一个窗口关闭即退出”。
     app.setQuitOnLastWindowClosed(False)
     instance_lock = QLockFile(str(paths.DATA_DIR / "cxstudy.lock"))

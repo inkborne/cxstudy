@@ -171,12 +171,24 @@ def allowed_missing(total: int, kind: str = "") -> int:
 
 
 class QuizSolver:
-    def __init__(self, session, account_id: int | None = None, gate=None):
+    def __init__(self, session, account_id: int | None = None, gate=None,
+                 config: dict[str, str] | None = None):
         self.session = session
         self.account_id = account_id or getattr(session, "account_id", None)
         self.uid = getattr(session, "uid", "")
+        self.config = dict(config or {})
         #: PauseGate —— 每到一个耗时步骤就查一次，让「全部停止」能立刻生效
         self.gate = gate
+
+    def _cfg(self, key: str, default: str = "") -> str:
+        if key in self.config:
+            return str(self.config.get(key, default) or default)
+        try:
+            from ..core.repo import ConfigRepo
+
+            return str(ConfigRepo.get(key, default) or default)
+        except Exception:
+            return default
 
     # ---------------------------------------------------------- 停止检查
     def _check_stop(self) -> None:
@@ -285,7 +297,7 @@ class QuizSolver:
                  + ", ".join(TYPE_NAMES.get(q["type"], str(q["type"])) for q in questions),
                  self.account_id)
 
-        order = self._answer_order()
+        order = self._answer_order(self.config)
         if not order:
             return {"ok": False, "skipped": True,
                     "detail": "未启用任何答题来源"}
@@ -329,11 +341,12 @@ class QuizSolver:
         return self._submit(course, task, entry, page, questions, answers)
 
     @staticmethod
-    def _answer_order() -> list[str]:
+    def _answer_order(config: dict[str, str] | None = None) -> list[str]:
         from ..core.repo import ConfigRepo
         from .answer import answer_source_order
 
-        return answer_source_order(ConfigRepo.load_all())
+        return answer_source_order(
+            dict(config) if config is not None else ConfigRepo.load_all())
 
     @staticmethod
     def _accept_answer(q: dict, ans: str) -> str:
@@ -363,13 +376,12 @@ class QuizSolver:
 
     def _solve_by_sources(self, questions: list[dict],
                           order: list[str]) -> dict[str, str]:
-        from ..core.repo import ConfigRepo
         from ..core.textutil import normalize_answer
         from .answer import AnswerEngine
 
         answers: dict[str, str] = {}
         pending = list(questions)
-        engine = AnswerEngine(ConfigRepo.load_all(), self.session)
+        engine = AnswerEngine(self.config, self.session)
         try:
             for mode in order:
                 if not pending:
@@ -403,7 +415,7 @@ class QuizSolver:
                     # 填空题(2)/简答题(4) 默认也交给在线搜题优先作答：
                     # 主观题没有唯一标准答案，在线未命中时继续走 AI。
                     # 如只想跳过某一类，可在 answer.online_skip_types 填入 2/4。
-                    raw_skip = str(ConfigRepo.get("answer.online_skip_types", "") or "")
+                    raw_skip = self._cfg("answer.online_skip_types")
                     skip_types = {
                         int(x) for x in raw_skip.replace("，", ",").split(",")
                         if x.strip().lstrip("-").isdigit()
@@ -1041,10 +1053,9 @@ class QuizSolver:
         「邓/知」这类形近字在像素层面根本分不开。但它们在句子里一眼就能认出，
         所以把整段文字交给 AI 还原一遍，比继续抠像素有效得多。
         """
-        from ..core.repo import ConfigRepo
         from .ai import ask, ask_json
 
-        key = ConfigRepo.get("answer.ai_key", "") or ""
+        key = self._cfg("answer.ai_key")
         if not key:
             return questions
 
@@ -1062,7 +1073,7 @@ class QuizSolver:
             '{"no":1,"stem":"还原后的题干","options":{"A":"还原后的A","B":"..."}}。\n\n'
             + "\n".join(lines)
         )
-        model = ConfigRepo.get("answer.ai_model", "deepseek-flash") or "deepseek-flash"
+        model = self._cfg("answer.ai_model", "deepseek-flash")
         data = ask_json(prompt, key, timeout=90, account_id=self.account_id, model=model)
         items = data if isinstance(data, list) else []
         if not items:
@@ -1096,15 +1107,14 @@ class QuizSolver:
 
     # ---------------------------------------------------------- AI 答题
     def _solve_with_ai(self, questions: list[dict]) -> dict:
-        from ..core.repo import ConfigRepo
         from .ai import ask, ask_json
 
-        key = ConfigRepo.get("answer.ai_key", "") or ""
+        key = self._cfg("answer.ai_key")
         if not key:
             emit_log("WARN", MODULE, "配置里没有 AI key（answer.ai_key）", self.account_id)
             return {}
 
-        model = ConfigRepo.get("answer.ai_model", "deepseek-flash") or "deepseek-flash"
+        model = self._cfg("answer.ai_model", "deepseek-flash")
         answers: dict[str, str] = {}
 
         def solve_batch(batch: list[dict]) -> None:

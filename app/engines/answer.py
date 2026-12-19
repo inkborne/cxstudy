@@ -47,7 +47,14 @@ def answer_source_order(config: dict[str, str]) -> list[str]:
     }
     if any(key in config for key in switch_keys.values()):
         enabled = {m: truthy(config.get(k, "0")) for m, k in switch_keys.items()}
-        return [m for m in ("local", "online", "daxue", "ai") if enabled[m]]
+        canonical = ("local", "online", "daxue", "ai")
+        raw = str(config.get("answer.mode") or ",".join(canonical))
+        order = [
+            x.strip().lower() for x in raw.split(",")
+            if x.strip().lower() in canonical
+        ]
+        order.extend(m for m in canonical if m not in order)
+        return [m for m in order if enabled[m]]
     # 兼容没有开关字段的旧配置。
     raw = str(config.get("answer.mode") or "local,online,ai")
     order = [

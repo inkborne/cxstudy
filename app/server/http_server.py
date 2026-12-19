@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import threading
 import time
@@ -36,6 +37,7 @@ _running_lock = threading.Lock()
 _httpd: ThreadingHTTPServer | None = None
 _host = "0.0.0.0"
 _port = 8600
+_bootstrap_password = ""
 
 
 def _admin_enabled() -> bool:
@@ -168,8 +170,8 @@ def _rebuild(course_ref: int) -> dict:
         _running[course_ref] = time.time()
 
     def _work() -> None:
+        session = account_manager.worker_session(account_id)
         try:
-            session = account_manager.get(account_id)
             if session is None:
                 return
             from ..engines.study import StudyEngine  # noqa: PLC0415
@@ -182,6 +184,8 @@ def _rebuild(course_ref: int) -> dict:
         except Exception:
             pass
         finally:
+            if session is not None:
+                session.close()
             with _running_lock:
                 _running.pop(course_ref, None)
 
@@ -204,23 +208,26 @@ def _summary() -> dict:
 
 def _refresh(account_id: int) -> dict:
     """逐课拉服务端进度并落库；进度权威口径是服务端任务点数。"""
-    session = account_manager.get(account_id)
+    session = account_manager.worker_session(account_id)
     if not session:
         return {"ok": False, "error": "no_session"}
     courses = CourseRepo.list_for_account(account_id)
     updated = errors = 0
-    with _refresh_lock:
-        for c in courses:
-            try:
-                sp = session.api.get_server_progress(c["course_id"], c["clazz_id"])
-                if sp.get("ok"):
-                    CourseRepo.set_counts(
-                        c["id"], int(sp["total"]), int(sp["done"]))
-                    updated += 1
-                else:
+    try:
+        with _refresh_lock:
+            for c in courses:
+                try:
+                    sp = session.api.get_server_progress(c["course_id"], c["clazz_id"])
+                    if sp.get("ok"):
+                        CourseRepo.set_counts(
+                            c["id"], int(sp["total"]), int(sp["done"]))
+                        updated += 1
+                    else:
+                        errors += 1
+                except Exception:
                     errors += 1
-            except Exception:
-                errors += 1
+    finally:
+        session.close()
     return {"ok": True, "updated": updated, "errors": errors,
             "courses": _courses_payload(account_id)}
 
@@ -236,7 +243,6 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(body)
 
@@ -252,7 +258,7 @@ class Handler(BaseHTTPRequestHandler):
             return True
         q = parse_qs(urlparse(self.path).query)
         got = (q.get("token") or [self.headers.get("X-Token", "")])[0]
-        return got == _token
+        return hmac.compare_digest(got.encode("utf-8"), _token.encode("utf-8"))
 
     # ---------------------------------------------------------- 后台会话
     def _cookie(self, name: str) -> str:
@@ -271,6 +277,8 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
             if length <= 0:
                 return {}
+            if length > 1_000_000:
+                raise ValueError("request body too large")
             return json.loads(self.rfile.read(length).decode("utf-8") or "{}")
         except (ValueError, UnicodeDecodeError):
             return {}
@@ -280,11 +288,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Access-Control-Allow-Origin", "*")
         if token:
             self.send_header(
                 "Set-Cookie",
-                f"cx_sid={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200")
+                f"cx_sid={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200")
         self.end_headers()
         self.wfile.write(body)
 
@@ -453,15 +460,38 @@ def _change_port(new_port: int) -> dict:
 
 def start(host: str = "0.0.0.0", port: int = 8600,
           token: str = "") -> ThreadingHTTPServer:
-    global _token, _httpd, _host, _port
+    global _token, _httpd, _host, _port, _bootstrap_password
     _token = token
     _host = host
     _port = port
-    auth.ensure_schema()
+    _bootstrap_password = auth.ensure_schema() or auth.take_bootstrap_password() or ""
     httpd = ThreadingHTTPServer((host, port), Handler)
     _httpd = httpd
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd
+
+
+def get_bootstrap_password() -> str:
+    global _bootstrap_password
+    value = _bootstrap_password
+    _bootstrap_password = ""
+    return value
+
+
+def is_running() -> bool:
+    return _httpd is not None
+
+
+def stop_current() -> None:
+    global _httpd
+    httpd = _httpd
+    _httpd = None
+    if httpd is not None:
+        try:
+            httpd.shutdown()
+            httpd.server_close()
+        except Exception:
+            pass
 
 
 def main() -> None:
@@ -483,8 +513,11 @@ def main() -> None:
         db.init_db(paths.DB_PATH)
 
     httpd = start(args.host, args.port, args.token)
+    bootstrap = get_bootstrap_password()
     print(f"CxStudy 内网查课系统已启动：http://{args.host}:{args.port}/"
           + (f"  （口令：?token={args.token}）" if args.token else ""))
+    if bootstrap:
+        print(f"首次后台管理员：admin，初始密码：{bootstrap}（请登录后立即修改）")
     try:
         while True:
             time.sleep(3600)

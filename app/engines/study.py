@@ -1285,7 +1285,8 @@ class StudyEngine:
 
             # 浏览器链路同时负责字体解码、题目完整性校验和作业提交；
             # AI / 本地题库 / 在线接口由 QuizSolver 按配置选择。
-            solver = QuizSolver(self.session, self.session.account_id, gate=self.gate)
+            solver = QuizSolver(self.session, self.session.account_id, gate=self.gate,
+                                config=self.config)
             result = solver.solve(course, task)
             if result.get("ok"):
                 emit_log("INFO", MODULE,

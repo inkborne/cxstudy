@@ -54,16 +54,40 @@ def _mark_blocked(acc: object) -> None:
         _RISK_BLOCKED[acc] = time.time() + RISK_COOLDOWN
 
 
-def _use_builtin() -> bool:
+def _setting(config: dict[str, str] | None, key: str, default: str) -> str:
+    if config is not None:
+        return str(config.get(key, default) or default)
     try:
         from ..core.repo import ConfigRepo
 
-        return ConfigRepo.get("browser.use_builtin", "0") == "1"
+        return str(ConfigRepo.get(key, default) or default)
     except Exception:
-        return False
+        return default
 
 
-def mixed_executor_factory(session, gate=None):
+def _use_builtin(config: dict[str, str] | None = None) -> bool:
+    return _setting(config, "browser.use_builtin", "0") == "1"
+
+
+def _compat_call(fn, *args, **kwargs):
+    """兼容旧的两参数工厂/测试替身，同时保留新的 config 快照参数。"""
+    try:
+        return fn(*args, **kwargs)
+    except TypeError as exc:
+        if not any(x in str(exc) for x in ("config", "keyword", "positional")):
+            raise
+        kwargs.pop("config", None)
+        return fn(*args, **kwargs)
+
+
+def _compat_use_builtin(config: dict[str, str] | None = None) -> bool:
+    try:
+        return _use_builtin(config)
+    except TypeError:
+        return _use_builtin()
+
+
+def mixed_executor_factory(session, gate=None, config: dict[str, str] | None = None):
     """返回 ``(course, task) -> bool``。
 
     优先级：
@@ -74,19 +98,20 @@ def mixed_executor_factory(session, gate=None):
     ``study.page_speed_mode`` 只控制页面播放是否启用倍速；
     ``study.speed_fallback_page`` 单独控制 HTTP 秒刷失败后是否回退页面。
 
-    注意：配置是**每个任务实时读**的，不是创建执行器时快照。
-    否则用户在界面上勾了「秒刷」开关，必须停下整个刷课流程才生效。
+    注意：传入 ``config`` 时使用任务提交时的配置快照；不传时才读取全局配置，
+    兼容独立工具和旧调用方。
     """
     from .cdp_runner import cdp_executor_factory
 
-    cdp_executor = cdp_executor_factory(session, gate=gate)
+    task_config = dict(config) if config is not None else None
+    cdp_executor = _compat_call(
+        cdp_executor_factory, session, gate=gate, config=task_config)
     qt_executor = None
 
     def _executor(course: dict, task: dict) -> bool:
         nonlocal qt_executor
-        # ⚠️ use_builtin 必须每任务实时读：在工厂创建时快照的话，
-        # 用户在界面上勾「内置浏览器」要重启整个刷课流程才生效（与文档矛盾）。
-        use_builtin = _use_builtin()
+        # use_builtin 随任务配置快照执行，避免排队中的任务被下一批配置篡改。
+        use_builtin = _compat_use_builtin(task_config)
         if use_builtin and qt_executor is None:
             from .page_runner import PageRunnerService
 
@@ -95,8 +120,8 @@ def mixed_executor_factory(session, gate=None):
         acc = getattr(session, "account_id", None)
         # 风控冷却按账号隔离；account_id 缺失时退回 uid，绝不能共享 None 键
         risk_key = acc if acc is not None else f"uid:{getattr(session, 'uid', '')}"
-        speed_mode = _speed_mode()          # ← 实时读，勾选后立刻生效
-        fallback_page = _speed_fallback_page()
+        speed_mode = _speed_mode(task_config)
+        fallback_page = _speed_fallback_page(task_config)
         gateway_403 = ""
         task.pop("_speed_skip_reason", None)
         task.pop("_speed_gateway_error", None)
@@ -130,7 +155,7 @@ def mixed_executor_factory(session, gate=None):
                 RiskBlocked,
             )
 
-            reporter = MediaReporter(session)
+            reporter = _compat_call(MediaReporter, session, config=task_config)
             force_refresh = False
             while True:
                 try:
@@ -225,30 +250,15 @@ def mixed_executor_factory(session, gate=None):
     return _executor
 
 
-def _speed_mode() -> bool:
-    try:
-        from ..core.repo import ConfigRepo
-
-        return ConfigRepo.get("study.speed_mode", "0") == "1"
-    except Exception:
-        return False
+def _speed_mode(config: dict[str, str] | None = None) -> bool:
+    return _setting(config, "study.speed_mode", "0") == "1"
 
 
-def _page_speed_mode() -> bool:
-    try:
-        from ..core.repo import ConfigRepo
-
-        return ConfigRepo.get("study.page_speed_mode", "1") == "1"
-    except Exception:
-        return True
+def _page_speed_mode(config: dict[str, str] | None = None) -> bool:
+    return _setting(config, "study.page_speed_mode", "1") == "1"
 
 
-def _speed_fallback_page() -> bool:
-    try:
-        from ..core.repo import ConfigRepo
-
-        return ConfigRepo.get("study.speed_fallback_page", "0") == "1"
-    except Exception:
-        return False
+def _speed_fallback_page(config: dict[str, str] | None = None) -> bool:
+    return _setting(config, "study.speed_fallback_page", "0") == "1"
 
 

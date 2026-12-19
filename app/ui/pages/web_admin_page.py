@@ -11,6 +11,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -44,6 +45,7 @@ class WebAdminPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._build()
+        self._bootstrap_password = ""
         emit_log("INFO", MODULE, "后台系统管理就绪")
         self.refresh()
 
@@ -123,10 +125,35 @@ class WebAdminPage(QWidget):
         ConfigRepo.set("web.admin_enabled", "1" if on else "0")
         emit_log("INFO", MODULE, f"网页后台（/admin）已{'启用' if on else '关闭'}")
 
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._show_bootstrap_password()
+
+    def _show_bootstrap_password(self) -> None:
+        password = self._bootstrap_password or auth.take_bootstrap_password()
+        if not password:
+            return
+        if not self.isVisible():
+            self._bootstrap_password = password
+            return
+        app = QApplication.instance()
+        if app is not None and bool(app.property("cx_smoke")):
+            self._bootstrap_password = ""
+            auth.take_bootstrap_password()
+            return
+        self._bootstrap_password = ""
+        QMessageBox.information(
+            self, "后台初始管理员",
+            "已创建网页后台管理员 admin。\n初始密码：" + password +
+            "\n请登录后立即修改。")
+
     def refresh(self) -> None:
         try:
-            auth.ensure_schema()          # 首次进来就建表 + 默认管理员
+            bootstrap = auth.ensure_schema()  # 首次进来建表并生成一次性管理员密码
+            if bootstrap:
+                self._bootstrap_password = bootstrap
             users = auth.list_users()
+            self._show_bootstrap_password()
         except Exception as exc:  # noqa: BLE001
             emit_log("ERROR", MODULE, f"读取后台账号失败：{exc}")
             users = []

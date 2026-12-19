@@ -91,6 +91,9 @@ def main() -> int:
 
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts, True)
     app = QApplication([])
+    # 离屏自检不弹「后台初始管理员密码」模态框（main.py 的 --smoke 也是这么标记的），
+    # 否则首次建库时 QMessageBox.information 会阻塞，脚本直接挂死。
+    app.setProperty("cx_smoke", True)
     apply_theme(app, theme)
     seed_demo()
 

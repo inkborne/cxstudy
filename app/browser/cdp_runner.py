@@ -23,12 +23,9 @@ from __future__ import annotations
 import base64
 import json
 import os
-import random
-import shutil
 import socket
 import struct
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -635,6 +632,29 @@ class _WS:
             pass
 
 
+def _listener_pid(port: int) -> int | None:
+    """Windows 下读取监听端口的 PID，用于阻止端口竞态连到别的浏览器。"""
+    if os.name != "nt":
+        return None
+    try:
+        out = subprocess.run(
+            ["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=5,
+            creationflags=0x08000000).stdout
+    except Exception:
+        return None
+    suffix = f":{int(port)}"
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) < 5 or not parts[1].endswith(suffix):
+            continue
+        try:
+            return int(parts[-1])
+        except ValueError:
+            continue
+    return None
+
+
 def _loopback_open(url: str, timeout: float = 5.0):
     """访问本机回环地址的 CDP HTTP 端点，**强制直连、绕开系统代理**。
 
@@ -944,6 +964,13 @@ class CdpPlaybackRunner:
             raise RuntimeError(
                 "CDP 归属校验失败：本实例启动的浏览器进程已退出"
                 "（端口可能被残留实例占用）")
+        owner_pid = _listener_pid(cdp.port)
+        if (self._edge is not None and owner_pid is not None
+                and owner_pid != self._edge.pid):
+            cdp.close()
+            raise RuntimeError(
+                f"CDP 归属校验失败：端口 {cdp.port} 被 PID {owner_pid} 占用，"
+                f"不是本实例 PID {self._edge.pid}")
         try:
             with _loopback_open(
                     f"http://{getattr(cdp, 'host', '127.0.0.1')}:{cdp.port}/json/version",
@@ -1208,9 +1235,11 @@ class CdpPlaybackRunner:
 
     # ---------------------------------------------------------- 执行
     def run_task(self, course: dict, task: dict, enc: str, max_wait: float = 3600.0,
+                 config: dict[str, str] | None = None,
                  should_stop=None) -> bool:
         from .page_runner import chapter_url
 
+        self._run_config = config
         url = chapter_url(course, task, enc)
         with self._lock:
             if should_stop and should_stop():
@@ -1689,6 +1718,14 @@ class CdpPlaybackRunner:
     # ---------------------------------------------------------- 秒刷
     def _speed(self) -> float:
         """读页面播放倍速；HTTP 倍速秒刷由 study.speed_mode 单独控制。"""
+        config = getattr(self, "_run_config", None)
+        if config is not None:
+            if str(config.get("study.page_speed_mode", "1") or "1") != "1":
+                return 1.0
+            try:
+                return max(1.0, min(4.0, float(config.get("study.video_speed", "4") or 4)))
+            except (TypeError, ValueError):
+                return 1.0
         try:
             from ..core.repo import ConfigRepo
 
@@ -2262,7 +2299,7 @@ class CdpPlaybackRunner:
                     emit_log("DEBUG", MODULE,
                              f"播放器自动暂停，立即恢复（第 {resume_count} 次）",
                              self.account_id)
-                resumed = self._click_video(target_object)
+                self._click_video(target_object)
                 if speed > 1.01:
                     self._apply_speed(speed, target_object)
                 try:
@@ -2378,7 +2415,7 @@ def close_for(uid: str) -> None:
                 pass
 
 
-def cdp_executor_factory(session, gate=None):
+def cdp_executor_factory(session, gate=None, config: dict[str, str] | None = None):
     """给 Scheduler 用：返回 ``(course, task) -> bool``。"""
 
     def _executor(course: dict, task: dict) -> bool:
@@ -2391,7 +2428,7 @@ def cdp_executor_factory(session, gate=None):
         except Exception as exc:
             emit_log("WARN", MODULE, f"取章节 enc 失败：{exc}", getattr(session, "account_id", None))
         should_stop = (lambda: gate.stopped) if gate is not None else None
-        return runner.run_task(course, task, enc, should_stop=should_stop)
+        return runner.run_task(course, task, enc, should_stop=should_stop, config=config)
 
     return _executor
 

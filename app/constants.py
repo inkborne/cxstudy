@@ -131,7 +131,7 @@ DEFAULT_CONFIG: dict[str, str] = {
     # 先查本地题库（免费，AI 答过的题会自动存进来），再查在线接口（免费），
     # 都没有才花钱问 AI。以前默认 "ai,local,online" 会让每题都先走 AI，
     # 题库永远是空的，每份作业都在全额付费。
-    "answer.mode": "local,online,ai",
+    "answer.mode": "local,online,daxue,ai",
     # 三个独立开关：开启才参与答题，关闭后完全跳过。执行顺序固定为
     # local → online → ai；未命中题才交给下一个已开启来源。
     "answer.use_local": "1",

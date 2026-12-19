@@ -275,12 +275,13 @@ class ChapterRepo:
         )]
 
     @staticmethod
-    def delete_missing(course_ref: int, keep_chapter_ids: set[str]) -> int:
+    def delete_missing(course_ref: int, keep_chapter_ids: set[str],
+                       allow_empty: bool = False) -> int:
         """删除服务端已不存在的章节（级联清理其任务点）。
 
         只在章节树抓取完整时调用；返回删除条数。
         """
-        if not keep_chapter_ids:
+        if not keep_chapter_ids and not allow_empty:
             return 0
         rows = db.query("SELECT id, chapter_id FROM chapter WHERE course_ref=?",
                         (course_ref,))
@@ -392,12 +393,12 @@ class TaskRepo:
 
     @staticmethod
     def delete_missing(course_ref: int, chapter_ref: int | None,
-                       keep_task_keys: set[str]) -> int:
+                       keep_task_keys: set[str], allow_empty: bool = False) -> int:
         """删除该章节里服务端已不存在的任务点（教师删附件后本地残留会永远卡未完成）。
 
         只在卡片抓取**完整**（未截断）时调用；返回删除条数。
         """
-        if not keep_task_keys:
+        if not keep_task_keys and not allow_empty:
             return 0
         rows = db.query(
             "SELECT id, task_key FROM task WHERE course_ref=? AND IFNULL(chapter_ref,0)=IFNULL(?,0)",

@@ -36,7 +36,7 @@ def open_firewall(port: int) -> bool:
     try:
         import ctypes  # noqa: PLC0415
 
-        args = (f'advfirewall firewall add rule name="CxStudy Web" '
+        args = (f'advfirewall firewall add rule name="CxStudy Web {int(port)}" '
                 f"dir=in action=allow protocol=TCP localport={int(port)}")
         rc = ctypes.windll.shell32.ShellExecuteW(
             None, "runas", "netsh", args, None, 0)
@@ -45,18 +45,18 @@ def open_firewall(port: int) -> bool:
         return False
 
 
-def firewall_rule_exists() -> bool:
-    """检查是否已有本程序的入站放行规则（避免重复弹 UAC）。"""
+def firewall_rule_exists(port: int) -> bool:
+    """检查指定端口是否已有本程序的入站放行规则（避免重复弹 UAC）。"""
     try:
         import subprocess  # noqa: PLC0415
 
         out = subprocess.run(
             ["netsh", "advfirewall", "firewall", "show", "rule",
-             "name=CxStudy Web"],
+             f"name=CxStudy Web {int(port)}"],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=10,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
-        return "CxStudy Web" in (out or "")
+        return f"CxStudy Web {int(port)}" in (out or "")
     except Exception:  # noqa: BLE001
         return False
 
@@ -215,7 +215,9 @@ class WebSettingsPage(QWidget):
             return "127.0.0.1"
 
     def _is_running(self) -> bool:
-        return self._httpd is not None
+        from ...server import http_server  # noqa: PLC0415
+
+        return self._httpd is not None and http_server.is_running()
 
     # ---------------------------------------------------------- 启停
     def _start(self) -> None:
@@ -225,9 +227,9 @@ class WebSettingsPage(QWidget):
         port = int(self.port.value())
         token = self.token.text().strip()
         try:
-            from ...server.http_server import start  # noqa: PLC0415
+            from ...server import http_server  # noqa: PLC0415
 
-            self._httpd = start(host, port, token)
+            self._httpd = http_server.start(host, port, token)
         except OSError as exc:
             QMessageBox.warning(
                 self, "启动失败",
@@ -238,7 +240,7 @@ class WebSettingsPage(QWidget):
         ConfigRepo.set("web.port", str(port))
         ConfigRepo.set("web.token", token)
         # 启动后若还没有放行规则，尽力自动开放一次入站（同网设备才能连上）。
-        if not firewall_rule_exists():
+        if not firewall_rule_exists(port):
             open_firewall(port)
         show_host = host if host not in ("0.0.0.0", "") else self._lan_ip()
         url = f"http://{show_host}:{port}/"
@@ -249,15 +251,19 @@ class WebSettingsPage(QWidget):
         self.url_label.setText(f"内网访问地址：{url}")
         self.btn_start.setEnabled(False)
         self.btn_stop.setEnabled(True)
+        bootstrap = http_server.get_bootstrap_password()
+        if bootstrap and self.isVisible():
+            QMessageBox.information(
+                self, "后台初始管理员",
+                "已创建网页后台管理员 admin。\n初始密码：" + bootstrap +
+                "\n请登录后立即修改。")
 
     def _stop(self) -> None:
         if not self._is_running():
             return
-        try:
-            self._httpd.shutdown()
-            self._httpd.server_close()   # 释放监听端口，否则改端口/重启会撞占用
-        except Exception:  # noqa: BLE001
-            pass
+        from ...server import http_server  # noqa: PLC0415
+
+        http_server.stop_current()
         self._httpd = None
         self._running_url = ""
         self.status.setText("未启动")
@@ -282,7 +288,7 @@ class WebSettingsPage(QWidget):
             QMessageBox.warning(
                 self, "开放失败",
                 "未能自动提权。请右键程序「以管理员身份运行」，或手动执行：\n\n"
-                f'netsh advfirewall firewall add rule name="CxStudy Web" '
+                f'netsh advfirewall firewall add rule name="CxStudy Web {port}" '
                 f"dir=in action=allow protocol=TCP localport={port}")
 
     def _copy(self) -> None:
