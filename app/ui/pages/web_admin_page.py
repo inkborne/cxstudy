@@ -36,6 +36,8 @@ MODULE = "web-admin"
 ROLE_LABEL = {"admin": "管理员", "user": "普通用户"}
 
 
+from ..anim import MotionButton
+
 class WebAdminPage(QWidget):
     """后台账号管理页。"""
 
@@ -69,7 +71,7 @@ class WebAdminPage(QWidget):
             "本页管理不受影响。")
         self.ck_admin.toggled.connect(self._toggle_admin)
         header.addWidget(self.ck_admin, 0, Qt.AlignTop)
-        self.btn_refresh = QPushButton("刷新")
+        self.btn_refresh = MotionButton("刷新")
         self.btn_refresh.setObjectName("ghost")
         self.btn_refresh.clicked.connect(self.refresh)
         header.addWidget(self.btn_refresh, 0, Qt.AlignTop)
@@ -104,7 +106,7 @@ class WebAdminPage(QWidget):
         self.ck_view = QCheckBox("查看")
         self.ck_view.setChecked(True)
         self.ck_rebuild = QCheckBox("重刷")
-        self.btn_create = QPushButton("创建用户")
+        self.btn_create = MotionButton("创建用户")
         self.btn_create.setObjectName("primary")
         self.btn_create.clicked.connect(self._create)
         form.addWidget(self.in_name)
@@ -177,7 +179,7 @@ class WebAdminPage(QWidget):
         lay.setSpacing(4)
 
         def add(text, fn, name="ghost"):
-            btn = QPushButton(text)
+            btn = MotionButton(text)
             btn.setObjectName(name)
             btn.setMinimumWidth(btn.sizeHint().width())
             btn.clicked.connect(fn)
@@ -225,9 +227,9 @@ class WebAdminPage(QWidget):
         lay.addWidget(ck_view)
         lay.addWidget(ck_rebuild)
         btns = QHBoxLayout()
-        ok = QPushButton("保存")
+        ok = MotionButton("保存")
         ok.setObjectName("primary")
-        cancel = QPushButton("取消")
+        cancel = MotionButton("取消")
         cancel.setObjectName("ghost")
         ok.clicked.connect(dlg.accept)
         cancel.clicked.connect(dlg.reject)

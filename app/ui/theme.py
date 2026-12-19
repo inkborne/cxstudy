@@ -369,7 +369,7 @@ def _toggle_images(theme: str) -> dict[str, str]:
 
     - off：灰轨 + 左圆钮
     - on：强调色轨 + 右圆钮（白）
-    - half（三态半选，如「全选」）：强调色半透明轨 + 居中圆钮
+    - half（三态半选，如「全选」）：灰色轨（不亮）+ 居中圆钮
     QImage 绘制不依赖 QApplication（单测里也能跑）。
     """
     name = normalize_theme(theme)
@@ -411,7 +411,7 @@ def _toggle_images(theme: str) -> dict[str, str]:
     for state, track, knob, knob_x, track_alpha in (
             ("off", off_track, off_knob, margin, 255),
             ("on", on_track, on_knob, LW - margin - knob_d, 255),
-            ("half", on_track, on_knob, (LW - knob_d) / 2.0, 120),
+            ("half", off_track, off_knob, (LW - knob_d) / 2.0, 255),   # 半选=灰轨+居中钮（不亮，明确不是「全选」）
     ):
         img = QImage(W, H, QImage.Format_ARGB32_Premultiplied)
         img.fill(Qt.transparent)
@@ -549,4 +549,10 @@ def apply_theme(app, theme: str | None = None) -> str:
     app.setFont(base_font)
     app.setStyleSheet(build_qss(name))
     _CURRENT = name
+    try:
+        from .anim import install_menu_animation
+
+        install_menu_animation(app)   # 右键菜单/下拉菜单淡入（幂等）
+    except Exception:
+        pass
     return name

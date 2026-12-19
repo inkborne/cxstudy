@@ -25,6 +25,8 @@ from PySide6.QtWidgets import (
 from ...core.repo import ConfigRepo
 
 
+from ..anim import MotionButton
+
 def open_firewall(port: int) -> bool:
     """通过 UAC 提权调用 netsh 加入站放行规则。
 
@@ -116,20 +118,20 @@ class WebSettingsPage(QWidget):
         outer.addWidget(stat)
 
         btns = QHBoxLayout()
-        self.btn_start = QPushButton("启动查课服务")
+        self.btn_start = MotionButton("启动查课服务")
         self.btn_start.setObjectName("primary")
         self.btn_start.clicked.connect(self._start)
-        self.btn_stop = QPushButton("停止")
+        self.btn_stop = MotionButton("停止")
         self.btn_stop.setObjectName("ghost")
         self.btn_stop.clicked.connect(self._stop)
         self.btn_stop.setEnabled(False)
-        self.btn_open = QPushButton("在浏览器打开")
+        self.btn_open = MotionButton("在浏览器打开")
         self.btn_open.setObjectName("ghost")
         self.btn_open.clicked.connect(self._open)
-        self.btn_copy = QPushButton("复制地址")
+        self.btn_copy = MotionButton("复制地址")
         self.btn_copy.setObjectName("ghost")
         self.btn_copy.clicked.connect(self._copy)
-        self.btn_fw = QPushButton("开放防火墙端口")
+        self.btn_fw = MotionButton("开放防火墙端口")
         self.btn_fw.setObjectName("ghost")
         self.btn_fw.setToolTip(
             "同一网络下别的设备打不开？点这里：通过管理员权限为当前端口加入站放行规则")

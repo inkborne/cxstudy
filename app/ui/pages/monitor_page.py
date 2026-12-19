@@ -45,6 +45,8 @@ UNIT_LABEL = {
 # 日志级别配色走主题 token（theme.level_color），深浅主题自动适配。
 
 
+from ..anim import MotionButton
+
 def _duration_text(value) -> str:
     if value is None:
         return "估算中"
@@ -125,13 +127,13 @@ class MonitorPage(QWidget):
         bar.addWidget(self.global_text)
         bar.addStretch(1)
 
-        self.btn_pause = QPushButton("暂停选中")
+        self.btn_pause = MotionButton("暂停选中")
         self.btn_pause.clicked.connect(lambda: self._act("pause"))
-        self.btn_resume = QPushButton("继续选中")
+        self.btn_resume = MotionButton("继续选中")
         self.btn_resume.clicked.connect(lambda: self._act("resume"))
-        self.btn_stop = QPushButton("停止选中")
+        self.btn_stop = MotionButton("停止选中")
         self.btn_stop.clicked.connect(lambda: self._act("stop"))
-        self.btn_stop_all = QPushButton("全部停止")
+        self.btn_stop_all = MotionButton("全部停止")
         self.btn_stop_all.setObjectName("danger")
         self.btn_stop_all.clicked.connect(self._stop_all)
         for b in (self.btn_pause, self.btn_resume, self.btn_stop, self.btn_stop_all):
@@ -200,7 +202,7 @@ class MonitorPage(QWidget):
         self.level_box.currentTextChanged.connect(lambda _t: self._rerender_logs())
         row.addWidget(self.level_box)
         row.addStretch(1)
-        self.btn_clear_log = QPushButton("清空")
+        self.btn_clear_log = MotionButton("清空")
         self.btn_clear_log.setObjectName("ghost")
         self.btn_clear_log.clicked.connect(lambda: self.log_view.clear())
         row.addWidget(self.btn_clear_log)
@@ -327,7 +329,7 @@ class MonitorPage(QWidget):
         if err:
             self.table.item(row, 6).setToolTip(err)
         # 「操作」列放移除按钮（紧邻错误列）：清掉不需要再看的已停止/已完成行
-        btn = QPushButton("移除")
+        btn = MotionButton("移除")
         btn.setObjectName("ghost")
         btn.setMinimumWidth(btn.sizeHint().width())
         uid = u["unit_id"]

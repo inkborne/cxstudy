@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
 from .workers import run_async
 
 
+from .anim import MotionButton
+
 class FaceVerifyDialog(QDialog):
     """展示学习通人脸采集二维码，不尝试绕过身份验证。"""
 
@@ -55,10 +57,10 @@ class FaceVerifyDialog(QDialog):
         layout.addWidget(self.status)
 
         row = QHBoxLayout()
-        self.btn_refresh = QPushButton("重新加载")
+        self.btn_refresh = MotionButton("重新加载")
         self.btn_refresh.setObjectName("ghost")
         self.btn_refresh.clicked.connect(self.reload_qr)
-        self.btn_done = QPushButton("我已完成采集")
+        self.btn_done = MotionButton("我已完成采集")
         self.btn_done.setObjectName("primary")
         self.btn_done.clicked.connect(self.accept)
         row.addStretch(1)

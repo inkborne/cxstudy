@@ -34,6 +34,8 @@ from ..workers import run_async
 # 日志级别配色走主题 token（theme.level_color），深浅主题自动适配。
 
 
+from ..anim import MotionButton
+
 class _LogTableModel(QAbstractTableModel):
     """虚拟化日志表；只绘制可见行，不为每一格创建 QWidgetItem。"""
 
@@ -125,10 +127,10 @@ class HistoryPage(QWidget):
         heading.addWidget(title)
         heading.addWidget(subtitle)
         header.addLayout(heading, 1)
-        self.btn_refresh = QPushButton("刷新")
+        self.btn_refresh = MotionButton("刷新")
         self.btn_refresh.setObjectName("ghost")
         self.btn_refresh.clicked.connect(self.reload)
-        self.btn_export = QPushButton("导出 CSV")
+        self.btn_export = MotionButton("导出 CSV")
         self.btn_export.clicked.connect(self.export_csv)
         header.addWidget(self.btn_refresh, 0, Qt.AlignBottom)
         header.addWidget(self.btn_export, 0, Qt.AlignBottom)
@@ -154,7 +156,7 @@ class HistoryPage(QWidget):
         self.search.setPlaceholderText("搜索内容、模块、时间或报文…")
         self.search.setClearButtonEnabled(True)
         self.search.returnPressed.connect(self.reload)
-        self.btn_search = QPushButton("筛选")
+        self.btn_search = MotionButton("筛选")
         self.btn_search.setObjectName("primary")
         self.btn_search.clicked.connect(self.reload)
 

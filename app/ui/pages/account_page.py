@@ -39,6 +39,8 @@ STATE_LABEL = {
 }
 
 
+from ..anim import MotionButton
+
 def seed_profile_cookies(profile, cookies: dict) -> None:
     """把数据库里的 Cookie 灌回浏览器 Profile，保证页面模式与 API 模式身份一致。"""
     store = profile.cookieStore()
@@ -78,15 +80,15 @@ class AccountPage(QWidget):
         bar.addWidget(title)
         bar.addStretch(1)
 
-        self.btn_add = QPushButton("添加账号")
+        self.btn_add = MotionButton("添加账号")
         self.btn_add.setObjectName("primary")
         self.btn_add.clicked.connect(self.add_account)
-        self.btn_verify = QPushButton("校验会话")
+        self.btn_verify = MotionButton("校验会话")
         self.btn_verify.clicked.connect(self.verify_selected)
-        self.btn_sync = QPushButton("同步课程列表")
+        self.btn_sync = MotionButton("同步课程列表")
         self.btn_sync.setToolTip("只刷新课程清单；章节/任务点在「课程」页按需同步")
         self.btn_sync.clicked.connect(self.sync_selected)
-        self.btn_del = QPushButton("删除")
+        self.btn_del = MotionButton("删除")
         self.btn_del.setObjectName("danger")
         self.btn_del.clicked.connect(self.delete_selected)
         for b in (self.btn_add, self.btn_verify, self.btn_sync, self.btn_del):
@@ -150,25 +152,25 @@ class AccountPage(QWidget):
             op_layout.setSpacing(4)
             # 会话失效的账号：行内加「重登」按钮（打开登录框重新登录）
             if state != AccountState.ONLINE.value:
-                btn_relogin = QPushButton("重登")
+                btn_relogin = MotionButton("重登")
                 btn_relogin.setObjectName("primary")
                 btn_relogin.setMinimumWidth(btn_relogin.sizeHint().width())
                 btn_relogin.setToolTip("会话已失效，重新登录该账号")
                 btn_relogin.clicked.connect(
                     lambda _c=False, a=acc["id"]: self._relogin(a))
                 op_layout.addWidget(btn_relogin)
-            btn_select = QPushButton("选择")
+            btn_select = MotionButton("选择")
             btn_select.setObjectName("ghost")
             btn_select.setMinimumWidth(btn_select.sizeHint().width())
             btn_select.clicked.connect(
                 lambda _c=False, a=acc["id"]: self.account_selected.emit(a))
-            btn_edit = QPushButton("编辑备注")
+            btn_edit = MotionButton("编辑备注")
             btn_edit.setObjectName("ghost")
             btn_edit.setMinimumWidth(btn_edit.sizeHint().width())
             btn_edit.clicked.connect(
                 lambda _c=False, a=acc["id"]: self._edit_remark(a))
             # 删除也放行内（与编辑备注一致，别只放顶部），危险操作带确认
-            btn_del = QPushButton("删除")
+            btn_del = MotionButton("删除")
             btn_del.setObjectName("ghost")
             btn_del.setMinimumWidth(btn_del.sizeHint().width())
             btn_del.clicked.connect(

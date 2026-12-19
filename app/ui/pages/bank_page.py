@@ -35,6 +35,8 @@ from ..theme import attach_empty_hint
 from ..workers import run_async
 
 
+from ..anim import MotionButton
+
 class BankPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -63,14 +65,14 @@ class BankPage(QWidget):
         self.count_label.setFixedWidth(280)
         bar.addWidget(self.count_label)
         bar.addStretch(1)
-        self.btn_refresh = QPushButton("刷新题库")
+        self.btn_refresh = MotionButton("刷新题库")
         self.btn_refresh.clicked.connect(self.reload)
         self.btn_refresh.setToolTip("重新读取后台答题时自动写入的本地题库")
-        self.btn_import = QPushButton("导入题库")
+        self.btn_import = MotionButton("导入题库")
         self.btn_import.clicked.connect(self.import_file)
-        self.btn_export = QPushButton("导出题库")
+        self.btn_export = MotionButton("导出题库")
         self.btn_export.clicked.connect(self.export_file)
-        self.btn_clear = QPushButton("清空题库")
+        self.btn_clear = MotionButton("清空题库")
         self.btn_clear.setObjectName("danger")
         self.btn_clear.clicked.connect(self.clear_bank)
         for b in (self.btn_refresh, self.btn_import, self.btn_export, self.btn_clear):
@@ -119,22 +121,13 @@ class BankPage(QWidget):
         al.addWidget(self.api_edit, 1)
         row = QHBoxLayout()
         row.addStretch(1)
-        btn_save = QPushButton("保存接口配置")
+        btn_save = MotionButton("保存接口配置")
         btn_save.setObjectName("primary")
         btn_save.clicked.connect(self.save_searchers)
         row.addWidget(btn_save)
         al.addLayout(row)
         self.tabs.addTab(api_tab, "在线搜题接口")
         root.addWidget(self.tabs, 1)
-        self.tabs.currentChanged.connect(self._animate_tab_switch)
-
-    def _animate_tab_switch(self, _index: int) -> None:
-        try:
-            from ..anim import fade_in_page
-
-            fade_in_page(self.tabs.currentWidget())
-        except Exception:
-            pass
 
     # ---------------------------------------------------------- 渲染
     def reload(self) -> None:

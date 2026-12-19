@@ -54,6 +54,8 @@ from .pages import (
 from .theme import apply_theme, color as theme_color  # noqa: F401  (供 main 复用)
 from .workers import run_async
 
+from .anim import MotionButton
+
 class _AccountDelegate(QStyledItemDelegate):
     """账号项自定义绘制：姓名（大·亮）+ 学号（小·灰）。
 
@@ -237,7 +239,7 @@ class MainWindow(QMainWindow):
         heading.addWidget(label)
         row.addLayout(heading, 1)
 
-        self.btn_new = QPushButton("＋")
+        self.btn_new = MotionButton("＋")
         self.btn_new.setObjectName("addAccount")
         self.btn_new.setFixedSize(36, 36)
         self.btn_new.setToolTip("添加账号")
@@ -255,7 +257,7 @@ class MainWindow(QMainWindow):
         self.account_list.customContextMenuRequested.connect(self._account_context_menu)
         layout.addWidget(self.account_list, 1)
 
-        self.btn_refresh_all = QPushButton("校验全部会话")
+        self.btn_refresh_all = MotionButton("校验全部会话")
         self.btn_refresh_all.setObjectName("ghost")
         layout.addWidget(self.btn_refresh_all)
         return panel
@@ -282,17 +284,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.web_settings_page, "查询系统设置")
         self.tabs.addTab(self.web_admin_page, "后台系统管理")
         self.tabs.tabBar().setExpanding(False)
-        # 切页过渡：新页面淡入（见 anim.fade_in_page）
-        self.tabs.currentChanged.connect(self._animate_tab_switch)
         return self.tabs
-
-    def _animate_tab_switch(self, _index: int) -> None:
-        try:
-            from .anim import fade_in_page
-
-            fade_in_page(self.tabs.currentWidget())
-        except Exception:
-            pass
 
     def profiles(self):
         from ..browser.profile import profile_manager

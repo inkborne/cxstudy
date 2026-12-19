@@ -1,49 +1,68 @@
 # -*- coding: utf-8 -*-
-"""切页过渡动画：淡入一次，结束后撤掉 QGraphicsOpacityEffect（不留离屏合成）。"""
+"""交互过渡动画：MotionButton 悬停高光过渡、QMenu 弹出淡入。"""
 
 from __future__ import annotations
 
 
-def test_fade_in_page_runs_and_cleans_up(qt_app):
+def test_motion_button_glow_animates(qt_app):
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QWidget
 
-    from app.ui.anim import fade_in_page
+    from app.ui.anim import MotionButton
 
-    w = QWidget()
-    w.resize(200, 100)
-    w.show()
+    b = MotionButton("开始刷课")
+    b.resize(120, 36)
+    b.show()
     QTest.qWait(30)
     try:
-        fade_in_page(w, duration=60)
-        assert w.graphicsEffect() is not None
-        assert getattr(w, "_page_fade_anim", None) is not None
-        QTest.qWait(250)
-        assert w.graphicsEffect() is None
-        assert getattr(w, "_page_fade_anim", None) is None
+        b._animate_glow(1.0, duration=50)
+        QTest.qWait(200)
+        assert b._glow > 0.95
+        b._animate_glow(0.0, duration=50)
+        QTest.qWait(200)
+        assert b._glow < 0.05
     finally:
-        w.close()
+        b.close()
 
 
-def test_fade_in_page_skips_hidden_widget(qt_app):
-    from PySide6.QtWidgets import QWidget
+def test_menu_animation_installed_once(qt_app):
+    from app.ui.anim import install_menu_animation
 
-    from app.ui.anim import fade_in_page
+    install_menu_animation(qt_app)
+    first = getattr(qt_app, "_menu_fade_filter", None)
+    assert first is not None
+    install_menu_animation(qt_app)
+    assert getattr(qt_app, "_menu_fade_filter", None) is first
 
-    w = QWidget()          # 未 show
-    fade_in_page(w)
-    assert w.graphicsEffect() is None
+
+def test_menu_show_starts_fade(qt_app):
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QMenu
+
+    from app.ui.anim import install_menu_animation
+
+    install_menu_animation(qt_app)
+    menu = QMenu()
+    menu.addAction("同步选中课程")
+    menu.popup(qt_app.primaryScreen().availableGeometry().center())
+    QTest.qWait(300)
+    try:
+        assert getattr(menu, "_menu_fade_anim", None) is not None
+        assert menu.windowOpacity() > 0.9
+    finally:
+        menu.close()
 
 
-def test_tab_widgets_wire_transition():
-    import inspect
+def test_buttons_use_motion_button():
+    """全站按钮都是 MotionButton（QPushButton 子类），不再直接 new QPushButton。"""
+    import ast
+    from pathlib import Path
 
-    from app.ui import add_account_dialog, main_window
-    from app.ui.pages import bank_page
-
-    for mod, cls in ((main_window, main_window.MainWindow),
-                     (bank_page, bank_page.BankPage),
-                     (add_account_dialog, add_account_dialog.AddAccountDialog)):
-        src = inspect.getsource(cls)
-        assert "fade_in_page" in src, cls
-        assert "currentChanged.connect" in src, cls
+    root = Path(__file__).resolve().parent.parent / "app" / "ui"
+    offenders = []
+    for p in root.rglob("*.py"):
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                if node.func.id == "QPushButton":
+                    offenders.append(f"{p.name}:{node.lineno}")
+    assert offenders == []

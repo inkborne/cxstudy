@@ -1,63 +1,123 @@
 # -*- coding: utf-8 -*-
-"""切页过渡动画：新页面淡入（QGraphicsOpacityEffect + QPropertyAnimation）。
+"""交互微过渡动画：按钮悬停/按下、右键菜单（QMenu）弹出。
 
-用法：QTabWidget.currentChanged 里调 ``fade_in_page(tabs.currentWidget())``。
-动画结束立刻撤掉 effect —— 不长期挂着 QGraphicsEffect，避免后续绘制走离屏合成
-（滚动/大量行时会变慢或发虚）。
+- ``MotionButton``：QPushButton 子类。鼠标进入 / 离开时用 ``QVariantAnimation`` 在
+  QSS 样式之上叠一层可动画的高光（paintEvent 里在 super().paintEvent 之后画），
+  取代 QSS ``:hover`` 的瞬间跳变。
+- ``install_menu_animation(app)``：给所有 ``QMenu``（右键菜单、「更多 ▾」下拉）弹出
+  加一个 120ms 的淡入（``windowOpacity`` 0→1）。
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation
-from PySide6.QtWidgets import QGraphicsOpacityEffect, QWidget
+from PySide6.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QObject,
+    QPropertyAnimation,
+    QRectF,
+    QVariantAnimation,
+    Qt,
+)
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import QMenu, QPushButton
 
-DURATION_MS = 180
+HOVER_MS = 140
+MENU_MS = 120
+# 高光强度（叠在 QSS 已绘制的按钮上）：深色主题用白，浅色主题用黑，避免白上叠白看不见
+_GLOW_DARK = (255, 255, 255, 0.10)
+_GLOW_LIGHT = (0, 0, 0, 0.06)
 
 
-def fade_in_page(widget, duration: int = DURATION_MS) -> None:
-    """给刚切换出来的页面做一次 0→1 的淡入。窗口不可见/控件为空时直接跳过。"""
-    if widget is None:
-        return
+def _glow_color() -> QColor:
     try:
-        if not widget.isVisible():
-            return
+        from . import theme as _t
+
+        r, g, b, a = _GLOW_LIGHT if _t.current_theme() == "light" else _GLOW_DARK
     except Exception:
-        return
-    # 页面里有 WebEngine 这类原生子窗口时不做图形特效透明（离屏合成会黑屏/闪）
-    try:
-        for ch in widget.findChildren(QWidget):
-            if "WebEngine" in type(ch).__name__:
-                return
-    except Exception:
-        pass
-    old = getattr(widget, "_page_fade_anim", None)
-    if old is not None:
+        r, g, b, a = _GLOW_DARK
+    c = QColor(r, g, b)
+    c.setAlphaF(a)
+    return c
+
+
+class MotionButton(QPushButton):
+    """QPushButton + 悬停过渡（高光淡入淡出）。接口与 QPushButton 完全一致。"""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._glow = 0.0
+        self._glow_anim: QVariantAnimation | None = None
+
+    def _animate_glow(self, target: float, duration: int = HOVER_MS) -> None:
+        old = self._glow_anim
+        if old is not None:
+            try:
+                old.stop()
+                old.deleteLater()
+            except Exception:
+                pass
+        anim = QVariantAnimation(self)
+        anim.setDuration(duration)
+        anim.setStartValue(float(self._glow))
+        anim.setEndValue(float(target))
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.valueChanged.connect(self._on_glow)
+        self._glow_anim = anim
+        anim.start()
+
+    def _on_glow(self, value) -> None:
         try:
-            old.stop()
+            self._glow = float(value)
+        except Exception:
+            self._glow = 0.0
+        self.update()
+
+    def enterEvent(self, event):  # noqa: N802
+        self._animate_glow(1.0)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):  # noqa: N802
+        self._animate_glow(0.0)
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):  # noqa: N802
+        super().paintEvent(event)
+        g = getattr(self, "_glow", 0.0)
+        if g > 0.002 and self.isEnabled():
+            col = _glow_color()
+            col.setAlphaF(col.alphaF() * min(1.0, g))
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing, True)
+            p.setPen(Qt.NoPen)
+            p.setBrush(col)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0), 8.0, 8.0)
+            p.end()
+
+
+class _MenuFade(QObject):
+    """应用级事件过滤器：QMenu 每次 Show 时把 windowOpacity 从 0 动画到 1。"""
+
+    def eventFilter(self, obj, event):  # noqa: N802
+        try:
+            if event.type() == QEvent.Show and isinstance(obj, QMenu):
+                obj.setWindowOpacity(0.0)
+                anim = QPropertyAnimation(obj, b"windowOpacity", obj)
+                anim.setDuration(MENU_MS)
+                anim.setStartValue(0.0)
+                anim.setEndValue(1.0)
+                anim.setEasingCurve(QEasingCurve.OutCubic)
+                anim.start()
+                obj._menu_fade_anim = anim
         except Exception:
             pass
-        widget._page_fade_anim = None
+        return False
 
-    effect = QGraphicsOpacityEffect(widget)
-    effect.setOpacity(0.0)
-    widget.setGraphicsEffect(effect)
 
-    anim = QPropertyAnimation(effect, b"opacity", widget)
-    anim.setDuration(duration)
-    anim.setStartValue(0.0)
-    anim.setEndValue(1.0)
-    anim.setEasingCurve(QEasingCurve.OutCubic)
-
-    def _finish() -> None:
-        # 动画结束后撤掉 effect，恢复普通绘制
-        if getattr(widget, "_page_fade_anim", None) is not anim:
-            return
-        widget._page_fade_anim = None
-        try:
-            widget.setGraphicsEffect(None)
-        except Exception:
-            pass
-
-    anim.finished.connect(_finish)
-    widget._page_fade_anim = anim
-    anim.start()
+def install_menu_animation(app) -> None:
+    """给 app 装菜单淡入（幂等，可重复调用）。"""
+    if getattr(app, "_menu_fade_filter", None) is not None:
+        return
+    filt = _MenuFade(app)
+    app.installEventFilter(filt)
+    app._menu_fade_filter = filt

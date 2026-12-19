@@ -24,6 +24,8 @@ DISCLAIMER_CONFIG_KEY = "legal.disclaimer_version"
 DISCLAIMER_VERSION = "2026-12-06-v1"
 
 
+from .anim import MotionButton
+
 def disclaimer_path():
     return paths.resource("DISCLAIMER.md")
 
@@ -72,7 +74,7 @@ class DisclaimerDialog(QDialog):
         layout.addWidget(self.accept_check)
 
         row = QHBoxLayout()
-        open_full = QPushButton("打开完整声明文件")
+        open_full = MotionButton("打开完整声明文件")
         open_full.setObjectName("ghost")
         open_full.clicked.connect(self._open_full)
         row.addWidget(open_full)

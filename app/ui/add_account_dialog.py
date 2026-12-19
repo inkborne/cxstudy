@@ -35,6 +35,8 @@ from ..browser.login_dialog import LoginDialog
 from .workers import run_async
 
 
+from .anim import MotionButton
+
 class AddAccountDialog(QDialog):
     account_added = Signal(int)
 
@@ -51,14 +53,6 @@ class AddAccountDialog(QDialog):
         if default_tab:
             self.tabs.setCurrentIndex(default_tab)
 
-    def _animate_tab_switch(self, _index: int) -> None:
-        try:
-            from .anim import fade_in_page
-
-            fade_in_page(self.tabs.currentWidget())
-        except Exception:
-            pass
-
     # ---------------------------------------------------------- 布局
     def _build(self) -> None:
         root = QVBoxLayout(self)
@@ -69,7 +63,6 @@ class AddAccountDialog(QDialog):
         self.tabs.addTab(self._build_password_tab(), "账号密码登录")
         self.tabs.addTab(self._build_browser_tab(), "内置浏览器（扫码/滑块）")
         root.addWidget(self.tabs, 1)
-        self.tabs.currentChanged.connect(self._animate_tab_switch)
 
         self.status = QLabel("")
         self.status.setStyleSheet(f"color:{theme_color('textSecondary')};")
@@ -84,7 +77,7 @@ class AddAccountDialog(QDialog):
 
         row = QHBoxLayout()
         row.addStretch(1)
-        self.btn_cancel = QPushButton("取消")
+        self.btn_cancel = MotionButton("取消")
         self.btn_cancel.clicked.connect(self.reject)
         row.addWidget(self.btn_cancel)
         root.addLayout(row)
@@ -125,7 +118,7 @@ class AddAccountDialog(QDialog):
 
         row = QHBoxLayout()
         row.addStretch(1)
-        self.btn_login = QPushButton("登录")
+        self.btn_login = MotionButton("登录")
         self.btn_login.setObjectName("primary")
         self.btn_login.setMinimumWidth(110)
         self.btn_login.clicked.connect(self._do_password_login)
@@ -151,7 +144,7 @@ class AddAccountDialog(QDialog):
         info.setStyleSheet(f"color:{theme_color('textSecondary')};")
         layout.addWidget(info)
 
-        self.btn_browser = QPushButton("打开内置浏览器登录")
+        self.btn_browser = MotionButton("打开内置浏览器登录")
         self.btn_browser.clicked.connect(self._open_browser)
         layout.addWidget(self.btn_browser)
         layout.addStretch(1)

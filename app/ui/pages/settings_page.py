@@ -31,6 +31,8 @@ from ...core.bus import emit_log
 from ...core.repo import ConfigRepo
 
 
+from ..anim import MotionButton
+
 class SettingsPage(QWidget):
     #: 配置保存成功后发出；主窗口据此重启用停保活定时器等。
     saved = Signal()
@@ -61,15 +63,15 @@ class SettingsPage(QWidget):
         heading.addWidget(subtitle)
         header.addLayout(heading, 1)
 
-        self.btn_reload = QPushButton("恢复已保存")
+        self.btn_reload = MotionButton("恢复已保存")
         self.btn_reload.setObjectName("ghost")
         self.btn_reload.clicked.connect(self.load)
-        self.btn_tray = QPushButton("托盘显示设置")
+        self.btn_tray = MotionButton("托盘显示设置")
         self.btn_tray.setObjectName("ghost")
         self.btn_tray.setToolTip("打开 Windows 任务栏设置，将 CxStudy 图标设为始终显示")
         self.btn_tray.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl("ms-settings:taskbar")))
-        self.btn_save = QPushButton("保存配置")
+        self.btn_save = MotionButton("保存配置")
         self.btn_save.setObjectName("primary")
         self.btn_save.clicked.connect(self.save)
         header.addWidget(self.btn_reload, 0, Qt.AlignBottom)
@@ -257,10 +259,10 @@ class SettingsPage(QWidget):
         self.daxue_status = QLabel("未登录")
         self.daxue_status.setObjectName("infoBanner")
         self.daxue_status.setWordWrap(True)
-        self.btn_daxue_login = QPushButton("内置扫码登录")
+        self.btn_daxue_login = MotionButton("内置扫码登录")
         self.btn_daxue_login.setObjectName("primary")
         self.btn_daxue_login.clicked.connect(self._daxue_login)
-        self.btn_daxue_logout = QPushButton("退出登录")
+        self.btn_daxue_logout = MotionButton("退出登录")
         self.btn_daxue_logout.setObjectName("ghost")
         self.btn_daxue_logout.clicked.connect(self._daxue_logout)
         self.use_daxue.toggled.connect(self._refresh_daxue_status)
