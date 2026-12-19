@@ -300,13 +300,7 @@ class SettingsPage(QWidget):
         self._add_setting(
             appearance_body, "界面主题",
             "深色：低眩光，适合长时间刷课；浅色：接近 macOS 桌面风格。",
-            self._theme_combo(),
-        )
-        self._add_setting(
-            appearance_body, "液态玻璃（动态磨砂）",
-            "Windows 11 系统 Acrylic 毛玻璃：背后内容实时模糊，面板半透明。"
-            "默认关闭，关闭时是纯色主题。",
-            self._check("ui.glass", "开启"), last=True,
+            self._theme_combo(), last=True,
         )
         grid.addWidget(appearance, 0, 0, 1, 2)
         grid.addWidget(runtime, 1, 0)
@@ -485,24 +479,6 @@ class SettingsPage(QWidget):
                          "至少需要保留一个答题来源，本次关闭操作已撤销")
                 return
         ConfigRepo.set(key, "1" if checked else "0")
-        if key == "ui.glass":
-            self._apply_glass_choice()
-
-    def _apply_glass_choice(self) -> None:
-        """液态玻璃开关：写库后重新 apply_theme（它会读 ui.glass）→ 立即生效。"""
-        try:
-            from PySide6.QtWidgets import QApplication
-
-            from ..theme import apply_theme
-
-            app = QApplication.instance()
-            if app is not None:
-                name = apply_theme(app)
-                on = str(ConfigRepo.get("ui.glass", "0")).strip() == "1"
-                emit_log("INFO", "ui",
-                         f"液态玻璃：{'开启' if on else '关闭'}（主题 {name}）")
-        except Exception as exc:
-            emit_log("WARN", "ui", f"液态玻璃切换失败：{str(exc)[:80]}")
 
     def _line(self, key: str, value: str = "") -> QLineEdit:
         widget = QLineEdit(value)
