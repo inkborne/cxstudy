@@ -1,8 +1,87 @@
 # 更新日志 / 修复说明
 
-> 本文件记录本项目历次实质性修复。最近一次为 **2026-12-18**：全选刷课被「0 任务点」课程
-> 误判为「未同步」整批拦下 → 分类判定（真未同步 vs 已同步无内容），0 任务点课程自动跳过（0.0.180）；
-> 0.0.181 再补：有任务点但服务端汇总为 0/0 的课程也算「有任务」，不再被拦；弹窗/日志列出课程名。
+> 本文件记录本项目历次实质性修复。最近一次为 **2026-12-19**：UI 重设计 —— 语义 token 系统 +
+> 深/浅双主题；实机点击测试发现「全选」三态点击失效（int 与枚举比较恒 False）并修复（0.0.183）。
+
+---
+
+## 2026-12-19（续）— 实机点击测试：修「全选点不上」+ 浅色对比度（0.0.183）
+
+用桌面自动化在真实窗口里点了一遍（切 8 个页签 / 切主题 / 切账号 / 点全选 / 点开始刷课 / 开关菜单），
+发现并修掉：
+
+### ① 「全选」复选框点不上（真 bug，0.0.168 引入）
+
+- 现象：列表里有勾选的课，「全选」是半选（—）；点一下 → 全部变未勾选；再点 → 还是未勾选，**永远选不上**。
+- 根因：PySide6 6.12 的 `QCheckBox.stateChanged` 传进来的是 **int**（0/1/2），
+  而 `Qt.Checked` 是 `CheckState` 枚举，`int == enum` **恒为 False** → 旧代码
+  `checked = state == Qt.Checked` 永远不成立，任何点击都走「取消全部」。
+- 修复：`_toggle_all` 先取 `.value` 再 `int(value) != 0`（0=Unchecked 才取消；
+  三态点击顺序 Unchecked→PartiallyChecked→Checked）。
+- 新增 `tests/test_select_all_tristate.py`（3 项，含枚举入参兼容）。
+
+### ② 浅色主题下几处固定色对比度差（`Qt.green/Qt.yellow/Qt.red/Qt.gray`）
+
+- 账号管理：状态「正常/需登录」用 `Qt.green/Qt.yellow` → 走 `status_color()`；
+- 后台系统管理：角色/状态/锁定 用 `Qt.yellow/green/red` → 走 `theme.color("warning"/"success"/"danger")`；
+- 课程树章节子项：`Qt.gray` → `theme.color("textTertiary")`；
+- 全项目已无 `Qt.<固定色>` 与硬编码 `#xxxxxx`（仅 theme/tokens 两处定义色值）。
+
+### ③ 切主题后已渲染表格/树的颜色不跟随
+
+`setForeground` 是渲染时的 QColor 快照；`_apply_theme_choice` 在 `apply_theme` 后
+遍历 `app.allWidgets()` 调各页 `reload()/refresh()` 重渲染，颜色立刻对齐新主题。
+
+### 验证
+
+- 实机：主题 深→浅→深 双向切换生效；切账号（赵明雪↔韩宇桐）课程数 30↔25 刷新正确；
+  0 任务点课程显示「无任务点」；点「开始刷课」未勾选时弹「至少勾选一门课程」；
+- 全量 **326 项测试通过**；双主题截图重生成（docs/screenshots + light/）。
+
+---
+
+## 2026-12-19 — UI 重设计：语义 token + 深/浅双主题（0.0.182）
+
+设计语言参考 Apple HIG（Clarity / Deference / Depth）整理，只借用「设计规范」
+（4pt 栅格、语义化色板、克制的强调色、留白优先于边框），不照搬其 Web 实现
+（Qt QSS 不支持 backdrop-filter，SF Pro 字体授权也有限制）。
+
+### 新增 `app/ui/tokens.py`
+
+- **深/浅两套语义色**：`bg / chrome / surface / surfaceAlt / border / text /
+  textSecondary / textTertiary / accent / accentSoft / success / warning / danger /
+  fieldBg / track / selectionBg / scroll` 等 —— 页面只引用「角色」不写色值；
+- **尺度**：`SPACE`（4pt 栅格 4/8/12/16/24/32）、`RADIUS`、`TYPE`（11/12/13/15/20/26）、
+  `MOTION`（120/200/300ms + 缓动）；
+- 状态/日志级别 → 语义色映射（`STATUS_ROLE` / `LEVEL_ROLE`）。
+
+### 重写 `app/ui/theme.py`
+
+- QSS 由 token 生成（`string.Template` 填 `$占位`），`build_qss("dark"|"light")`；
+  新增 `color() / status_color() / level_color() / current_theme() / normalize_theme()`；
+- `apply_theme(app, theme=None)`：`theme` 缺省时读配置 `ui.theme`（默认 dark）；
+- 浅色主题：白底 + `#007AFF` 强调，`已完成` 绿色 / 警告琥珀 / 错误红均为深浅各一套对比度安全值；
+- 深色主题：仍是低眩光工作台，强调色统一为系统蓝 `#0A84FF`。
+
+### 新增「配置 → 外观 → 界面主题」
+
+- 下拉可选 **深色（默认）** / **浅色**；选中立即 `apply_theme` 并写库 `ui.theme`；
+- `DEFAULT_CONFIG` 新增 `ui.theme = "dark"`。
+
+### 去硬编码色值（随主题自动适配）
+
+- `course_page`：`STATUS_COLOR` 字典 → `theme.status_color()`；
+- `history_page`：`LEVEL_COLOR` → `theme.level_color()`；
+- `monitor_page`：`LOG_COLOR` 与日志富文本里写死的 `#5c6572 / #7f8ca0 / #4ec98b` → token；
+- `main_window`：账号列表 delegate 的姓名/学号/需重登颜色 → token；
+- `add_account_dialog`：三处内联 `setStyleSheet("color:#…")` → `theme.color()`。
+
+### 截图 / 测试
+
+- `docs/screenshots/*.png` 用双主题截图流程重新生成；新增 `docs/screenshots/light/`；
+  README 增加浅色主题预览；`tools/smoke_gui.py` 支持第 2 参数指定主题；
+- 新增 `tests/test_ui_theme_tokens.py`（8 项）：token 完整性、深浅对比方向、QSS 占位全部解析、
+  切换后取色跟随、配置读取、设置页接线；全量 **323 项通过**。
 
 ---
 

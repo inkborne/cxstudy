@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
+from .theme import color as theme_color
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -62,7 +63,7 @@ class AddAccountDialog(QDialog):
         root.addWidget(self.tabs, 1)
 
         self.status = QLabel("")
-        self.status.setStyleSheet("color:#8b93a1;")
+        self.status.setStyleSheet(f"color:{theme_color('textSecondary')};")
         self.status.setWordWrap(True)
         root.addWidget(self.status)
 
@@ -108,7 +109,7 @@ class AddAccountDialog(QDialog):
 
         hint = QLabel("使用学习通官方 passport 接口登录，Cookie 加密存本地。"
                       "若提示需要安全验证，请改用内置浏览器完成。")
-        hint.setStyleSheet("color:#7d8592;")
+        hint.setStyleSheet(f"color:{theme_color('textSecondary')};")
         hint.setWordWrap(True)
         layout.addWidget(hint)
         layout.addStretch(1)
@@ -138,7 +139,7 @@ class AddAccountDialog(QDialog):
             "你在里面正常登录，程序自动抓取 Cookie 并入库。"
         )
         info.setWordWrap(True)
-        info.setStyleSheet("color:#9aa3b0;")
+        info.setStyleSheet(f"color:{theme_color('textSecondary')};")
         layout.addWidget(info)
 
         self.btn_browser = QPushButton("打开内置浏览器登录")

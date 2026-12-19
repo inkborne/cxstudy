@@ -2,7 +2,7 @@
 
 <div align="center">
 
-<a href="https://github.com/inkborne/cxstudy/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/inkborne/cxstudy?display_name=tag&label=release&style=flat-square&cache=181"></a>
+<a href="https://github.com/inkborne/cxstudy/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/inkborne/cxstudy?display_name=tag&label=release&style=flat-square&cache=183"></a>
 <a href="https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml"><img alt="Windows CI" src="https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml/badge.svg?branch=main"></a>
 <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/inkborne/cxstudy?style=flat-square&color=16A34A"></a>
 <br>
@@ -56,6 +56,13 @@ requests · cryptography · stdlib http.server（无额外依赖）
 [NOTICE](NOTICE) 和 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ![CxStudy 课程与主界面](docs/screenshots/gui_0_course.png)
+
+> 界面支持**深色 / 浅色双主题**（配置 → 外观 → 界面主题，选中即生效并记住）；
+> 两套主题共用同一份语义 token（`app/ui/tokens.py`），配色、间距、圆角、字号统一由 token 生成。
+
+浅色主题：
+
+![浅色主题 · 课程页](docs/screenshots/light/gui_0_course.png)
 
 ---
 

@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 
 from ...core.bus import EV_ACCOUNT, EV_LOG, EV_QUEUE, EV_RUN, EV_TASK, bus
 from ...core.repo import AccountRepo, CourseRepo
-from ..theme import attach_empty_hint
+from ..theme import attach_empty_hint, color, level_color
 from ...scheduler.task import UnitState
 
 UNIT_LABEL = {
@@ -42,7 +42,7 @@ UNIT_LABEL = {
     UnitState.CANCELLED: "已取消",
 }
 
-LOG_COLOR = {"INFO": "#9aa3b0", "WARN": "#d8a657", "ERROR": "#e2685f", "DEBUG": "#5c6572"}
+# 日志级别配色走主题 token（theme.level_color），深浅主题自动适配。
 
 
 def _duration_text(value) -> str:
@@ -438,7 +438,7 @@ class MonitorPage(QWidget):
 
     def _append_log_html(self, payload: dict) -> None:
         level = payload.get("level", "INFO")
-        color = LOG_COLOR.get(level, "#9aa3b0")
+        lvl_color = level_color(level)
         ts = time.strftime("%H:%M:%S")
         module = payload.get("module", "")
         message = str(payload.get("message", ""))
@@ -449,9 +449,9 @@ class MonitorPage(QWidget):
         # HTML 转义：message 含 <& 等字符会破坏富文本渲染（脚本注入到日志视图）
         esc = html.escape
         self.log_view.append(
-            f'<span style="color:#5c6572">{ts}</span> '
-            f'<span style="color:{color}">[{esc(str(level))}]</span> '
-            f'<span style="color:#7f8ca0">{esc(str(module))}</span> '
+            f'<span style="color:{color("textTertiary")}">{ts}</span> '
+            f'<span style="color:{lvl_color}">[{esc(str(level))}]</span> '
+            f'<span style="color:{color("textSecondary")}">{esc(str(module))}</span> '
             f"{esc(prefix)}{esc(message)}"
         )
         # 限制行数，长时间跑不掉帧
@@ -527,4 +527,4 @@ class MonitorPage(QWidget):
 
     def _on_run(self, payload: dict) -> None:
         if payload.get("all_done"):
-            self.log_view.append('<span style="color:#4ec98b">== 全部任务已结束 ==</span>')
+            self.log_view.append(f'<span style="color:{color("success")}">== 全部任务已结束 ==</span>')

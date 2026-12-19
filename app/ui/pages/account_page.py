@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtNetwork import QNetworkCookie
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -26,7 +27,7 @@ from ...core.repo import AccountRepo, CourseRepo
 from ...engines.account import AccountSession, account_manager
 from ...engines.course import CourseSync
 from ..add_account_dialog import AddAccountDialog
-from ..theme import attach_empty_hint
+from ..theme import attach_empty_hint, status_color
 from ..workers import run_async
 
 STATE_LABEL = {
@@ -138,7 +139,7 @@ class AccountPage(QWidget):
                 # 否则 refresh() 重建表格的瞬间点行会取到别的账号
                 item.setData(Qt.UserRole, int(acc["id"]))
                 if col == 2:
-                    item.setForeground(Qt.green if state == AccountState.ONLINE.value else Qt.yellow)
+                    item.setForeground(QColor(status_color("done") if state == AccountState.ONLINE.value else status_color("skipped")))
                 # 备注/最后登录在固定宽度列里会截断，挂 tooltip 悬停看全文
                 if col in (0, 4):
                     item.setToolTip(str(text))

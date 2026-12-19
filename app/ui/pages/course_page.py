@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..theme import attach_empty_hint
+from ..theme import attach_empty_hint, color as theme_color, status_color
 
 from ...constants import TASK_TYPE_LABEL, TaskType
 from ...core.bus import EV_PROGRESS, EV_SYNC, EV_TASK, bus, emit_log
@@ -37,8 +37,7 @@ from ..workers import run_async
 
 STATUS_LABEL = {"pending": "待完成", "running": "进行中", "done": "已完成",
                 "failed": "失败", "skipped": "跳过"}
-STATUS_COLOR = {"done": "#4ec98b", "running": "#5b9cf8", "failed": "#e2685f",
-                "pending": "#9aa3b0", "skipped": "#c8a24a"}
+# 状态配色走主题 token（theme.status_color），深浅主题自动适配，不再写死色值。
 
 #: 顶部标题的固定宽度。标题内容是动态文本（课程统计 / 同步进度），
 #: 若随文本伸缩，布局最小宽度会跟着文本长度变化，把整个窗口宽度
@@ -366,7 +365,7 @@ class CoursePage(QWidget):
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
             item.setCheckState(0, Qt.Checked if course.get("enabled") else Qt.Unchecked)
             if empty_course:
-                item.setForeground(3, QColor("#c8a24a"))
+                item.setForeground(3, QColor(status_color("skipped")))
             self.tree.addTopLevelItem(item)
             # 章节子节点
             for ch in chapters:
@@ -374,7 +373,7 @@ class CoursePage(QWidget):
                     ch["chapter_name"], "章节",
                     f"{ch['done']}/{ch['total']}（{ch['percent']:.0f}%）", "",
                 ])
-                child.setForeground(0, Qt.gray)
+                child.setForeground(0, QColor(theme_color("textTertiary")))
                 item.addChild(child)
         self.tree.blockSignals(False)
         self._restore_tree_state(saved_expand, saved_scroll)
@@ -424,7 +423,16 @@ class CoursePage(QWidget):
             vbar.setValue(scroll)
 
     def _toggle_all(self, state: int) -> None:
-        checked = state == Qt.Checked
+        # PySide6 6.12 实测：stateChanged 传进来的是 **int**（0/1/2），而 Qt.Checked 是
+        # CheckState 枚举 —— `int == enum` 恒为 False，旧代码 `state == Qt.Checked`
+        # 永远不成立 → 点「全选」只会把全部取消（选不上）。
+        # 三态点击顺序：Unchecked(0) → PartiallyChecked(1) → Checked(2) → Unchecked(0)。
+        # 只要不是 0 就视为「要全选」；全选状态再点一下（→0）才取消。
+        value = getattr(state, "value", state)
+        try:
+            checked = int(value) != 0
+        except (TypeError, ValueError):
+            checked = bool(state)
         self.tree.blockSignals(True)
         for i in range(self.tree.topLevelItemCount()):
             item = self.tree.topLevelItem(i)
@@ -475,8 +483,7 @@ class CoursePage(QWidget):
                 # 行内记 task_id：EV_TASK 按 id 精确匹配，同名任务不错行
                 it.setData(Qt.UserRole, t.get("id"))
                 if col == 3:
-                    color = STATUS_COLOR.get(t["status"], "#9aa3b0")
-                    it.setForeground(QColor(color))
+                    it.setForeground(QColor(status_color(t["status"])))
                 # 章节/任务点/说明在固定列里会截断，挂 tooltip 悬停看全文
                 if col in (0, 2, 4):
                     it.setToolTip(str(text))
@@ -679,5 +686,5 @@ class CoursePage(QWidget):
             status = self.detail.item(row, 3)
             if status:
                 status.setText(STATUS_LABEL.get(state, state))
-                status.setForeground(QColor(STATUS_COLOR.get(state, "#9aa3b0")))
+                status.setForeground(QColor(status_color(state)))
 

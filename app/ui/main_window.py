@@ -51,7 +51,7 @@ from .pages import (
     WebAdminPage,
     WebSettingsPage,
 )
-from .theme import apply_theme  # noqa: F401  (供 main 复用)
+from .theme import apply_theme, color as theme_color  # noqa: F401  (供 main 复用)
 from .workers import run_async
 
 class _AccountDelegate(QStyledItemDelegate):
@@ -70,18 +70,18 @@ class _AccountDelegate(QStyledItemDelegate):
         painter.save()
         # 姓名
         painter.setFont(QFont("Microsoft YaHei", 15))
-        painter.setPen(QColor("#e5edf7"))
+        painter.setPen(QColor(theme_color("text")))
         painter.drawText(rect.adjusted(12, 2, -12, -22),
                          Qt.AlignLeft | Qt.AlignVCenter, name)
         # 学号
         painter.setFont(QFont("Microsoft YaHei", 10))
-        painter.setPen(QColor("#8a97a5"))
+        painter.setPen(QColor(theme_color("textSecondary")))
         painter.drawText(rect.adjusted(12, 22, -12, -2),
                          Qt.AlignLeft | Qt.AlignVCenter, xh)
         # 会话失效的账号在右侧标「需重登」，一眼看出哪些没校验通过
         if bool(index.data(Qt.UserRole + 3)):
             painter.setFont(QFont("Microsoft YaHei", 9))
-            painter.setPen(QColor("#e06c75"))
+            painter.setPen(QColor(theme_color("danger")))
             painter.drawText(rect.adjusted(0, 2, -12, -22),
                              Qt.AlignRight | Qt.AlignVCenter, "需重登")
         painter.restore()

@@ -1,229 +1,249 @@
 # -*- coding: utf-8 -*-
-"""界面主题：低眩光深色工作台，突出层级与当前操作。"""
+"""界面主题：统一由 ``tokens.py`` 的语义 token 生成 QSS（深色 / 浅色双主题）。
+
+设计语言参考 Apple HIG 三原则（Clarity / Deference / Depth）：
+- 层级靠「留白 + 明暗」而不是满屏边框；
+- 语义色（表面 / 文字三级 / 边框 / 强调 / 状态），不再散落硬编码色值；
+- 4pt 栅格、统一圆角与字号阶梯；深/浅两套 token 自动适配。
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
+from string import Template
 
 from PySide6.QtGui import QFont, QFontDatabase
 
-QSS = """
+from .tokens import (DEFAULT_THEME, LEVEL_ROLE, PALETTES, STATUS_ROLE, THEMES,
+                     tokens_for)
+
+# 当前主题（apply_theme 时更新；页面里取色用 theme.color()/status_color()）
+_CURRENT = DEFAULT_THEME
+
+# ------------------------------------------------------------------ QSS 模板
+# 占位符 $xxx 由 tokens.py 的语义 token 填入（string.Template，避免 QSS 花括号转义）。
+_QSS_TEMPLATE = r"""
 * {
-    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+    font-family: "Microsoft YaHei UI", "Segoe UI Variable Text", "Segoe UI", sans-serif;
     font-size: 13px;
     outline: none;
 }
-QMainWindow, QDialog { background: #0f141b; }
-QWidget { color: #dce5f0; }
+QMainWindow, QDialog { background: $bg; }
+QWidget { color: $text; }
 
 QToolTip {
-    background: #202b38; color: #e8eef7; border: 1px solid #3a4b60;
-    border-radius: 6px; padding: 6px 8px;
+    background: $surface; color: $text; border: 1px solid $borderStrong;
+    border-radius: 6px; padding: 6px 9px; font-size: 12px;
 }
 
+/* ------------------------------------------------ 顶栏 */
 QFrame#header {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                                stop:0 #141c27, stop:0.55 #111923, stop:1 #0f151d);
+    background: $chrome;
     border: none;
-    border-bottom: 1px solid #263342;
+    border-bottom: 1px solid $divider;
 }
 QLabel#brandMark {
-    background: #5b8cff;
-    color: white;
+    background: $markBg;
+    color: $markText;
     border-radius: 10px;
     font-size: 16px;
     font-weight: 700;
     padding: 8px 11px;
 }
-QLabel#headerTitle { font-size: 19px; font-weight: 700; color: #f4f8ff; }
-QLabel#headerSub { color: #8291a5; font-size: 12px; }
+QLabel#headerTitle { font-size: 19px; font-weight: 700; color: $text; }
+QLabel#headerSub { color: $textSecondary; font-size: 12px; }
 QLabel#headerVersion {
-    background: #1d2a39;
-    color: #8fb1ff;
-    border: 1px solid #2e435b;
+    background: $accentSoft;
+    color: $accent;
+    border: 1px solid $accentBorder;
     border-radius: 8px;
-    padding: 4px 8px;
+    padding: 4px 9px;
     font-size: 11px;
     font-weight: 600;
 }
 QFrame#progressCard {
-    background: #17212d;
-    border: 1px solid #2a394a;
-    border-radius: 10px;
+    background: $surface;
+    border: 1px solid $border;
+    border-radius: 12px;
 }
-QLabel#progressLabel { color: #8d9bad; font-size: 11px; }
-QLabel#progressValue { color: #eaf1fb; font-weight: 700; font-size: 18px; }
+QLabel#progressLabel { color: $textSecondary; font-size: 11px; }
+QLabel#progressValue { color: $text; font-weight: 700; font-size: 18px; }
 
+/* ------------------------------------------------ 侧栏 */
 QFrame#sidePanel {
-    background: #121922;
+    background: $chrome;
     border: none;
-    border-right: 1px solid #253240;
+    border-right: 1px solid $divider;
 }
 QLabel#sideEyebrow {
-    color: #617187;
+    color: $textTertiary;
     font-size: 10px;
     font-weight: 700;
+    letter-spacing: 1px;
 }
-QLabel#sideTitle { color: #e2eaf4; font-size: 15px; font-weight: 700; }
-QLabel#sideHint { color: #8b98ab; font-size: 11px; }
+QLabel#sideTitle { color: $text; font-size: 15px; font-weight: 700; }
+QLabel#sideHint { color: $textTertiary; font-size: 11px; }
 QPushButton#addAccount {
-    background: #23344a;
-    border: 1px solid #334c68;
-    border-radius: 8px;
-    color: #b8ccff;
+    background: $accentSoft;
+    border: 1px solid $accentBorder;
+    border-radius: 9px;
+    color: $accent;
     font-size: 18px;
     font-weight: 500;
 }
-QPushButton#addAccount:hover { background: #2a405c; border-color: #4b6f95; }
+QPushButton#addAccount:hover { background: $accent; border-color: $accent; color: $accentText; }
 
-QListWidget#accountList {
-    background: transparent;
-    border: none;
-    padding: 4px;
-}
+QListWidget#accountList { background: transparent; border: none; outline: none; }
 QListWidget#accountList::item {
-    background: transparent;
+    border-radius: 10px;
     border: 1px solid transparent;
-    border-radius: 9px;
-    color: #aeb9c8;
-    padding: 11px 12px;
-    margin: 3px 0;
+    padding: 0px;
+    margin: 2px 0px;
+    color: $text;
 }
 QListWidget#accountList::item:selected {
-    background: #1d2b3b;
-    border-color: #304a67;
-    color: #f0f5fc;
+    background: $accentSoft;
+    border: 1px solid $accentBorder;
+    color: $text;
 }
-QListWidget#accountList::item:hover { background: #182330; color: #e5edf7; }
+QListWidget#accountList::item:hover { background: $surfaceHover; }
 
-QTabWidget::pane { border: none; background: #0f141b; }
+/* ------------------------------------------------ 页签 */
+QTabWidget::pane { border: none; background: $bg; }
 QTabWidget::tab-bar { left: 0; }
 QTabBar { background: transparent; }
 QTabBar::tab {
     background: transparent;
-    color: #7f8da0;
+    color: $textSecondary;
     border: 1px solid transparent;
     border-radius: 8px;
-    padding: 8px 18px;
-    margin-right: 6px;
+    padding: 8px 16px;
+    margin-right: 4px;
     min-width: 54px;
 }
-QTabBar::tab:hover { color: #c8d4e3; background: #17212c; }
+QTabBar::tab:hover { color: $text; background: $surfaceHover; }
 QTabBar::tab:selected {
-    color: #f0f5fc;
-    background: #213044;
-    border-color: #31465f;
+    color: $accent;
+    background: $accentSoft;
+    border-color: $accentBorder;
+    font-weight: 600;
 }
-QLabel#pageTitle { font-size: 20px; font-weight: 700; color: #f1f6fd; }
-QLabel#pageSubtitle { color: #7f8da0; font-size: 12px; }
-QLabel#sectionLabel { color: #7e8da1; font-size: 11px; font-weight: 700; }
+
+/* ------------------------------------------------ 标题 / 卡片 */
+QLabel#pageTitle { font-size: 20px; font-weight: 700; color: $text; }
+QLabel#pageSubtitle { color: $textSecondary; font-size: 12px; }
+QLabel#sectionLabel { color: $textTertiary; font-size: 11px; font-weight: 700; }
 
 QFrame#sectionCard, QFrame#metricCard, QFrame#infoBanner {
-    background: #151d27;
-    border: 1px solid #263342;
+    background: $surface;
+    border: 1px solid $border;
     border-radius: 12px;
 }
-QLabel#cardTitle { color: #edf4fc; font-size: 15px; font-weight: 700; }
-QLabel#cardSubtitle { color: #8a97a9; font-size: 11px; }
+QLabel#cardTitle { color: $text; font-size: 15px; font-weight: 700; }
+QLabel#cardSubtitle { color: $textSecondary; font-size: 11px; }
 QFrame#settingRow {
     background: transparent;
     border: none;
-    border-bottom: 1px solid #202c39;
+    border-bottom: 1px solid $divider;
 }
-QLabel#settingLabel { color: #d8e2ee; font-size: 13px; }
-QLabel#settingDesc { color: #8b98ab; font-size: 11px; }
+QLabel#settingLabel { color: $text; font-size: 13px; }
+QLabel#settingDesc { color: $textSecondary; font-size: 11px; }
 QLabel#infoBanner {
-    background: #16232a;
-    color: #9bb8c5;
-    border: 1px solid #28404a;
+    background: $accentSoft;
+    color: $text;
+    border: 1px solid $accentBorder;
     border-radius: 10px;
     padding: 11px 14px;
 }
 QLabel#daxueQrBox {
     background: #ffffff;
     color: #5b6573;
-    border: 1px solid #31465f;
+    border: 1px solid $borderStrong;
     border-radius: 12px;
     padding: 8px;
 }
 
+/* ------------------------------------------------ 表格 / 树 */
 QTableWidget, QTreeWidget, QTableView {
-    background: #131b24;
-    alternate-background-color: #16202b;
-    border: 1px solid #263342;
+    background: $surface;
+    alternate-background-color: $surfaceAlt;
+    border: 1px solid $border;
     border-radius: 10px;
-    gridline-color: #24303d;
-    /* 选中态：极简暗底，不用整块亮蓝（一点击就铺蓝块很廉价） */
-    selection-background-color: #1c2a3a;
-    selection-color: #eaf2ff;
+    gridline-color: $divider;
+    selection-background-color: $selectionBg;
+    selection-color: $selectionText;
 }
-/* 选中行：极简暗底 + 亮文字，不铺蓝块、不画竖条（QSS 竖条会按格重复） */
 QTableWidget::item:selected, QTreeWidget::item:selected, QTableView::item:selected {
-    background: #202b38;
-    color: #eaf2ff;
+    background: $selectionBg;
+    color: $selectionText;
 }
 QHeaderView::section {
-    background: #18232f;
-    color: #91a0b3;
+    background: $tableHeaderBg;
+    color: $textSecondary;
     border: none;
-    border-right: 1px solid #263342;
-    border-bottom: 1px solid #263342;
+    border-right: 1px solid $divider;
+    border-bottom: 1px solid $border;
     padding: 9px 10px;
     font-size: 11px;
     font-weight: 600;
 }
-QTableCornerButton::section { background: #18232f; border: none; }
+QTableCornerButton::section { background: $tableHeaderBg; border: none; }
 
+/* ------------------------------------------------ 按钮 */
 QPushButton {
-    background: #1b2531;
-    border: 1px solid #304052;
+    background: $surface;
+    border: 1px solid $borderStrong;
     border-radius: 8px;
     padding: 7px 14px;
-    color: #d7e1ed;
+    color: $text;
     min-height: 18px;
 }
-QPushButton:hover { background: #223142; border-color: #405670; color: #f1f6fc; }
-QPushButton:pressed { background: #18222d; }
-QPushButton:disabled { color: #566476; background: #161e27; border-color: #26313e; }
+QPushButton:hover { background: $surfaceHover; border-color: $accentBorder; color: $text; }
+QPushButton:pressed { background: $surfaceActive; }
+QPushButton:disabled {
+    color: $textDisabled; background: $surfaceAlt; border-color: $border;
+}
 QPushButton#primary {
-    background: #5b8cff;
-    border-color: #5b8cff;
-    color: white;
+    background: $accent;
+    border-color: $accent;
+    color: $accentText;
     font-weight: 700;
     padding-left: 18px;
     padding-right: 18px;
 }
-QPushButton#primary:hover { background: #74a0ff; border-color: #74a0ff; }
-QPushButton#danger { background: #2e1d23; border-color: #54313c; color: #f294a1; }
-QPushButton#danger:hover { background: #3b242b; border-color: #714250; }
-QPushButton#ghost { background: transparent; border-color: #304052; }
+QPushButton#primary:hover { background: $accentHover; border-color: $accentHover; }
+QPushButton#primary:pressed { background: $accentPressed; }
+QPushButton#primary:disabled { background: $surfaceAlt; border-color: $border; color: $textDisabled; }
+QPushButton#danger { background: $dangerSoft; border-color: $dangerBorder; color: $danger; }
+QPushButton#danger:hover { background: $dangerSoft; border-color: $danger; }
+QPushButton#ghost { background: transparent; border-color: $borderStrong; }
 
+/* ------------------------------------------------ 输入 */
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QTextEdit {
-    background: #101821;
-    border: 1px solid #2d3d4f;
+    background: $fieldBg;
+    border: 1px solid $fieldBorder;
     border-radius: 8px;
     padding: 7px 9px;
-    color: #dce6f2;
+    color: $text;
     min-height: 20px;
-    /* 文本选中降饱和，别用系统亮蓝 */
-    selection-background-color: #2e4a6b;
-    selection-color: #eef4fb;
+    selection-background-color: $selectionBg;
+    selection-color: $selectionText;
 }
 QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover {
-    border-color: #3a4e65;
+    border-color: $borderStrong;
 }
-/* 聚焦边降饱和：细一点、不刺眼 */
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus,
 QPlainTextEdit:focus, QTextEdit:focus {
-    border-color: #3f6088;
-    background: #121c27;
+    border-color: $accent;
+    background: $fieldBg;
 }
 QComboBox::drop-down { border: none; width: 24px; }
 QComboBox QAbstractItemView {
-    background: #17212d;
-    border: 1px solid #33475e;
+    background: $surface;
+    border: 1px solid $borderStrong;
     border-radius: 8px;
-    selection-background-color: #263b55;
+    selection-background-color: $accentSoft;
+    selection-color: $text;
     padding: 4px;
 }
 QSpinBox::up-button, QDoubleSpinBox::up-button,
@@ -233,19 +253,18 @@ QSpinBox::down-button, QDoubleSpinBox::down-button {
     border: none;
 }
 
-QCheckBox { spacing: 8px; color: #aebbcb; }
+QCheckBox { spacing: 8px; color: $textSecondary; }
 QCheckBox::indicator, QTreeWidget::indicator {
     width: 17px;
     height: 17px;
-    border: 1px solid #42546a;
+    border: 1px solid $borderStrong;
     border-radius: 5px;
-    background: #101821;
+    background: $fieldBg;
 }
-QCheckBox::indicator:hover, QTreeWidget::indicator:hover { border-color: #5b8cff; }
-/* 勾选态：暗底 + 白勾，比整块亮蓝更克制耐看 */
+QCheckBox::indicator:hover, QTreeWidget::indicator:hover { border-color: $accent; }
 QCheckBox::indicator:checked, QTreeWidget::indicator:checked {
-    background: #101821;
-    border-color: #5b8cff;
+    background: $checkBg;
+    border-color: $accent;
     background-image: url(__CHECK_IMG__);
     background-repeat: no-repeat;
     background-position: center;
@@ -253,77 +272,84 @@ QCheckBox::indicator:checked, QTreeWidget::indicator:checked {
 
 /* 空状态提示：居中叠在空表/树上，给引导 */
 QLabel#emptyHint {
-    color: #67748a;
+    color: $textTertiary;
     font-size: 13px;
     background: transparent;
 }
 
+/* ------------------------------------------------ 进度 */
 QProgressBar {
-    background: #202c39;
+    background: $track;
     border: none;
     border-radius: 6px;
-    min-height: 12px;
-    max-height: 12px;
+    min-height: 10px;
+    max-height: 10px;
     text-align: center;
-    color: #eef4fc;
+    color: $text;
     font-size: 10px;
 }
 QProgressBar::chunk {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                                stop:0 #5b8cff, stop:1 #4fd1c5);
+                                stop:0 $accent, stop:1 $accent2);
     border-radius: 6px;
 }
 
 QStatusBar {
-    background: #111821;
-    border-top: 1px solid #253240;
-    color: #8b98ab;
+    background: $chrome;
+    border-top: 1px solid $divider;
+    color: $textSecondary;
     min-height: 26px;
 }
-QStatusBar QLabel { color: #7f8da0; font-size: 11px; }
+QStatusBar QLabel { color: $textSecondary; font-size: 11px; }
 
 QGroupBox {
-    border: 1px solid #263342;
+    border: 1px solid $border;
     border-radius: 10px;
     margin-top: 14px;
     padding-top: 10px;
     font-weight: 700;
-    color: #c5d1df;
+    color: $text;
 }
 QGroupBox::title { subcontrol-origin: margin; left: 14px; padding: 0 5px; }
 
 QTextEdit#logView {
-    background: #0d141c;
-    border: 1px solid #243140;
+    background: $fieldBg;
+    border: 1px solid $border;
     border-radius: 10px;
     font-family: "Cascadia Mono", "Consolas", monospace;
     font-size: 12px;
     padding: 6px;
-    color: #aebccd;
+    color: $textSecondary;
 }
 
-QSplitter::handle { background: #253240; width: 1px; height: 1px; }
+QSplitter::handle { background: $divider; width: 1px; height: 1px; }
 
 QScrollArea { background: transparent; border: none; }
 QScrollArea > QWidget > QWidget { background: transparent; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
 QScrollBar::handle:vertical {
-    background: #34465b; border-radius: 5px; min-height: 28px;
+    background: $scroll; border-radius: 5px; min-height: 28px;
 }
-QScrollBar::handle:vertical:hover { background: #465c76; }
+QScrollBar::handle:vertical:hover { background: $scrollHover; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
 QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
 QScrollBar::handle:horizontal {
-    background: #34465b; border-radius: 5px; min-width: 28px;
+    background: $scroll; border-radius: 5px; min-width: 28px;
 }
+QScrollBar::handle:horizontal:hover { background: $scrollHover; }
 """
+
+_CHECK_IMG_PATH = ""
 
 
 def _check_image_path() -> str:
-    """画一个白色对勾，存为临时 PNG，返回 QSS 可引用的路径。
+    """画一个对勾，存为临时 PNG，返回 QSS 可引用的路径。
 
     Qt QSS 对 data: URI 图片支持不稳（不渲染），落盘成文件用 url() 引用最可靠。
     """
+    global _CHECK_IMG_PATH
+    if _CHECK_IMG_PATH:
+        return _CHECK_IMG_PATH
     import os
     import tempfile
     from PySide6.QtCore import Qt
@@ -333,7 +359,7 @@ def _check_image_path() -> str:
     pm.fill(Qt.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
-    pen = QPen(QColor("#eaf2ff"), 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    pen = QPen(QColor("#FFFFFF"), 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
     p.setPen(pen)
     path = QPainterPath()
     path.moveTo(8, 17)
@@ -344,7 +370,67 @@ def _check_image_path() -> str:
     fpath = os.path.join(tempfile.gettempdir(), "cxstudy_check.png")
     pm.save(fpath, "PNG")
     # QSS url() 用纯正斜杠绝对路径最稳（file:/// 方案在 Windows 下会解析崩）
-    return fpath.replace("\\", "/")
+    _CHECK_IMG_PATH = fpath.replace("\\", "/")
+    return _CHECK_IMG_PATH
+
+
+# ------------------------------------------------------------------ token 取用
+def current_theme() -> str:
+    """当前生效的主题（dark / light）。"""
+    return _CURRENT
+
+
+def normalize_theme(theme: str | None) -> str:
+    name = str(theme or "").strip().lower()
+    return name if name in THEMES else DEFAULT_THEME
+
+
+def tokens(theme: str | None = None) -> dict:
+    """某主题的语义色 + 尺度；默认取当前主题。"""
+    return tokens_for(normalize_theme(theme or _CURRENT))
+
+
+def color(key: str, theme: str | None = None) -> str:
+    """按语义角色取色（页面里画 QColor / 富文本时用，主题切换后自动跟随）。"""
+    t = tokens(theme)
+    return str(t.get(key) or t["text"])
+
+
+def status_color(state: str, theme: str | None = None) -> str:
+    """任务/课程状态 → 语义色。"""
+    role = STATUS_ROLE.get(str(state or "").lower(), "textSecondary")
+    return color(role, theme)
+
+
+def level_color(level: str, theme: str | None = None) -> str:
+    """日志级别 → 语义色。"""
+    role = LEVEL_ROLE.get(str(level or "").upper(), "textSecondary")
+    return color(role, theme)
+
+
+def theme_label(theme: str | None = None) -> str:
+    from .tokens import THEME_LABELS
+    return THEME_LABELS.get(normalize_theme(theme or _CURRENT), "深色")
+
+
+def build_qss(theme: str | None = None) -> str:
+    """生成某主题的完整 QSS。"""
+    name = normalize_theme(theme)
+    ctx = tokens_for(name)
+    ctx = {k: v for k, v in ctx.items() if isinstance(v, (str, int, float))}
+    # 勾选态：深色=暗底亮勾；浅色=强调色实心 + 白勾
+    ctx["checkBg"] = ctx["accent"] if name == "light" else ctx["fieldBg"]
+    ctx["checkBorder"] = ctx["accent"]
+    qss = Template(_QSS_TEMPLATE).substitute(ctx)
+    return qss.replace("__CHECK_IMG__", _check_image_path())
+
+
+def _configured_theme() -> str:
+    try:
+        from ..core.repo import ConfigRepo
+        return normalize_theme(ConfigRepo.get("ui.theme", DEFAULT_THEME))
+    except Exception:
+        return DEFAULT_THEME
 
 
 def attach_empty_hint(view, text: str):
@@ -386,12 +472,19 @@ def attach_empty_hint(view, text: str):
     return label
 
 
-def apply_theme(app) -> None:
-    """应用统一字体与 QSS。"""
+def apply_theme(app, theme: str | None = None) -> str:
+    """应用统一字体与 QSS（主题：dark / light）。返回实际生效的主题名。"""
+    global _CURRENT
+    name = normalize_theme(theme) if theme else _configured_theme()
     for filename in ("msyh.ttc", "msyhbd.ttc", "segoeui.ttf"):
         path = Path("C:/Windows/Fonts") / filename
         if path.exists():
-            QFontDatabase.addApplicationFont(str(path))
+            try:
+                QFontDatabase.addApplicationFont(str(path))
+            except Exception:
+                pass
     app.setStyle("Fusion")
     app.setFont(QFont("Microsoft YaHei UI", 10))
-    app.setStyleSheet(QSS.replace("__CHECK_IMG__", _check_image_path()))
+    app.setStyleSheet(build_qss(name))
+    _CURRENT = name
+    return name

@@ -292,16 +292,27 @@ class SettingsPage(QWidget):
             last=True,
         )
 
-        grid.addWidget(runtime, 0, 0)
-        grid.addWidget(media, 0, 1)
-        grid.addWidget(answer, 1, 0)
-        grid.addWidget(sync, 1, 1)
-        grid.addWidget(daxue, 2, 0, 1, 2)
+        # 外观（深/浅主题）：单独一卡放最上面——视觉类设置最容易找。
+        appearance, appearance_body = self._card(
+            "外观",
+            "深色 / 浅色两套主题，选中即生效并记住选择。",
+        )
+        self._add_setting(
+            appearance_body, "界面主题",
+            "深色：低眩光，适合长时间刷课；浅色：接近 macOS 桌面风格。",
+            self._theme_combo(), last=True,
+        )
+        grid.addWidget(appearance, 0, 0, 1, 2)
+        grid.addWidget(runtime, 1, 0)
+        grid.addWidget(media, 1, 1)
+        grid.addWidget(answer, 2, 0)
+        grid.addWidget(sync, 2, 1)
+        grid.addWidget(daxue, 3, 0, 1, 2)
 
         self.hint = QLabel("当前展示的是本地数据库中的已保存配置。")
         self.hint.setObjectName("infoBanner")
         self.hint.setWordWrap(True)
-        grid.addWidget(self.hint, 3, 0, 1, 2)
+        grid.addWidget(self.hint, 4, 0, 1, 2)
 
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
@@ -380,6 +391,43 @@ class SettingsPage(QWidget):
         body.addWidget(row)
 
     # ---------------------------------------------------------- 控件工厂
+    def _theme_combo(self) -> QComboBox:
+        """主题选择：选中即应用 + 落库（ui.theme = dark / light）。"""
+        widget = QComboBox()
+        widget.addItem("深色（默认）", "dark")
+        widget.addItem("浅色", "light")
+        self._widgets["ui.theme"] = widget
+        widget.currentIndexChanged.connect(self._apply_theme_choice)
+        return widget
+
+    def _apply_theme_choice(self, *_args) -> None:
+        """切换主题：写配置 → 重新 apply_theme（立即生效）。"""
+        widget = self._widgets.get("ui.theme")
+        if widget is None:
+            return
+        name = str(widget.currentData() or "dark")
+        try:
+            from PySide6.QtWidgets import QApplication
+
+            from ..theme import apply_theme
+
+            ConfigRepo.set("ui.theme", name)
+            app = QApplication.instance()
+            if app is not None:
+                apply_theme(app, name)
+                # 表格/树里的 setForeground 是渲染时的 QColor 快照，不会跟 QSS 自动变；
+                # 主题切换后让各页重新渲染一次，颜色立刻对齐新主题。
+                for w in app.allWidgets():
+                    fn = getattr(w, "reload", None) or getattr(w, "refresh", None)
+                    if callable(fn):
+                        try:
+                            fn()
+                        except Exception:
+                            pass
+            emit_log("INFO", "ui", f"界面主题已切换：{name}")
+        except Exception as exc:
+            emit_log("WARN", "ui", f"切换主题失败：{exc}")
+
     def _spin(self, key: str, lo: int, hi: int) -> QSpinBox:
         widget = QSpinBox()
         widget.setRange(lo, hi)

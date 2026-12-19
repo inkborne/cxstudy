@@ -53,3 +53,7 @@ Desktop.ini
 
 # PyInstaller 临时解包目录（onefile 运行残留）
 _MEI*/
+
+_shots*/
+_shots_dark/
+_shots_light/

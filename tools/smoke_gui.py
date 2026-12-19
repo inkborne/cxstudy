@@ -85,11 +85,13 @@ def seed_demo() -> None:
 
 def main() -> int:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "_shots"
+    # 第二个参数：主题 dark / light（默认 dark），用于双主题截图复核
+    theme = sys.argv[2] if len(sys.argv) > 2 else "dark"
     out.mkdir(parents=True, exist_ok=True)
 
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts, True)
     app = QApplication([])
-    apply_theme(app)
+    apply_theme(app, theme)
     seed_demo()
 
     win = MainWindow()

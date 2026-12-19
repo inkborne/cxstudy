@@ -8,6 +8,7 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -29,7 +30,7 @@ from PySide6.QtWidgets import (
 from ...core.bus import emit_log
 from ...core.repo import ConfigRepo
 from ...server import auth
-from ..theme import attach_empty_hint
+from ..theme import attach_empty_hint, color
 
 MODULE = "web-admin"
 ROLE_LABEL = {"admin": "管理员", "user": "普通用户"}
@@ -159,12 +160,12 @@ class WebAdminPage(QWidget):
                 item = QTableWidgetItem(str(text))
                 item.setData(Qt.UserRole, int(user["id"]))
                 if col == 1 and user["role"] == "admin":
-                    item.setForeground(Qt.yellow)
+                    item.setForeground(QColor(color("warning")))
                 if col == 2:
                     item.setForeground(
-                        Qt.green if user.get("state") == "active" else Qt.red)
+                        QColor(color("success") if user.get("state") == "active" else color("danger")))
                 if col == 4 and locked:
-                    item.setForeground(Qt.red)
+                    item.setForeground(QColor(color("danger")))
                 self.table.setItem(row, col, item)
             self.table.setCellWidget(row, 5, self._ops(user))
         self._hint.refresh()

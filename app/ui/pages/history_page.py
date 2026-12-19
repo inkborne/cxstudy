@@ -28,14 +28,10 @@ from PySide6.QtWidgets import (
 )
 
 from ...core.repo import AccountRepo, LogRepo
+from ..theme import level_color
 from ..workers import run_async
 
-LEVEL_COLOR = {
-    "DEBUG": "#718096",
-    "INFO": "#8fb1ff",
-    "WARN": "#f0b566",
-    "ERROR": "#ff7b88",
-}
+# 日志级别配色走主题 token（theme.level_color），深浅主题自动适配。
 
 
 class _LogTableModel(QAbstractTableModel):
@@ -85,7 +81,7 @@ class _LogTableModel(QAbstractTableModel):
             return " ".join(text.splitlines())
         if role == Qt.ForegroundRole and col == 1:
             level = str(record.get("level") or "INFO")
-            return QColor(LEVEL_COLOR.get(level, "#9aa3b0"))
+            return QColor(level_color(level))
         if role == Qt.TextAlignmentRole and col in (0, 1):
             return int(Qt.AlignCenter)
         if role == Qt.UserRole:
