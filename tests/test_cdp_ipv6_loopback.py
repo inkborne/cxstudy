@@ -76,13 +76,22 @@ def test_attach_uses_ipv4_when_it_works(monkeypatch):
 
 
 def test_launch_candidates_put_bundled_first(monkeypatch):
-    """随包 Chromium 永远排第一，系统浏览器只做兜底。"""
+    """随包 Chromium 永远排第一，系统浏览器只做兜底。
+
+    用假的随包路径（monkeypatch EDGE_CANDIDATES），不依赖 vendor/ 是否真的存在：
+    vendor/ 被 .gitignore 排除，GitHub Actions 的干净 checkout 里没有随包运行时，
+    以前这里读真实 bundled_browser_path() 得到 ""，导致 CI 上恒定失败（本地却通过）。
+    """
     from app.browser import cdp_runner as cr
 
+    bundled = "C:/x/chrome-headless-shell.exe"
+    monkeypatch.setattr(cr, "EDGE_CANDIDATES", [bundled])
     monkeypatch.setattr(cr, "system_browser_candidates", lambda: ["C:/x/msedge.exe"])
     cands = cr.browser_launch_candidates()
-    assert cands[0] == cr.bundled_browser_path()
+    assert cr.bundled_browser_path() == bundled
+    assert cands[0] == bundled
     assert cands[-1] == "C:/x/msedge.exe"
+    assert cands == [bundled, "C:/x/msedge.exe"]
 
 
 def test_bundled_missing_but_system_browser_exists(monkeypatch):
