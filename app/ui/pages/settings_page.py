@@ -302,7 +302,12 @@ class SettingsPage(QWidget):
         self._add_setting(
             appearance_body, "界面主题",
             "深色：低眩光，适合长时间刷课；浅色：接近 macOS 桌面风格。",
-            self._theme_combo(), last=True,
+            self._theme_combo(),
+        )
+        self._add_setting(
+            appearance_body, "界面动效",
+            "按钮悬停高光、下拉菜单淡入。关闭后全部即时切换（减弱动效）。",
+            self._check("ui.motion", "开启"), last=True,
         )
         grid.addWidget(appearance, 0, 0, 1, 2)
         grid.addWidget(runtime, 1, 0)

@@ -113,7 +113,7 @@ class AccountPage(QWidget):
         # 固定列宽：ResizeToContents 会在每次 refresh 后按内容重算，
         # 备注/UID 变长时整表宽度抖动。操作列要放「选择」「编辑备注」两个按钮，
         # 宽度不足会把按钮挤扁、文字裁成方框（看着像乱码），给足 160px。
-        for i, w in ((1, 130), (2, 80), (3, 84), (4, 130), (5, 260)):
+        for i, w in ((1, 130), (2, 80), (3, 84), (4, 130), (5, 300)):
             header.setSectionResizeMode(i, QHeaderView.Fixed)
             header.resizeSection(i, w)
         self.table.itemSelectionChanged.connect(self._on_select)
@@ -148,8 +148,9 @@ class AccountPage(QWidget):
                 self.table.setItem(row, col, item)
             ops = QWidget()
             op_layout = QHBoxLayout(ops)
-            op_layout.setContentsMargins(2, 0, 2, 0)
-            op_layout.setSpacing(4)
+            # 上下留白：不给的话按钮高度=行高，圆角被行边界切平、上下行按钮贴在一起
+            op_layout.setContentsMargins(6, 5, 6, 5)
+            op_layout.setSpacing(6)
             # 会话失效的账号：行内加「重登」按钮（打开登录框重新登录）
             if state != AccountState.ONLINE.value:
                 btn_relogin = MotionButton("重登")
@@ -179,6 +180,7 @@ class AccountPage(QWidget):
             op_layout.addWidget(btn_edit)
             op_layout.addWidget(btn_del)
             self.table.setCellWidget(row, 5, ops)
+        self.table.resizeRowsToContents()   # 行高跟着带留白的操作按钮走（否则默认行高把按钮夹扁）
         self._table_hint.refresh()
 
     def _selected_account_id(self) -> int | None:

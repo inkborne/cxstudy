@@ -45,7 +45,7 @@ STATUS_LABEL = {"pending": "待完成", "running": "进行中", "done": "已完�
 TITLE_WIDTH = 520
 
 
-from ..anim import MotionButton
+from ..anim import MotionButton, StyledMenu
 
 def _is_hidden_course(course: dict, hide_unstarted: bool) -> bool:
     """课程是否应从列表隐藏。
@@ -135,7 +135,7 @@ class CoursePage(QWidget):
         # 次级动作收进「更多」菜单，顶栏只留主按钮，避免一排按钮太挤
         self.btn_more = MotionButton("更多 ▾")
         self.btn_more.setObjectName("ghost")
-        menu = QMenu(self.btn_more)
+        menu = StyledMenu(self.btn_more)
         self.btn_sync = menu.addAction("同步选中课程")
         self.btn_sync.setToolTip("拉取勾选课程的章节与任务点（单门约 1~2 分钟）")
         self.btn_sync.triggered.connect(self._sync_selected)

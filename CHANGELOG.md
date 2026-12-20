@@ -4,8 +4,39 @@
 > → 实机点击测试修「全选」三态失效（0.0.183）→ 全站勾选框换成左右拨动开关（0.0.186）
 > → 按 Taste Skill 2.6 做界面收敛（0.0.187）→ DPI 清晰度审查（0.0.188）→ 撤回切页淡入，改做
 > 按钮悬停 / 右键菜单的过渡动画 + 修「全选」半选看起来亮着（0.0.189）→ 整体代码/UI 审核补漏（0.0.190）
-> → 半选钮不再滑动（0.0.191）→ 半选不再加「–」，直接与「关」同图（0.0.192）→ 全面缺陷审查修复（0.0.193）。
+> → 半选钮不再滑动（0.0.191）→ 半选不再加「–」，直接与「关」同图（0.0.192）→ 全面缺陷审查修复（0.0.193）
+> → UI 细节修复（下拉/菜单/账号操作列）+ 按 Qt 官方 `qt-ui-design` 技能优化（0.0.194）。
 > 0.0.184 的「液态玻璃」尝试实测有重影且无磨砂，已在 0.0.185 撤回。
+
+## 2026-12-20 — UI 细节修复 + qt-ui-design 技能优化（0.0.194）
+
+### ① 截图反馈的 UI 细节
+
+- **下拉框弹层**（主题 / 倍速 / 角色 / 每一条 QComboBox）：原来是「方角灰底 + 方角亮蓝选中条」。
+  现在 `anim.polish_combo_popup()` 把弹出容器设成透明 + 无边框 + 无阴影（`WA_TranslucentBackground`、
+  `FramelessWindowHint`、`NoDropShadowWindowHint`、`NoFrame`），圆角不再被方底盖住；
+  QSS 补 `QComboBox QAbstractItemView::item{ padding/border-radius }` + `:hover` + `:selected`（accentSoft 圆角高亮）。
+  另外 QComboBox 默认用老式 `QComboBoxDelegate`（QItemDelegate）画选中项、忽略 `::item:selected` → 换成
+  `QStyledItemDelegate` 后圆角高亮才生效。浅色/深色两套配色各自验证过。
+- **菜单**（「更多 ▾」下拉、账号右键菜单）：原为系统默认灰底方角。新增 `anim.StyledMenu(QMenu)`（透明圆角窗），
+  3 处菜单构造全部换用它；QSS 增加 `QMenu / QMenu::item / ::item:selected / ::item:disabled / ::separator`：
+  圆角 10、内边距 6、条目圆角悬停高亮（accentSoft）。
+- **账号管理「操作」列**：按钮上下贴边、圆角被行边界切平、四列挤在一起 →
+  单元格布局边距 `(6,5,6,5)`、间距 6；操作列宽 260→300；填充后 `resizeRowsToContents()` 让行高跟着按钮走。
+
+### ② 加载并应用 Qt 官方 `TheQtCompanyRnD/agent-skills → skills/qt-ui-design`（v1.1）
+
+安装到 `~/.dsh/skills/qt-ui-design`。按它的 §5 Audit 清单对照，落地两条：
+
+- **键盘焦点可见**（§1.3 / WCAG 2.2）：全局 `outline:none` 之后没有任何替代焦点指示 → 补 QSS：
+  `QPushButton:focus`（普通/ghost→accent 边，primary→浅色边，danger→danger 色）、`QTabBar::tab:focus`、
+  `QTableWidget/QTreeWidget/QTableView:focus` 边框、`QCheckBox:focus` 文字转强调色（输入框、下拉原本已有 accent 边）。
+- **减弱动效开关**（§1.1「expose a project-level setting」）：新增配置 `ui.motion`（默认 `1`）。
+  =0 时 `MotionButton` 悬停高光直接跳终态（并停掉在跑的旧动画）、`QMenu` 淡入跳过（opacity 固定 1）。
+  配置 → 外观 → 新增「界面动效」开关，勾选即时保存。
+- 对照后**保持现状**的项：色彩全部走语义 token、状态颜色都有文字陪衬（未同步/暂无章节/需重登…）、
+  动效 120–140ms（< 400ms 预算）；正文字号保留 12px（Windows 桌面常规密度；技能给的 16px 是 web 基准，硬套会撑爆表格列宽）。
+- 测试：新增 `test_focus_styles_present`、`test_motion_toggle_skips_animation`，全量 **337 项通过**。
 
 ## 2026-12-19（续 11）— 全面缺陷审查修复（0.0.193）
 

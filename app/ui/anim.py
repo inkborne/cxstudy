@@ -20,13 +20,23 @@ from PySide6.QtCore import (
     Qt,
 )
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QMenu, QPushButton
+from PySide6.QtWidgets import QComboBox, QMenu, QPushButton
 
 HOVER_MS = 140
 MENU_MS = 120
 # 高光强度（叠在 QSS 已绘制的按钮上）：深色主题用白，浅色主题用黑，避免白上叠白看不见
 _GLOW_DARK = (255, 255, 255, 0.10)
 _GLOW_LIGHT = (0, 0, 0, 0.06)
+
+
+def motion_enabled() -> bool:
+    """是否开启动效（配置 ``ui.motion``，默认开）。关掉 = 减弱动效：全部即时切换、不做动画。"""
+    try:
+        from ..core.repo import ConfigRepo
+
+        return str(ConfigRepo.get("ui.motion", "1")).strip() != "0"
+    except Exception:
+        return True
 
 
 def _glow_color() -> QColor:
@@ -50,6 +60,19 @@ class MotionButton(QPushButton):
         self._glow_anim: QVariantAnimation | None = None
 
     def _animate_glow(self, target: float, duration: int = HOVER_MS) -> None:
+        if not motion_enabled():
+            # 减弱动效：直接跳到终态，不做过渡动画（并把还在跑的旧动画停掉）
+            old = self._glow_anim
+            if old is not None:
+                try:
+                    old.stop()
+                    old.deleteLater()
+                except Exception:
+                    pass
+                self._glow_anim = None
+            self._glow = float(target)
+            self.update()
+            return
         old = self._glow_anim
         if old is not None:
             try:
@@ -95,12 +118,62 @@ class MotionButton(QPushButton):
             p.end()
 
 
+class StyledMenu(QMenu):
+    """圆角菜单：QSS 给 QMenu 画了圆角/边框，但弹出窗口默认是方底不透明 → 四角露出直角底色。
+    这里给菜单窗口开透明背景 + 去边框/阴影，圆角才真的圆。
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setWindowFlags(
+            self.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+
+
+def polish_combo_popup(combo) -> None:
+    """QComboBox 下拉列表的弹出容器（QComboBoxPrivateContainer）默认是方底不透明，
+    会把 QSS 的圆角盖成「方框套圆角」。改成透明 + 无边框（幂等）。"""
+    try:
+        view = combo.view()
+        if view is None:
+            return
+        container = view.window()
+        if container is None or container is combo or getattr(container, "_cx_polished", False):
+            return
+        container._cx_polished = True
+        container.setAttribute(Qt.WA_TranslucentBackground, True)
+        container.setWindowFlags(
+            Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+        container.setObjectName("comboPopup")
+        # 只改容器自己：用 #id 限定，别级联到里面的 QAbstractItemView（它走全局 QSS）
+        container.setStyleSheet("#comboPopup { background: transparent; border: none; }")
+        try:
+            from PySide6.QtWidgets import QFrame
+
+            container.setFrameShape(QFrame.NoFrame)   # 容器自带的 QFrame 边线也去掉（否则圆角外再套一圈框）
+            container.setAutoFillBackground(False)
+        except Exception:
+            pass
+        # QComboBox 默认用老式 QComboBoxDelegate（QItemDelegate）：画选中项时直接用调色板
+        # Highlight，忽略 QSS 的 ::item:selected / border-radius → 高亮是一条方角色块。
+        # 换成 QStyledItemDelegate 后 ::item 规则才生效（圆角高亮 + accentSoft 底色）。
+        from PySide6.QtWidgets import QStyledItemDelegate
+
+        if not isinstance(view.itemDelegate(), QStyledItemDelegate):
+            view.setItemDelegate(QStyledItemDelegate(view))
+    except Exception:
+        pass
+
+
 class _MenuFade(QObject):
     """应用级事件过滤器：QMenu 每次 Show 时把 windowOpacity 从 0 动画到 1。"""
 
     def eventFilter(self, obj, event):  # noqa: N802
         try:
             if event.type() == QEvent.Show and isinstance(obj, QMenu):
+                if not motion_enabled():
+                    obj.setWindowOpacity(1.0)
+                    return False
                 obj.setWindowOpacity(0.0)
                 anim = QPropertyAnimation(obj, b"windowOpacity", obj)
                 anim.setDuration(MENU_MS)
@@ -109,6 +182,8 @@ class _MenuFade(QObject):
                 anim.setEasingCurve(QEasingCurve.OutCubic)
                 anim.start()
                 obj._menu_fade_anim = anim
+            elif event.type() == QEvent.Show and isinstance(obj, QComboBox):
+                polish_combo_popup(obj)
         except Exception:
             pass
         return False

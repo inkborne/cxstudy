@@ -54,7 +54,7 @@ from .pages import (
 from .theme import apply_theme, color as theme_color  # noqa: F401  (供 main 复用)
 from .workers import run_async
 
-from .anim import MotionButton
+from .anim import MotionButton, StyledMenu
 
 class _AccountDelegate(QStyledItemDelegate):
     """账号项自定义绘制：姓名（大·亮）+ 学号（小·灰）。
@@ -343,7 +343,7 @@ class MainWindow(QMainWindow):
         # 托盘必须比主窗口显示/隐藏状态更长寿。挂到 QApplication 上，并在
         # Python 侧保留 icon/menu 强引用，避免窗口隐藏后对象被回收。
         self.tray = QSystemTrayIcon(icon, app)
-        menu = QMenu(self)
+        menu = StyledMenu(self)
         self.tray_menu = menu
         self.act_show = QAction("显示主窗口", self)
         self.act_show.triggered.connect(self._restore)
@@ -597,7 +597,7 @@ class MainWindow(QMainWindow):
             ("最后登录", acc.get("last_login_at") or "—"),
             ("课程数", str(n_courses)),
         ]
-        menu = QMenu(self)
+        menu = StyledMenu(self)
         head = menu.addAction(f"  {name}")
         head.setEnabled(False)
         menu.addSeparator()

@@ -204,6 +204,16 @@ QPushButton#primary:disabled { background: $surfaceAlt; border-color: $border; c
 QPushButton#danger { background: $dangerSoft; border-color: $dangerBorder; color: $danger; }
 QPushButton#danger:hover { background: $dangerSoft; border-color: $danger; }
 QPushButton#ghost { background: transparent; border-color: $borderStrong; }
+/* 键盘焦点：全局 outline:none 之外必须给可见的焦点指示（qt-ui-design §1.3 / WCAG 2.2） */
+QPushButton:focus { border-color: $accent; }
+QPushButton#primary:focus { border-color: $accentText; }
+QPushButton#danger:focus { border-color: $danger; }
+QPushButton#ghost:focus { border-color: $accent; }
+QTabBar::tab:focus { color: $text; border-color: $accentBorder; }
+QTableWidget:focus, QTreeWidget:focus, QTableView:focus { border: 1px solid $accentBorder; }
+QListWidget#accountList:focus { border: none; }
+/* 开关类控件：焦点时文字转强调色（不碰开关图本身） */
+QCheckBox:focus { color: $accent; }
 
 /* ------------------------------------------------ 输入 */
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QTextEdit {
@@ -225,14 +235,45 @@ QPlainTextEdit:focus, QTextEdit:focus {
     background: $fieldBg;
 }
 QComboBox::drop-down { border: none; width: 24px; }
+/* 下拉列表弹层：容器本身透明无边框（anim.polish_combo_popup 负责），圆角由这一层画 */
 QComboBox QAbstractItemView {
     background: $surface;
     border: 1px solid $borderStrong;
-    border-radius: 8px;
+    border-radius: 10px;
+    padding: 6px;
+    outline: 0;
+    color: $text;
     selection-background-color: $accentSoft;
     selection-color: $text;
-    padding: 4px;
 }
+QComboBox QAbstractItemView::item {
+    padding: 7px 10px;
+    min-height: 20px;
+    border-radius: 6px;
+    color: $text;
+    background: transparent;
+}
+QComboBox QAbstractItemView::item:hover { background: $surfaceHover; color: $text; }
+QComboBox QAbstractItemView::item:selected { background: $accentSoft; color: $text; }
+
+/* 右键菜单 / 「更多 ▾」下拉 */
+QMenu {
+    background: $surface;
+    border: 1px solid $borderStrong;
+    border-radius: 10px;
+    padding: 6px;
+    color: $text;
+}
+QMenu::item {
+    background: transparent;
+    color: $text;
+    padding: 7px 24px 7px 12px;
+    margin: 1px 2px;
+    border-radius: 6px;
+}
+QMenu::item:selected { background: $accentSoft; color: $text; }
+QMenu::item:disabled { color: $textDisabled; }
+QMenu::separator { height: 1px; background: $divider; margin: 5px 10px; }
 QSpinBox::up-button, QDoubleSpinBox::up-button,
 QSpinBox::down-button, QDoubleSpinBox::down-button {
     width: 18px;

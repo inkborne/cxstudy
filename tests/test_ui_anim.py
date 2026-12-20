@@ -66,3 +66,39 @@ def test_buttons_use_motion_button():
                 if node.func.id == "QPushButton":
                     offenders.append(f"{p.name}:{node.lineno}")
     assert offenders == []
+
+
+def test_focus_styles_present(qt_app):
+    """qt-ui-design §1.3：键盘焦点必须有可见指示（全局 outline:none 的补偿）。"""
+    from app.ui import theme
+
+    q = theme.build_qss("dark")
+    assert "QPushButton:focus" in q
+    assert "QTabBar::tab:focus" in q
+    assert "QCheckBox:focus" in q
+
+
+def test_motion_toggle_skips_animation(qt_app, tmp_path):
+    """ui.motion=0（减弱动效）：悬停高光直接跳到终态，不创建动画。"""
+    from PySide6.QtTest import QTest
+
+    from app.core import db
+    from app.core.repo import ConfigRepo
+    from app.ui.anim import MotionButton, motion_enabled
+
+    db.close_current()
+    db.init_db(tmp_path / "motion.db")
+    try:
+        assert motion_enabled() is True
+        b = MotionButton("x")
+        b.show()
+        QTest.qWait(30)
+        ConfigRepo.set("ui.motion", "0")
+        assert motion_enabled() is False
+        b._glow = 0.0
+        b._animate_glow(1.0, duration=50)
+        assert abs(b._glow - 1.0) < 1e-6
+        assert getattr(b, "_glow_anim", None) is None
+        b.close()
+    finally:
+        db.close_current()
