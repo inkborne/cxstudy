@@ -147,3 +147,41 @@ def test_narrow_centered_combo_does_not_collapse_to_ellipsis(qt_app):
         assert max(xs) - min(xs) > 30, (min(xs), max(xs))   # 「…」只有 ~10px 宽
     finally:
         c.close()
+
+
+def test_combo_size_hint_fits_longest_item(qt_app):
+    """「普通用户」这类 4 字项：sizeHint 宽度要装得下（之前被压成「普通用…」）。"""
+    from app.ui.anim import CenteredComboBox
+
+    c = CenteredComboBox()
+    c.addItems(["普通用户", "管理员"])
+    c.show()
+    qt_app.processEvents()
+    try:
+        fm = c.fontMetrics()
+        need = fm.horizontalAdvance("普通用户")
+        assert c.sizeHint().width() >= need + 24 + 18
+        c.resize(c.sizeHint())
+        qt_app.processEvents()
+        img = c.grab().toImage()
+        xs = [x for y in range(6, img.height() - 6) for x in range(2, img.width() - 2)
+              if img.pixelColor(x, y).lightness() > 140]
+        assert xs and (max(xs) - min(xs)) >= need - 6, (min(xs), max(xs), need)
+    finally:
+        c.close()
+
+
+def test_admin_html_treats_ok_false_as_failure():
+    """网页后台接口用 HTTP 200 + {ok:false,error} 表示失败：登录失败不能清空密码框，写操作要当错误处理。"""
+    from pathlib import Path
+
+    html = (Path(__file__).resolve().parent.parent / "app" / "server" / "admin.html").read_text(encoding="utf-8")
+    assert "function postOk(" in html
+    assert "r.ok !== true" in html                       # 登录：先校验 ok 才清密码
+    # 登录失败分支必须抛错（走 catch 显示 loginErr），且清密码在 ok 校验之后
+    i_ok = html.index("r.ok !== true")
+    i_clear = html.index("$('p').value = '';", i_ok - 400)
+    assert i_ok < i_clear
+    for a in ("/api/admin/users/update", "/api/admin/users/reset", "/api/admin/users/delete",
+              "/api/admin/users'", "/api/admin/port"):
+        assert ("postOk(" + "'" + a) in html or ("postOk(" + '"' + a) in html, a

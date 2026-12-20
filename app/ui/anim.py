@@ -153,6 +153,17 @@ class CenteredComboBox(QComboBox):
     宽度被拉伸/收窄时每次重绘都按当前宽度重新居中；文字过长按可用宽度省略。
     """
 
+    def sizeHint(self):  # noqa: N802
+        """默认 sizeHint 没按样式表字体算够宽度时（如「普通用户」被压成「普通用…」）补足。"""
+        s = super().sizeHint()
+        try:
+            fm = self.fontMetrics()
+            w = max((fm.horizontalAdvance(self.itemText(i)) for i in range(self.count())), default=0)
+            s.setWidth(max(s.width(), w + 24 + 18 + 16))
+        except Exception:
+            pass
+        return s
+
     def paintEvent(self, event):  # noqa: N802
         from PySide6.QtGui import QColor
         from PySide6.QtWidgets import QStyle, QStyleOptionComboBox, QStylePainter

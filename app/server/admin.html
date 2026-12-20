@@ -121,6 +121,17 @@ function post(path, body) {
   return api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
                      body: JSON.stringify(body || {}) });
 }
+// 后台接口约定「HTTP 200 + {ok:false,error}」表示业务失败（密码错、已锁定、用户名已存在…）。
+// post() 对 200 不抛异常 → 之前 doLogin/createUser 把失败当成功：清空密码框、还不报错。
+// 写操作统一走 postOk()：ok:false 也当错误抛出，由各处的 catch 显示原因。
+function postOk(path, body) {
+  return post(path, body).then((r) => {
+    if (!r || r.ok === false) {
+      throw Object.assign(new Error((r && r.error) || '操作失败'), { data: r || {} });
+    }
+    return r;
+  });
+}
 function tip(msg, isErr) {
   $('tip').textContent = msg || '';
   $('tip').style.color = isErr ? '#e06c75' : '#8a97a5';
@@ -164,6 +175,9 @@ async function doLogin() {
   $('btnLogin').disabled = true;
   try {
     const r = await post('/api/admin/login', { username: $('u').value.trim(), password: $('p').value });
+    if (!r || r.ok !== true || !r.user) {
+      throw Object.assign(new Error((r && r.error) || '登录失败'), { data: r || {} });
+    }
     ME = r.user;
     $('p').value = '';
     render();
@@ -221,7 +235,7 @@ function addBtn(box, text, fn, cls) {
 }
 async function toggleState(u) {
   try {
-    await post('/api/admin/users/update', { id: u.id, state: u.state === 'active' ? 'disabled' : 'active' });
+    await postOk('/api/admin/users/update', { id: u.id, state: u.state === 'active' ? 'disabled' : 'active' });
     tip('已' + (u.state === 'active' ? '停用' : '启用') + ' ' + u.username);
     loadUsers();
   } catch (e) { tip('操作失败：' + e.message, true); }
@@ -230,7 +244,7 @@ async function editPerms(u) {
   const v = confirm('给「' + u.username + '」开通查看权限？\n确定=开通，取消=关闭');
   const b = confirm('给「' + u.username + '」开通重刷权限？\n确定=开通，取消=关闭');
   try {
-    await post('/api/admin/users/update', { id: u.id, perms: { view: v ? 1 : 0, rebuild: b ? 1 : 0 } });
+    await postOk('/api/admin/users/update', { id: u.id, perms: { view: v ? 1 : 0, rebuild: b ? 1 : 0 } });
     tip('权限已更新');
     loadUsers();
   } catch (e) { tip('操作失败：' + e.message, true); }
@@ -239,13 +253,13 @@ async function resetPwd(u) {
   const np = prompt('给「' + u.username + '」设置新密码（至少 6 位）：');
   if (!np) return;
   try {
-    await post('/api/admin/users/update', { id: u.id, password: np });
+    await postOk('/api/admin/users/update', { id: u.id, password: np });
     tip('密码已重置');
   } catch (e) { tip('操作失败：' + e.message, true); }
 }
 async function resetLock(u) {
   try {
-    await post('/api/admin/users/reset', { id: u.id });
+    await postOk('/api/admin/users/reset', { id: u.id });
     tip('已解锁 ' + u.username);
     loadUsers();
   } catch (e) { tip('操作失败：' + e.message, true); }
@@ -253,14 +267,14 @@ async function resetLock(u) {
 async function delUser(u) {
   if (!confirm('确定删除用户「' + u.username + '」？')) return;
   try {
-    await post('/api/admin/users/delete', { id: u.id });
+    await postOk('/api/admin/users/delete', { id: u.id });
     tip('已删除');
     loadUsers();
   } catch (e) { tip('操作失败：' + e.message, true); }
 }
 async function createUser() {
   try {
-    await post('/api/admin/users', {
+    await postOk('/api/admin/users', {
       username: $('nu').value.trim(), password: $('np').value,
       role: $('nr').value, perms: { view: $('nv').checked ? 1 : 0, rebuild: $('nb').checked ? 1 : 0 },
     });
@@ -280,7 +294,7 @@ async function applyPort() {
   if (!(p >= 1024 && p <= 65535)) { tip('端口需在 1024–65535 之间', true); return; }
   if (!confirm('把服务端口改为 ' + p + '？改完当前地址会失效，需要用新端口访问。')) return;
   try {
-    const r = await post('/api/admin/port', { port: p });
+    const r = await postOk('/api/admin/port', { port: p });
     if (!r.ok) { tip('改端口失败：' + (r.error || '未知'), true); return; }
     tip('端口已改为 ' + p + '，稍候请访问 http://' + location.hostname + ':' + p + '/');
   } catch (e) {
