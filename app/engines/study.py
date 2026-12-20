@@ -446,7 +446,9 @@ class StudyEngine:
         return False
 
     def _print_chapter_plan(self, course: dict, tasks: list[dict],
-                            pending_by_kid: dict | None = None) -> None:
+                            pending_by_kid: dict | None = None,
+                            queue_tasks: list[dict] | None = None,
+                            server: tuple[int, int] | None = None) -> None:
         """按章节列出每个任务点的完成情况，刷课之前先让人看清全貌。
 
         输出形如::
@@ -509,6 +511,10 @@ class StudyEngine:
                 need_quiz += max(0, qt - qd)
             if isinstance(left, int) and left > 0:
                 parts.append(f"服务端待完成 {left}")
+            elif isinstance(left, int) and left == 0 and qt > qd:
+                # 服务端这个章节节点已打勾（icon_yiwanc）：本地残留的「作答未提交」不是待办，
+                # 本轮不会去碰它们（precheck 只回查服务端仍未完成的章节）。
+                parts.append("（服务端该章已通过，作答不再处理）")
             if not parts:
                 continue
             all_done = left == 0 if isinstance(left, int) else all(
@@ -521,11 +527,36 @@ class StudyEngine:
 
         for _idx, line in sorted(rows):
             emit_log("INFO", MODULE, line, acc)
-        server_left = sum(v for v in pending_by_kid.values() if isinstance(v, int))
-        suffix = f"；服务端合计 {server_left} 个任务点" if pending_by_kid else ""
+        if queue_tasks is None:
+            # 兼容旧调用（只给了全量任务）：照旧给本地记录口径，明确标注「别当待办数」
+            server_left = sum(v for v in pending_by_kid.values() if isinstance(v, int))
+            suffix = f"；服务端合计 {server_left} 个任务点" if pending_by_kid else ""
+            emit_log("INFO", MODULE,
+                     f"──── 本地待处理附件：视频 {need_video} 个 / PPT {need_doc} 个 / "
+                     f"作答 {need_quiz} 个{suffix}（✓ 的不会再刷）────", acc)
+            return
+        # 新口径：直接数「本轮真正要跑的任务」（precheck 卡片核对后的队列），
+        # 不再拿本地任务表的未完成条数冒充待办（那里面混着服务端已通过/永久跳过的记录）。
+        q = list(queue_tasks)
+        qv = sum(1 for t in q if t.get("task_type") in ("video", "audio"))
+        qdoc = sum(1 for t in q if t.get("task_type") in ("document", "ppt"))
+        qq = sum(1 for t in q if t.get("task_type") in ("quiz", "homework"))
+        qother = len(q) - qv - qdoc - qq
+        srv = ""
+        try:
+            if server and int(server[1]) >= 0:
+                srv = f"；服务端进度 {int(server[0])}/{int(server[1])} 个任务点"
+        except (TypeError, ValueError, IndexError):
+            srv = ""
+        local_left = need_video + need_doc + need_quiz
+        stale = ""
+        if local_left > len(q):
+            stale = (f"；本地记录另有 {local_left - len(q)} 个未标完成"
+                     f"（服务端已通过或已永久跳过，本轮不处理）")
+        extra = f" / 其它 {qother}" if qother else ""
         emit_log("INFO", MODULE,
-                 f"──── 本地待处理附件：视频 {need_video} 个 / PPT {need_doc} 个 / "
-                 f"作答 {need_quiz} 个{suffix}（✓ 的不会再刷）────", acc)
+                 f"──── 本轮待处理 {len(q)} 个任务：视频 {qv} / PPT {qdoc} / 作答 {qq}{extra}"
+                 f"{srv}{stale} ────", acc)
 
     def run_course(self, course_ref: int) -> dict:
         course = CourseRepo.get(course_ref)
@@ -599,6 +630,8 @@ class StudyEngine:
         self._print_chapter_plan(
             course, TaskRepo.list_for_course(course_ref),
             precheck.get("pending_by_kid") or {},
+            queue_tasks=list(tasks),
+            server=(precheck.get("done"), precheck.get("total")),
         )
         emit_log("INFO", MODULE, f"开始刷课：{course['name']}（{len(tasks)} 个待完成任务点）",
                  self.session.account_id)
