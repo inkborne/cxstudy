@@ -37,7 +37,7 @@ MODULE = "web-admin"
 ROLE_LABEL = {"admin": "管理员", "user": "普通用户"}
 
 
-from ..anim import MotionButton
+from ..anim import MotionButton, CenteredComboBox
 
 class WebAdminPage(QWidget):
     """后台账号管理页。"""
@@ -103,7 +103,7 @@ class WebAdminPage(QWidget):
         self.in_pwd.setPlaceholderText("密码（≥6 位）")
         self.in_pwd.setEchoMode(QLineEdit.Password)
         self.in_pwd.setMinimumWidth(150)
-        self.in_role = QComboBox()
+        self.in_role = CenteredComboBox()
         self.in_role.addItems(["普通用户", "管理员"])
         self.ck_view = QCheckBox("查看")
         self.ck_view.setChecked(True)

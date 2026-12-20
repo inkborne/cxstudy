@@ -8,6 +8,17 @@
 > → UI 细节修复（下拉/菜单/账号操作列）+ 按 Qt 官方 `qt-ui-design` 技能优化（0.0.194）。
 > 0.0.184 的「液态玻璃」尝试实测有重影且无磨砂，已在 0.0.185 撤回。
 
+## 2026-12-20（续 5）— 下拉框（QComboBox）当前项文字也居中（0.0.199）
+
+- QComboBox 没有 `setAlignment`，QSS 的 `text-align: center` 对它也不生效（离屏截图对比 before/after 字节级一致）。
+- 新增 `anim.CenteredComboBox(QComboBox)`：`paintEvent` 里把 `opt.currentText` 清空后让样式只画背景/边框/箭头，
+  再用 QPainter 在整框几何中心画当前项文字（颜色跟随主题 text / 禁用时 textDisabled；过长时省略）。
+  宽度被拉伸/收窄时每次重绘都按当前宽度重新居中。
+- 全站 9 处 `QComboBox()` 全部换成 `CenteredComboBox()`：课程页筛选、运行监控筛选、历史日志筛选、
+  配置页主题/倍速、后台管理的角色下拉。
+- 实测墨迹中心 vs 控件中心：220px 宽 → 106 vs 109.5；400px 宽 → 196 vs 199.5（固定 3.5px 来自右全角括号字怀，随宽度不变 = 始终居中）。
+- 新增测试 `test_centered_combo_text_is_centered_and_stays_on_resize`；全量 **341 项通过**；截图重生成并核对。
+
 ## 2026-12-20（续 4）— 数字输入框文字居中（0.0.198）
 
 - 配置页所有 QSpinBox / QDoubleSpinBox（最大并发账号、任务重试次数、熔断阈值、保活间隔、

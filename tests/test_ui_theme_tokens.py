@@ -131,3 +131,24 @@ def test_numeric_inputs_are_center_aligned(qt_app):
     dbl = SettingsPage._double(stub, "k2", 0.0, 1.0, 2, " 比例")
     assert bool(sb.alignment() & Qt.AlignHCenter)
     assert bool(dbl.alignment() & Qt.AlignHCenter)
+
+
+def test_centered_combo_text_is_centered_and_stays_on_resize(qt_app):
+    """QComboBox 文字居中：不同宽度下文字墨迹中心都贴住控件中心。"""
+    from app.ui.anim import CenteredComboBox
+
+    for w in (220, 400):
+        c = CenteredComboBox()
+        c.addItems(["深色（默认）", "浅色"])
+        c.resize(w, 40)
+        c.show()
+        qt_app.processEvents()
+        try:
+            img = c.grab().toImage()
+            xs = [x for y in range(8, 32) for x in range(4, w - 4)
+                  if img.pixelColor(x, y).lightness() > 140]
+            assert xs
+            center = (min(xs) + max(xs)) / 2
+            assert abs(center - (w - 1) / 2) < 8, (w, center)
+        finally:
+            c.close()

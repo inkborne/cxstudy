@@ -45,7 +45,7 @@ STATUS_LABEL = {"pending": "待完成", "running": "进行中", "done": "已完�
 TITLE_WIDTH = 520
 
 
-from ..anim import MotionButton, StyledMenu
+from ..anim import MotionButton, StyledMenu, CenteredComboBox
 
 def _is_hidden_course(course: dict, hide_unstarted: bool) -> bool:
     """课程是否应从列表隐藏。
@@ -123,7 +123,7 @@ class CoursePage(QWidget):
         self.title.setFixedWidth(TITLE_WIDTH)
         bar.addWidget(self.title)
         bar.addSpacing(12)
-        self.filter_box = QComboBox()
+        self.filter_box = CenteredComboBox()
         self.filter_box.addItems(["全部课程", "只显示未完成", "只显示进行中"])
         self.filter_box.currentIndexChanged.connect(self.refresh)
         bar.addWidget(self.filter_box)

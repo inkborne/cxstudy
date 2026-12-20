@@ -31,7 +31,7 @@ from ...core.bus import emit_log
 from ...core.repo import ConfigRepo
 
 
-from ..anim import MotionButton
+from ..anim import MotionButton, CenteredComboBox
 
 class SettingsPage(QWidget):
     #: 配置保存成功后发出；主窗口据此重启用停保活定时器等。
@@ -142,7 +142,7 @@ class SettingsPage(QWidget):
             self.page_speed_mode,
         )
 
-        self.speed_combo = QComboBox()
+        self.speed_combo = CenteredComboBox()
         for label, value in (
             ("1× 正常", "1"), ("1.5×", "1.5"), ("2× 稳妥", "2"),
             ("4× 极速", "4"),
@@ -400,7 +400,7 @@ class SettingsPage(QWidget):
     # ---------------------------------------------------------- 控件工厂
     def _theme_combo(self) -> QComboBox:
         """主题选择：选中即应用 + 落库（ui.theme = dark / light）。"""
-        widget = QComboBox()
+        widget = CenteredComboBox()
         widget.addItem("深色（默认）", "dark")
         widget.addItem("浅色", "light")
         self._widgets["ui.theme"] = widget

@@ -45,7 +45,7 @@ UNIT_LABEL = {
 # 日志级别配色走主题 token（theme.level_color），深浅主题自动适配。
 
 
-from ..anim import MotionButton
+from ..anim import MotionButton, CenteredComboBox
 
 def _duration_text(value) -> str:
     if value is None:
@@ -189,13 +189,13 @@ class MonitorPage(QWidget):
         row = QHBoxLayout()
         row.addWidget(QLabel("运行日志"))
         # 账号筛选：多账号时只看聚焦账号的日志，避免两条日志混在一起
-        self.account_box = QComboBox()
+        self.account_box = CenteredComboBox()
         self.account_box.addItem("全部账号", None)
         for aid in sorted(self._account_labels):
             self.account_box.addItem(self._account_labels[aid], aid)
         self.account_box.currentIndexChanged.connect(self._on_account_filter_changed)
         row.addWidget(self.account_box)
-        self.level_box = QComboBox()
+        self.level_box = CenteredComboBox()
         self.level_box.addItems(["全部", "INFO", "WARN", "ERROR"])
         # 级别筛选要对已有日志也生效：保留最近的原始 payload，切换筛选时重渲染
         self._log_buffer: deque = deque(maxlen=800)

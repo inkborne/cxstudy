@@ -34,7 +34,7 @@ from ..workers import run_async
 # 日志级别配色走主题 token（theme.level_color），深浅主题自动适配。
 
 
-from ..anim import MotionButton
+from ..anim import MotionButton, CenteredComboBox
 
 class _LogTableModel(QAbstractTableModel):
     """虚拟化日志表；只绘制可见行，不为每一格创建 QWidgetItem。"""
@@ -142,14 +142,14 @@ class HistoryPage(QWidget):
         fl.setContentsMargins(14, 10, 14, 10)
         fl.setSpacing(10)
 
-        self.account_box = QComboBox()
+        self.account_box = CenteredComboBox()
         self.account_box.addItem("全部账号", None)
         self.account_box.setMinimumWidth(150)
-        self.level_box = QComboBox()
+        self.level_box = CenteredComboBox()
         self.level_box.addItem("全部级别", "")
         for level in ("INFO", "WARN", "ERROR", "DEBUG"):
             self.level_box.addItem(level, level)
-        self.module_box = QComboBox()
+        self.module_box = CenteredComboBox()
         self.module_box.addItem("全部模块", "")
         self.module_box.setMinimumWidth(120)
         self.search = QLineEdit()

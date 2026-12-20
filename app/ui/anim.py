@@ -137,6 +137,40 @@ class MotionButton(QPushButton):
             p.end()
 
 
+class CenteredComboBox(QComboBox):
+    """QComboBox 的当前项文字居中。
+
+    QComboBox 没有 setAlignment，QSS 的 text-align 对它也不生效（实测 before/after 截图完全一样），
+    所以自己画：把 currentText 清空后让样式只画框/背景/下拉箭头，再用 QPainter 在整框几何中心画文字。
+    宽度被拉伸/收窄时每次重绘都按当前宽度重新居中；文字过长按可用宽度省略。
+    """
+
+    def paintEvent(self, event):  # noqa: N802
+        from PySide6.QtGui import QColor
+        from PySide6.QtWidgets import QStyle, QStyleOptionComboBox, QStylePainter
+
+        painter = QStylePainter(self)
+        opt = QStyleOptionComboBox()
+        self.initStyleOption(opt)
+        text = opt.currentText
+        opt.currentText = ""          # 样式只画背景/边框/箭头，不画文字
+        painter.drawComplexControl(QStyle.CC_ComboBox, opt)
+        if text:
+            try:
+                from . import theme as _t
+
+                col = QColor(_t.color("text" if self.isEnabled() else "textDisabled"))
+            except Exception:
+                col = self.palette().color(self.foregroundRole())
+            fm = self.fontMetrics()
+            avail = max(0, self.width() - 24 - 56)   # 右侧 24px 箭头区，两侧各留余量
+            shown = fm.elidedText(text, Qt.ElideRight, avail) if avail > 0 else ""
+            if shown:
+                painter.setPen(col)
+                painter.drawText(self.rect(), Qt.AlignCenter, shown)
+        painter.end()
+
+
 class StyledMenu(QMenu):
     """圆角菜单：QSS 给 QMenu 画了圆角/边框，但弹出窗口默认是方底不透明 → 四角露出直角底色。
     这里给菜单窗口开透明背景 + 去边框/阴影，圆角才真的圆。
