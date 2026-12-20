@@ -185,3 +185,20 @@ def test_admin_html_treats_ok_false_as_failure():
     for a in ("/api/admin/users/update", "/api/admin/users/reset", "/api/admin/users/delete",
               "/api/admin/users'", "/api/admin/port"):
         assert ("postOk(" + "'" + a) in html or ("postOk(" + '"' + a) in html, a
+
+
+def test_admin_html_redesigned_markup_and_no_native_prompt():
+    """网页后台改版：关键元素 id 齐全；不再用原生 prompt()/confirm()（改用页内模态框）。"""
+    import re
+    from pathlib import Path
+
+    html = (Path(__file__).resolve().parent.parent / "app" / "server" / "admin.html").read_text(encoding="utf-8")
+    for el_id in ("loginView", "appView", "whoName", "whoRole", "adminPanel", "userPanel", "myPerms", "noAccess",
+                  "userRows", "userEmpty", "q", "tip", "btnLogout", "btnCreate", "btnPort", "port", "nu", "np", "nr",
+                  "nv", "nb", "btnLogin", "loginErr", "u", "p", "mask", "mTitle", "mSub", "mBody", "mErr", "mCancel", "mOk"):
+        assert 'id="' + el_id + '"' in html, el_id
+    code = html.split("<script>", 1)[1]
+    assert not re.search(r"(?<![.\w])(prompt|confirm|alert)\s*\(", code), "原生弹窗应改为页内模态框"
+    assert "function askConfirm(" in html and "function openModal(" in html
+    assert "function editPerms(u)" in html and 'id="pmView"' in html and 'id="pmRebuild"' in html
+    assert 'id="pmPwd"' in html and 'id="pmEye"' in html

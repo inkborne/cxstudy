@@ -5,111 +5,267 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CxStudy 后台管理</title>
 <style>
-  :root { --bg:#0f141b; --card:#151c26; --line:#223044; --text:#e5edf7; --dim:#8a97a5; --ok:#2ecc71; --warn:#e6a23c; --bad:#e06c75; --pri:#2b6cb0; }
+  :root {
+    --bg:#0E1116; --chrome:#12161C; --surface:#161B22; --surface-alt:#1A2028; --surface-hover:#212832;
+    --surface-active:#26303C; --border:#262E38; --border-strong:#37424F; --divider:#1E252E;
+    --text:#E8EDF4; --text-2:#96A2B3; --text-3:#6B7787; --text-disabled:#46505D;
+    --accent:#0A84FF; --accent-hover:#3B9BFF; --accent-pressed:#0A6FD8; --accent-soft:#152B44;
+    --accent-border:#2B4C72; --accent-text:#FFFFFF;
+    --success:#30D158; --warning:#E5B24A; --danger:#FF6B6B; --danger-soft:#2E1A1E; --danger-border:#5A3037;
+    --info:#6AB3FF; --field-bg:#0F141B; --field-border:#2C3745; --field-focus:#3E6FA6;
+    --radius:10px; --radius-sm:8px;
+  }
   * { box-sizing:border-box; }
+  html, body { height:100%; }
   body { margin:0; background:var(--bg); color:var(--text);
-         font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif; padding:20px; }
-  h1 { font-size:22px; margin:0 0 4px; }
-  .sub { color:var(--dim); font-size:13px; margin-bottom:18px; }
-  input, select, button { background:#0d1219; color:var(--text); border:1px solid var(--line);
-                  border-radius:8px; padding:9px 12px; font-size:14px; outline:none; }
-  input:focus, select:focus { border-color:#304a67; }
-  button { cursor:pointer; }
-  button.primary { background:var(--pri); border-color:var(--pri); }
-  button.primary:hover { background:#3479c0; }
-  button.danger { background:#3a1d20; border-color:#5a2a2e; color:#e08a90; }
-  button.ghost { background:#0d1219; }
-  button:disabled { opacity:.5; cursor:default; }
-  .box { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; max-width:420px; margin:60px auto; }
-  .box h2 { font-size:17px; margin:0 0 16px; }
-  .field { display:flex; flex-direction:column; gap:6px; margin-bottom:14px; }
-  .field label { color:var(--dim); font-size:13px; }
-  .field input { width:100%; }
-  .err { color:var(--bad); font-size:13px; min-height:18px; margin-bottom:8px; }
-  .topbar { display:flex; align-items:center; gap:12px; margin-bottom:18px; flex-wrap:wrap; }
-  .topbar .who { margin-left:auto; color:var(--dim); font-size:13px; }
-  .tag { padding:2px 9px; border-radius:20px; font-size:12px; }
-  .tag.admin { background:rgba(230,162,60,.16); color:var(--warn); }
-  .tag.user { background:rgba(43,108,176,.18); color:#6ea8dc; }
-  .tag.on { background:rgba(46,204,113,.16); color:var(--ok); }
-  .tag.off { background:rgba(224,108,117,.16); color:var(--bad); }
-  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
-  th, td { text-align:left; padding:11px 12px; border-bottom:1px solid var(--line); font-size:14px; }
-  th { color:var(--dim); font-weight:500; background:#111823; }
-  tr:last-child td { border-bottom:none; }
-  .btnrow { display:flex; gap:6px; flex-wrap:wrap; }
-  .btnrow button { padding:5px 10px; font-size:12px; border-radius:6px; }
-  .panel { margin-top:22px; }
-  .panel h3 { font-size:15px; margin:0 0 12px; }
-  .grid { display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; }
-  .grid .field { margin-bottom:0; }
-  .grid .field input { min-width:160px; }
-  .empty { padding:34px; text-align:center; color:var(--dim); }
-  .perms label { display:inline-flex; gap:5px; align-items:center; margin-right:14px; color:#c3cedb; font-size:13px; }
-  #tip { margin-top:14px; color:var(--dim); font-size:13px; min-height:18px; }
+         font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif;
+         font-size:14px; line-height:1.5; -webkit-font-smoothing:antialiased; }
+  ::selection { background:var(--accent-soft); color:var(--text); }
+  button, input, select { font:inherit; }
   .hidden { display:none !important; }
+
+  /* ---------- 品牌 ---------- */
+  .brand { display:flex; align-items:center; gap:10px; }
+  .mark { width:34px; height:34px; border-radius:9px; background:var(--accent); color:var(--accent-text);
+          display:inline-flex; align-items:center; justify-content:center; font-weight:700; font-size:17px;
+          flex:none; }
+  .brand h1 { font-size:19px; margin:0; font-weight:700; letter-spacing:.2px; }
+  .brand .sub { font-size:12px; color:var(--text-2); margin-top:1px; }
+
+  /* ---------- 登录 ---------- */
+  .login-wrap { min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; }
+  .login-card { width:100%; max-width:392px; background:var(--surface); border:1px solid var(--border);
+                border-radius:14px; padding:28px 28px 22px; box-shadow:0 18px 48px rgba(0,0,0,.35); }
+  .login-card .brand { margin-bottom:22px; }
+  .login-card h2 { font-size:17px; margin:0 0 16px; font-weight:600; color:var(--text); }
+
+  /* ---------- 表单 ---------- */
+  .field { display:flex; flex-direction:column; gap:6px; }
+  .field > label { color:var(--text-2); font-size:12px; }
+  input, select { background:var(--field-bg); color:var(--text); border:1px solid var(--field-border);
+                  border-radius:var(--radius-sm); padding:9px 11px; font-size:14px; outline:none;
+                  transition:border-color .12s ease, background-color .12s ease; width:100%; }
+  input::placeholder { color:var(--text-3); }
+  input:hover, select:hover { border-color:var(--border-strong); }
+  input:focus, select:focus { border-color:var(--field-focus); }
+  input[type=number] { text-align:center; }
+  .login-card .field { margin-bottom:14px; }
+  .pw-wrap { position:relative; }
+  .pw-wrap input { padding-right:52px; }
+  .pw-eye { position:absolute; right:6px; top:50%; transform:translateY(-50%); background:transparent;
+            border:none; color:var(--text-2); font-size:12px; padding:4px 8px; border-radius:6px; cursor:pointer; }
+  .pw-eye:hover { color:var(--text); background:var(--surface-hover); }
+  .err { color:var(--danger); font-size:13px; min-height:18px; margin:-4px 0 8px; }
+  .hint { color:var(--text-3); font-size:12px; margin-top:10px; }
+
+  button { cursor:pointer; background:var(--surface-alt); color:var(--text); border:1px solid var(--border-strong);
+           border-radius:var(--radius-sm); padding:8px 14px; font-size:13px; line-height:1.2;
+           transition:background-color .12s ease, border-color .12s ease, color .12s ease, opacity .12s ease; }
+  button:hover { background:var(--surface-hover); border-color:var(--accent-border); }
+  button:active { background:var(--surface-active); }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-text); font-weight:600; }
+  button.primary:hover { background:var(--accent-hover); border-color:var(--accent-hover); }
+  button.primary:active { background:var(--accent-pressed); }
+  button.ghost { background:transparent; }
+  button.danger { background:var(--danger-soft); border-color:var(--danger-border); color:var(--danger); }
+  button.danger:hover { border-color:var(--danger); }
+  button.sm { padding:5px 10px; font-size:12px; border-radius:6px; }
+  button.block { width:100%; padding:10px 14px; font-size:14px; }
+  button:disabled { opacity:.45; cursor:default; pointer-events:none; }
+
+  /* ---------- 顶栏 ---------- */
+  .topbar { display:flex; align-items:center; gap:12px; padding:14px 24px; background:var(--chrome);
+            border-bottom:1px solid var(--divider); position:sticky; top:0; z-index:5; }
+  .topbar .brand h1 { font-size:17px; }
+  .who { margin-left:auto; display:flex; align-items:center; gap:10px; color:var(--text-2); font-size:13px; }
+  .who #whoName { color:var(--text); }
+
+  .wrap { max-width:1080px; margin:0 auto; padding:22px 24px 40px; }
+  .card { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:18px 20px; }
+  .panel { margin-bottom:18px; }
+  .panel h3 { font-size:15px; margin:0 0 12px; font-weight:700; }
+  .panel-head { display:flex; align-items:center; gap:12px; margin-bottom:12px; }
+  .panel-head h3 { margin:0; }
+  .search { margin-left:auto; max-width:220px; padding:6px 10px; font-size:13px; }
+
+  /* ---------- 标签 ---------- */
+  .tag { display:inline-flex; align-items:center; padding:1px 9px; border-radius:20px; font-size:12px;
+         border:1px solid transparent; white-space:nowrap; }
+  .tag.admin { background:rgba(229,178,74,.14); color:var(--warning); border-color:rgba(229,178,74,.28); }
+  .tag.user { background:var(--accent-soft); color:var(--info); border-color:var(--accent-border); }
+  .tag.on { background:rgba(48,209,88,.12); color:var(--success); border-color:rgba(48,209,88,.28); }
+  .tag.off { background:var(--danger-soft); color:var(--danger); border-color:var(--danger-border); }
+  .chip { display:inline-flex; align-items:center; gap:4px; padding:1px 8px; border-radius:6px; font-size:12px;
+          margin-right:6px; background:var(--surface-alt); color:var(--text-2); border:1px solid var(--border); }
+  .chip.yes { color:var(--success); border-color:rgba(48,209,88,.28); background:rgba(48,209,88,.10); }
+  .chip.no { color:var(--text-3); }
+
+  /* ---------- 表格 ---------- */
+  .table-wrap { overflow-x:auto; border:1px solid var(--border); border-radius:10px; }
+  table { width:100%; border-collapse:collapse; min-width:760px; }
+  th, td { text-align:left; padding:11px 14px; border-bottom:1px solid var(--divider); font-size:13px; vertical-align:middle; }
+  th { color:var(--text-2); font-weight:600; font-size:12px; background:var(--surface-alt); white-space:nowrap; }
+  tbody tr:last-child td { border-bottom:none; }
+  tbody tr:hover td { background:var(--surface-hover); }
+  td.name { font-weight:600; }
+  .dim { color:var(--text-3); }
+  .btnrow { display:flex; gap:6px; flex-wrap:wrap; }
+  .empty { padding:26px; text-align:center; color:var(--text-3); font-size:13px; }
+
+  /* ---------- 网格表单 ---------- */
+  .grid { display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end; }
+  .grid .field { min-width:150px; flex:1 1 150px; }
+  .grid .field.grow-0 { flex:0 0 auto; min-width:0; }
+  .grid button { flex:none; }
+  .perms { display:flex; gap:14px; align-items:center; min-height:38px; }
+
+  /* ---------- 开关 ---------- */
+  .switch { position:relative; display:inline-flex; align-items:center; gap:8px; cursor:pointer; user-select:none;
+            color:var(--text-2); font-size:13px; }
+  .switch input { position:absolute; opacity:0; width:0; height:0; }
+  .switch .track { width:36px; height:20px; border-radius:10px; background:var(--border-strong); position:relative;
+                   transition:background-color .15s ease; flex:none; }
+  .switch .track::after { content:""; position:absolute; left:2px; top:2px; width:16px; height:16px; border-radius:50%;
+                          background:#C9D1DC; transition:left .15s ease, background-color .15s ease; }
+  .switch input:checked + .track { background:var(--accent); }
+  .switch input:checked + .track::after { left:18px; background:#fff; }
+  .switch input:focus-visible + .track { outline:2px solid var(--accent); outline-offset:2px; }
+  .switch input:disabled + .track { opacity:.45; }
+
+  /* ---------- 提示 toast ---------- */
+  #tip.toast { position:fixed; left:50%; bottom:26px; transform:translateX(-50%); background:var(--surface-active);
+               border:1px solid var(--border-strong); color:var(--text); padding:9px 16px; border-radius:10px;
+               font-size:13px; box-shadow:0 10px 30px rgba(0,0,0,.45); z-index:50; max-width:80vw; }
+  #tip.toast.err { border-color:var(--danger-border); color:var(--danger); }
+  #tip.toast.ok { border-color:rgba(48,209,88,.4); color:var(--success); }
+
+  /* ---------- 模态框 ---------- */
+  .mask { position:fixed; inset:0; background:rgba(5,8,12,.62); display:flex; align-items:center; justify-content:center;
+          padding:20px; z-index:40; }
+  .modal { width:100%; max-width:400px; background:var(--surface); border:1px solid var(--border-strong);
+           border-radius:14px; padding:20px 22px 18px; box-shadow:0 24px 60px rgba(0,0,0,.5); }
+  .modal h3 { margin:0 0 6px; font-size:16px; }
+  .modal .m-sub { color:var(--text-2); font-size:13px; margin-bottom:14px; word-break:break-all; }
+  .modal .m-err { color:var(--danger); font-size:12px; min-height:16px; margin-top:6px; }
+  .modal .m-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:16px; }
+  .modal .field { margin-bottom:10px; }
+  .modal .switch-row { display:flex; align-items:center; justify-content:space-between; padding:9px 0;
+                       border-bottom:1px solid var(--divider); }
+  .modal .switch-row:last-of-type { border-bottom:none; }
+
+  @media (max-width:640px) {
+    .wrap { padding:14px 12px 30px; }
+    .topbar { padding:10px 12px; flex-wrap:wrap; }
+    .login-card { padding:22px 18px 18px; }
+    .grid .field { flex:1 1 100%; }
+  }
 </style>
 </head>
 <body>
-  <div id="loginView" class="box">
-    <h2>后台管理登录</h2>
-    <div class="field"><label>账号</label><input id="u" autocomplete="username"></div>
-    <div class="field"><label>密码</label><input id="p" type="password" autocomplete="current-password"></div>
-    <div class="err" id="loginErr"></div>
-    <button class="primary" id="btnLogin" style="width:100%">登录</button>
-    <div style="margin-top:14px;color:#5a6675;font-size:12px">连续错 5 次会锁定 5 分钟，再错翻倍。</div>
+  <!-- ============================== 登录 ============================== -->
+  <div id="loginView" class="login-wrap">
+    <div class="login-card">
+      <div class="brand"><span class="mark">C</span>
+        <div><h1>CxStudy</h1><div class="sub">学习任务自动化 · 后台管理</div></div>
+      </div>
+      <h2>登录后台</h2>
+      <div class="field"><label for="u">账号</label>
+        <input id="u" autocomplete="username" placeholder="管理员或已授权的账号"></div>
+      <div class="field"><label for="p">密码</label>
+        <div class="pw-wrap"><input id="p" type="password" autocomplete="current-password" placeholder="请输入密码">
+          <button type="button" class="pw-eye" id="eyeP" tabindex="-1">显示</button></div></div>
+      <div class="err" id="loginErr"></div>
+      <button class="primary block" id="btnLogin">登录</button>
+      <div class="hint">连续输错 5 次会锁定 5 分钟，再错翻倍。</div>
+    </div>
   </div>
 
+  <!-- ============================== 后台 ============================== -->
   <div id="appView" class="hidden">
     <div class="topbar">
-      <h1 style="margin:0">CxStudy 后台管理</h1>
-      <div class="who"><span id="whoName"></span> <span id="whoRole" class="tag"></span>
-        <button class="ghost" id="btnLogout" style="margin-left:10px;padding:5px 12px">退出</button>
+      <div class="brand"><span class="mark">C</span>
+        <div><h1>CxStudy 后台管理</h1><div class="sub">账号 · 权限 · 服务</div></div>
+      </div>
+      <div class="who"><span id="whoName"></span><span id="whoRole" class="tag"></span>
+        <button class="ghost sm" id="btnLogout">退出</button>
       </div>
     </div>
 
-    <div id="adminPanel">
-      <div class="panel">
-        <h3>用户列表</h3>
-        <table>
-          <thead><tr><th>账号</th><th>角色</th><th>状态</th><th>权限</th><th>锁定</th><th>操作</th></tr></thead>
-          <tbody id="userRows"></tbody>
-        </table>
-      </div>
-      <div class="panel">
-        <h3>新建用户</h3>
-        <div class="grid">
-          <div class="field"><label>账号</label><input id="nu"></div>
-          <div class="field"><label>密码</label><input id="np" type="password"></div>
-          <div class="field"><label>角色</label>
-            <select id="nr"><option value="user">普通用户</option><option value="admin">管理员</option></select></div>
-          <div class="field"><label>权限</label>
-            <div class="perms"><label><input type="checkbox" id="nv" checked>查看</label>
-            <label><input type="checkbox" id="nb">重刷</label></div></div>
-          <button class="primary" id="btnCreate">创建</button>
-        </div>
-      </div>
-      <div class="panel">
-        <h3>服务设置</h3>
-        <div class="grid">
-          <div class="field"><label>监听端口</label><input id="port" type="number" min="1024" max="65535"></div>
-          <button class="primary" id="btnPort">应用（重启服务）</button>
-        </div>
-        <div style="color:#5a6675;font-size:12px;margin-top:8px">改端口后当前地址立即失效，请用新端口访问；学员端不显示端口。</div>
-      </div>
-    </div>
+    <div class="wrap">
+      <div id="adminPanel">
+        <section class="panel card">
+          <div class="panel-head">
+            <h3>用户列表</h3>
+            <input id="q" class="search" placeholder="搜索账号…" autocomplete="off">
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>账号</th><th>角色</th><th>状态</th><th>权限</th><th>锁定</th><th>操作</th></tr></thead>
+              <tbody id="userRows"></tbody>
+            </table>
+          </div>
+          <div id="userEmpty" class="empty hidden">还没有其他用户，用下面的表单新建一个。</div>
+        </section>
 
-    <div id="userPanel" class="panel hidden">
-      <h3>我的权限</h3>
-      <div id="myPerms" style="color:var(--dim);font-size:14px"></div>
-      <div class="empty" id="noAccess">你当前没有数据查看权限，请联系管理员开通。</div>
+        <section class="panel card">
+          <h3>新建用户</h3>
+          <div class="grid">
+            <div class="field"><label for="nu">账号</label><input id="nu" placeholder="至少 2 个字符" autocomplete="off"></div>
+            <div class="field"><label for="np">密码</label><input id="np" type="password" placeholder="至少 6 位" autocomplete="new-password"></div>
+            <div class="field grow-0"><label for="nr">角色</label>
+              <select id="nr"><option value="user">普通用户</option><option value="admin">管理员</option></select></div>
+            <div class="field grow-0"><label>权限</label>
+              <div class="perms">
+                <label class="switch"><input type="checkbox" id="nv" checked><span class="track"></span><span>查看</span></label>
+                <label class="switch"><input type="checkbox" id="nb"><span class="track"></span><span>重刷</span></label>
+              </div></div>
+            <button class="primary" id="btnCreate">创建用户</button>
+          </div>
+          <div class="hint">普通用户的权限按上面的开关授予；管理员固定拥有全部权限，不可停用或删除。</div>
+        </section>
+
+        <section class="panel card">
+          <h3>服务设置</h3>
+          <div class="grid">
+            <div class="field grow-0"><label for="port">监听端口</label>
+              <input id="port" type="number" min="1024" max="65535" style="width:150px"></div>
+            <button class="primary" id="btnPort">应用（重启服务）</button>
+          </div>
+          <div class="hint">改端口后当前地址立即失效，请用新端口访问；登录会话有效期 12 小时。</div>
+        </section>
+      </div>
+
+      <div id="userPanel" class="panel card hidden">
+        <h3>我的权限</h3>
+        <div id="myPerms" style="margin-bottom:10px"></div>
+        <div class="empty" id="noAccess">你当前没有数据查看权限，请联系管理员开通。</div>
+      </div>
     </div>
-    <div id="tip"></div>
+  </div>
+
+  <!-- toast -->
+  <div id="tip" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- 通用模态框 -->
+  <div id="mask" class="mask hidden">
+    <div class="modal" role="dialog" aria-modal="true">
+      <h3 id="mTitle"></h3>
+      <div class="m-sub" id="mSub"></div>
+      <div id="mBody"></div>
+      <div class="m-err" id="mErr"></div>
+      <div class="m-actions">
+        <button id="mCancel">取消</button>
+        <button class="primary" id="mOk">确定</button>
+      </div>
+    </div>
   </div>
 
 <script>
 const $ = (id) => document.getElementById(id);
 let ME = null;
+
+/* ------------------------------------------------------------ 接口 */
 async function api(path, opts) {
   const r = await fetch(path, Object.assign({ credentials: 'same-origin' }, opts || {}));
   let data = null;
@@ -132,13 +288,69 @@ function postOk(path, body) {
     return r;
   });
 }
-function tip(msg, isErr) {
-  $('tip').textContent = msg || '';
-  $('tip').style.color = isErr ? '#e06c75' : '#8a97a5';
+let _tipTimer = null;
+function tip(msg, isErr, isOk) {
+  const el = $('tip');
+  el.textContent = msg || '';
+  el.className = 'toast' + (isErr ? ' err' : (isOk ? ' ok' : ''));
+  if (!msg) { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden');
+  if (_tipTimer) clearTimeout(_tipTimer);
+  _tipTimer = setTimeout(() => el.classList.add('hidden'), 3200);
 }
 function esc(s) {
-  return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
+
+/* ------------------------------------------------------------ 模态框 */
+let _modalOk = null;
+let _modalCancel = null;
+function closeModal() {
+  $('mask').classList.add('hidden');
+  $('mBody').innerHTML = '';
+  _modalOk = null;
+  _modalCancel = null;
+}
+$('mask').addEventListener('mousedown', (e) => { if (e.target === $('mask')) $('mCancel').click(); });
+$('mCancel').addEventListener('click', () => {
+  const f = _modalCancel;
+  closeModal();
+  if (f) f();
+});
+$('mOk').addEventListener('click', async () => {
+  if (!_modalOk) { closeModal(); return; }
+  const btn = $('mOk');
+  btn.disabled = true;
+  $('mErr').textContent = '';
+  try { await _modalOk(); } catch (e) { $('mErr').textContent = (e && e.message) || '操作失败'; }
+  btn.disabled = false;
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('mask').classList.contains('hidden')) $('mCancel').click();
+});
+function openModal(title, sub, bodyHtml, okText, onOk, danger, onCancel) {
+  $('mTitle').textContent = title;
+  $('mSub').textContent = sub || '';
+  $('mBody').innerHTML = bodyHtml || '';
+  $('mErr').textContent = '';
+  $('mOk').textContent = okText || '确定';
+  $('mOk').className = danger ? 'danger' : 'primary';
+  $('mOk').disabled = false;
+  _modalOk = onOk;
+  _modalCancel = onCancel || null;
+  $('mask').classList.remove('hidden');
+  const first = $('mBody').querySelector('input');
+  if (first) setTimeout(() => first.focus(), 30);
+}
+function askConfirm(title, sub, okText, danger) {
+  return new Promise((resolve) => {
+    openModal(title, sub, '', okText || '确定',
+      async () => { resolve(true); closeModal(); }, danger,
+      () => resolve(false));
+  });
+}
+
+/* ------------------------------------------------------------ 登录 / 视图 */
 async function boot() {
   try {
     const r = await api('/api/admin/me');
@@ -166,8 +378,10 @@ function render() {
     $('adminPanel').classList.add('hidden');
     $('userPanel').classList.remove('hidden');
     const p = ME.perms || {};
-    $('myPerms').innerHTML = '查看：' + (p.view ? '✅' : '❌') + ' · 重刷：' + (p.rebuild ? '✅' : '❌');
-    $('noAccess').textContent = p.view ? '你已获得查看权限。' : '你当前没有数据查看权限，请联系管理员开通。';
+    $('myPerms').innerHTML =
+      '<span class="chip ' + (p.view ? 'yes' : 'no') + '">' + (p.view ? '✓' : '✗') + ' 查看</span>' +
+      '<span class="chip ' + (p.rebuild ? 'yes' : 'no') + '">' + (p.rebuild ? '✓' : '✗') + ' 重刷</span>';
+    $('noAccess').textContent = p.view ? '你已获得查看权限，可打开查课页查看课程进度。' : '你当前没有数据查看权限，请联系管理员开通。';
   }
 }
 async function doLogin() {
@@ -189,32 +403,42 @@ async function doLogin() {
 async function doLogout() {
   try { await post('/api/admin/logout', {}); } catch (e) { /* 忽略 */ }
   ME = null;
+  $('userRows').innerHTML = '';
+  $('p').value = '';
   render();
 }
+
+/* ------------------------------------------------------------ 用户列表 */
+const ROLE_LABEL = { admin: '管理员', user: '普通用户' };
 async function loadUsers() {
   try {
     const r = await api('/api/admin/users');
     const tb = $('userRows');
     tb.innerHTML = '';
-    for (const u of r.users) {
+    const kw = ($('q').value || '').trim().toLowerCase();
+    const users = (r.users || []).filter((u) => !kw || String(u.username).toLowerCase().includes(kw));
+    for (const u of users) {
       const perms = u.perms || {};
       const locked = (u.lock_until || 0) > Date.now() / 1000;
-      const lockTxt = locked ? ('锁定 ' + Math.ceil((u.lock_until - Date.now()/1000) / 60) + ' 分')
+      const lockTxt = locked ? ('锁定中 · ' + Math.ceil((u.lock_until - Date.now()/1000) / 60) + ' 分')
                              : (u.lock_level ? ('等级 ' + u.lock_level) : '—');
+      const permHtml = u.role === 'admin'
+        ? '<span class="chip yes">全部权限</span>'
+        : ('<span class="chip ' + (perms.view ? 'yes' : 'no') + '">' + (perms.view ? '✓' : '✗') + ' 查看</span>' +
+           '<span class="chip ' + (perms.rebuild ? 'yes' : 'no') + '">' + (perms.rebuild ? '✓' : '✗') + ' 重刷</span>');
       const tr = document.createElement('tr');
       tr.innerHTML =
-        '<td>' + esc(u.username) + '</td>' +
-        '<td><span class="tag ' + (u.role === 'admin' ? 'admin' : 'user') + '">' +
-          (u.role === 'admin' ? '管理员' : '普通') + '</span></td>' +
+        '<td class="name">' + esc(u.username) + '</td>' +
+        '<td><span class="tag ' + (u.role === 'admin' ? 'admin' : 'user') + '">' + ROLE_LABEL[u.role] + '</span></td>' +
         '<td><span class="tag ' + (u.state === 'active' ? 'on' : 'off') + '">' +
           (u.state === 'active' ? '启用' : '停用') + '</span></td>' +
-        '<td>' + (u.role === 'admin' ? '全部' : ('查看' + (perms.view ? '✓' : '✗') + ' 重刷' + (perms.rebuild ? '✓' : '✗'))) + '</td>' +
-        '<td>' + lockTxt + '</td>' +
+        '<td>' + permHtml + '</td>' +
+        '<td class="' + (locked ? '' : 'dim') + '">' + esc(lockTxt) + '</td>' +
         '<td><div class="btnrow" data-id="' + u.id + '"></div></td>';
       tb.appendChild(tr);
       const box = tr.querySelector('.btnrow');
       if (u.role !== 'admin') {
-        addBtn(box, '切换启停', () => toggleState(u));
+        addBtn(box, u.state === 'active' ? '停用' : '启用', () => toggleState(u));
         addBtn(box, '改权限', () => editPerms(u));
         addBtn(box, '重置密码', () => resetPwd(u));
         addBtn(box, '解锁', () => resetLock(u));
@@ -224,79 +448,133 @@ async function loadUsers() {
         addBtn(box, '解锁', () => resetLock(u));
       }
     }
+    $('userEmpty').textContent = kw ? ('没有匹配「' + kw + '」的账号') : '还没有其他用户，用下面的表单新建一个。';
+    $('userEmpty').classList.toggle('hidden', users.length > 0);
   } catch (e) { tip('加载用户失败：' + e.message, true); }
 }
 function addBtn(box, text, fn, cls) {
   const b = document.createElement('button');
+  b.className = 'sm' + (cls ? ' ' + cls : '');
   b.textContent = text;
-  if (cls) b.className = cls;
   b.addEventListener('click', fn);
   box.appendChild(b);
 }
+let _qTimer = null;
+$('q').addEventListener('input', () => { clearTimeout(_qTimer); _qTimer = setTimeout(loadUsers, 180); });
+
 async function toggleState(u) {
   try {
     await postOk('/api/admin/users/update', { id: u.id, state: u.state === 'active' ? 'disabled' : 'active' });
-    tip('已' + (u.state === 'active' ? '停用' : '启用') + ' ' + u.username);
+    tip('已' + (u.state === 'active' ? '停用' : '启用') + ' ' + u.username, false, true);
     loadUsers();
   } catch (e) { tip('操作失败：' + e.message, true); }
 }
-async function editPerms(u) {
-  const v = confirm('给「' + u.username + '」开通查看权限？\n确定=开通，取消=关闭');
-  const b = confirm('给「' + u.username + '」开通重刷权限？\n确定=开通，取消=关闭');
-  try {
-    await postOk('/api/admin/users/update', { id: u.id, perms: { view: v ? 1 : 0, rebuild: b ? 1 : 0 } });
-    tip('权限已更新');
+
+/* 改权限：模态框 + 开关 */
+function editPerms(u) {
+  const p = u.perms || {};
+  const body =
+    '<div class="switch-row"><span>查看（可打开查课页看进度）</span>' +
+      '<label class="switch"><input type="checkbox" id="pmView"' + (p.view ? ' checked' : '') +
+      '><span class="track"></span></label></div>' +
+    '<div class="switch-row"><span>重刷（可在网页端触发课程重刷）</span>' +
+      '<label class="switch"><input type="checkbox" id="pmRebuild"' + (p.rebuild ? ' checked' : '') +
+      '><span class="track"></span></label></div>';
+  openModal('编辑权限', '用户：' + u.username, body, '保存', async () => {
+    const v = $('pmView').checked ? 1 : 0;
+    const b = $('pmRebuild').checked ? 1 : 0;
+    await postOk('/api/admin/users/update', { id: u.id, perms: { view: v, rebuild: b } });
+    closeModal();
+    tip('权限已更新', false, true);
     loadUsers();
-  } catch (e) { tip('操作失败：' + e.message, true); }
+  });
 }
-async function resetPwd(u) {
-  const np = prompt('给「' + u.username + '」设置新密码（至少 6 位）：');
-  if (!np) return;
-  try {
+
+/* 重置密码：模态框 + 显示/隐藏 */
+function resetPwd(u) {
+  const body =
+    '<div class="field"><label>新密码（至少 6 位）</label>' +
+    '<div class="pw-wrap"><input id="pmPwd" type="password" autocomplete="new-password" placeholder="输入新密码">' +
+    '<button type="button" class="pw-eye" id="pmEye" tabindex="-1">显示</button></div></div>';
+  openModal('重置密码', '给「' + u.username + '」设置新密码', body, '保存', async () => {
+    const np = $('pmPwd').value;
+    if ((np || '').length < 6) throw new Error('密码至少 6 位');
     await postOk('/api/admin/users/update', { id: u.id, password: np });
-    tip('密码已重置');
-  } catch (e) { tip('操作失败：' + e.message, true); }
+    closeModal();
+    tip('「' + u.username + '」的密码已重置', false, true);
+  });
+  const eye = $('pmEye');
+  if (eye) eye.addEventListener('click', () => {
+    const inp = $('pmPwd');
+    const show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    eye.textContent = show ? '隐藏' : '显示';
+    inp.focus();
+  });
 }
+
 async function resetLock(u) {
   try {
     await postOk('/api/admin/users/reset', { id: u.id });
-    tip('已解锁 ' + u.username);
+    tip('已解锁 ' + u.username, false, true);
     loadUsers();
   } catch (e) { tip('操作失败：' + e.message, true); }
 }
+
 async function delUser(u) {
-  if (!confirm('确定删除用户「' + u.username + '」？')) return;
+  const ok = await askConfirm('删除用户', '确定删除用户「' + u.username + '」？此操作不可撤销。', '删除', true);
+  if (!ok) return;
   try {
     await postOk('/api/admin/users/delete', { id: u.id });
-    tip('已删除');
+    tip('已删除 ' + u.username, false, true);
     loadUsers();
   } catch (e) { tip('操作失败：' + e.message, true); }
 }
+
 async function createUser() {
+  const name = $('nu').value.trim();
+  const pwd = $('np').value;
+  if (name.length < 2) { tip('账号至少 2 个字符', true); $('nu').focus(); return; }
+  if (pwd.length < 6) { tip('密码至少 6 位', true); $('np').focus(); return; }
+  $('btnCreate').disabled = true;
   try {
     await postOk('/api/admin/users', {
-      username: $('nu').value.trim(), password: $('np').value,
+      username: name, password: pwd,
       role: $('nr').value, perms: { view: $('nv').checked ? 1 : 0, rebuild: $('nb').checked ? 1 : 0 },
     });
     $('nu').value = ''; $('np').value = '';
-    tip('用户已创建');
+    tip('用户「' + name + '」已创建', false, true);
     loadUsers();
-  } catch (e) { tip('创建失败：' + (e.data && e.data.error) || e.message, true); }
+  } catch (e) { tip('创建失败：' + ((e.data && e.data.error) || e.message), true); }
+  $('btnCreate').disabled = false;
 }
+
+/* ------------------------------------------------------------ 登录页交互 */
 $('btnLogin').addEventListener('click', doLogin);
+$('u').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('p').focus(); });
 $('p').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
+$('eyeP').addEventListener('click', () => {
+  const inp = $('p');
+  const show = inp.type === 'password';
+  inp.type = show ? 'text' : 'password';
+  $('eyeP').textContent = show ? '隐藏' : '显示';
+  inp.focus();
+});
 $('btnLogout').addEventListener('click', doLogout);
 $('btnCreate').addEventListener('click', createUser);
+$('np').addEventListener('keydown', (e) => { if (e.key === 'Enter') createUser(); });
+$('nu').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('np').focus(); });
 
-// ---- 服务设置：端口仅管理员可见（学员查课页已移除端口） ----
+/* ------------------------------------------------------------ 服务设置：端口仅管理员可见 */
 async function applyPort() {
   const p = parseInt($('port').value, 10);
   if (!(p >= 1024 && p <= 65535)) { tip('端口需在 1024–65535 之间', true); return; }
-  if (!confirm('把服务端口改为 ' + p + '？改完当前地址会失效，需要用新端口访问。')) return;
+  const ok = await askConfirm('修改监听端口', '把服务端口改为 ' + p + '？改完当前地址会失效，需要用新端口访问。', '应用', false);
+  if (!ok) return;
   try {
     const r = await postOk('/api/admin/port', { port: p });
     if (!r.ok) { tip('改端口失败：' + (r.error || '未知'), true); return; }
-    tip('端口已改为 ' + p + '，稍候请访问 http://' + location.hostname + ':' + p + '/');
+    tip('端口已改为 ' + p + '，稍候请访问 http://' + location.hostname + ':' + p + '/', false, true);
   } catch (e) {
     tip('改端口失败：' + e.message, true);
   }
