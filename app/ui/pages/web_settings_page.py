@@ -98,6 +98,7 @@ class WebSettingsPage(QWidget):
         self.port = QSpinBox()
         self.port.setRange(1024, 65535)
         self.port.setValue(8600)
+        self.port.setAlignment(Qt.AlignCenter)   # 端口号居中；拉伸时保持居中
         self.token = QLineEdit()
         self.token.setPlaceholderText("留空表示不需要口令")
         self._row(body, "监听地址", "0.0.0.0 = 内网可访问；127.0.0.1 = 仅本机。", self.host)

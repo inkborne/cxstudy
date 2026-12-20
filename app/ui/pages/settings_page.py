@@ -438,6 +438,7 @@ class SettingsPage(QWidget):
     def _spin(self, key: str, lo: int, hi: int) -> QSpinBox:
         widget = QSpinBox()
         widget.setRange(lo, hi)
+        widget.setAlignment(Qt.AlignCenter)   # 数字居中；列宽变化（拉伸）时仍保持居中
         self._widgets[key] = widget
         return widget
 
@@ -448,6 +449,7 @@ class SettingsPage(QWidget):
         widget.setDecimals(decimals)
         widget.setSingleStep(0.1 if decimals else 1)
         widget.setSuffix(suffix)
+        widget.setAlignment(Qt.AlignCenter)   # 数字居中；列宽变化（拉伸）时仍保持居中
         self._widgets[key] = widget
         return widget
 

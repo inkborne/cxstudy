@@ -116,3 +116,18 @@ def test_checkboxes_are_toggle_switches(qt_app):
         assert "url(" + imgs["on"] + ")" in q
         assert "url(" + imgs["half"] + ")" in q
     assert theme._toggle_images("dark")["on"] != theme._toggle_images("light")["on"]
+
+
+def test_numeric_inputs_are_center_aligned(qt_app):
+    """SpinBox / DoubleSpinBox 的数字必须水平居中（拉伸列宽时也保持居中）。"""
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import Qt
+
+    from app.ui.pages.settings_page import SettingsPage
+
+    stub = SimpleNamespace(_widgets={})
+    sb = SettingsPage._spin(stub, "k", 0, 10)
+    dbl = SettingsPage._double(stub, "k2", 0.0, 1.0, 2, " 比例")
+    assert bool(sb.alignment() & Qt.AlignHCenter)
+    assert bool(dbl.alignment() & Qt.AlignHCenter)
