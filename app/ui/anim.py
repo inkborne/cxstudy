@@ -171,7 +171,8 @@ class CenteredComboBox(QComboBox):
             except Exception:
                 col = self.palette().color(self.foregroundRole())
             fm = self.fontMetrics()
-            avail = max(0, self.width() - 24 - 56)   # 右侧 24px 箭头区，两侧各留余量
+            # 右侧 24px 是下拉箭头区，左右内边距 QSS 为 9px：可用宽度 = 宽 - 24 - 18 - 4（之前多减了 34px，窄框文字被压成只剩「…」）
+            avail = max(0, self.width() - 24 - 22)
             shown = fm.elidedText(text, Qt.ElideRight, avail) if avail > 0 else ""
             if shown:
                 painter.setPen(col)

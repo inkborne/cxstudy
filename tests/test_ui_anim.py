@@ -128,3 +128,22 @@ def test_combo_popup_items_are_centered(qt_app):
         c.hidePopup()
     finally:
         c.close()
+
+
+def test_narrow_centered_combo_does_not_collapse_to_ellipsis(qt_app):
+    """窄下拉框（如级别筛选 110px）必须完整显示文字，不能被可用宽度公式压成只剩「…」。"""
+    from app.ui.anim import CenteredComboBox
+
+    c = CenteredComboBox()
+    c.addItems(["全部级别"])
+    c.resize(110, 40)
+    c.show()
+    qt_app.processEvents()
+    try:
+        img = c.grab().toImage()
+        xs = [x for y in range(8, 32) for x in range(2, 108)
+              if img.pixelColor(x, y).lightness() > 140]
+        assert xs
+        assert max(xs) - min(xs) > 30, (min(xs), max(xs))   # 「…」只有 ~10px 宽
+    finally:
+        c.close()

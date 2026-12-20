@@ -147,6 +147,7 @@ class HistoryPage(QWidget):
         self.account_box.setMinimumWidth(150)
         self.level_box = CenteredComboBox()
         self.level_box.addItem("全部级别", "")
+        self.level_box.setMinimumWidth(110)
         for level in ("INFO", "WARN", "ERROR", "DEBUG"):
             self.level_box.addItem(level, level)
         self.module_box = CenteredComboBox()

@@ -190,6 +190,7 @@ class MonitorPage(QWidget):
         row.addWidget(QLabel("运行日志"))
         # 账号筛选：多账号时只看聚焦账号的日志，避免两条日志混在一起
         self.account_box = CenteredComboBox()
+        self.account_box.setMinimumWidth(110)
         self.account_box.addItem("全部账号", None)
         for aid in sorted(self._account_labels):
             self.account_box.addItem(self._account_labels[aid], aid)
@@ -197,6 +198,7 @@ class MonitorPage(QWidget):
         row.addWidget(self.account_box)
         self.level_box = CenteredComboBox()
         self.level_box.addItems(["全部", "INFO", "WARN", "ERROR"])
+        self.level_box.setMinimumWidth(96)
         # 级别筛选要对已有日志也生效：保留最近的原始 payload，切换筛选时重渲染
         self._log_buffer: deque = deque(maxlen=800)
         self.level_box.currentTextChanged.connect(lambda _t: self._rerender_logs())
