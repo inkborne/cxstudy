@@ -5,184 +5,520 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CxStudy 内网查课系统</title>
 <style>
-  :root { --bg:#0f141b; --card:#151c26; --line:#223044; --text:#e5edf7; --dim:#8a97a5; --ok:#2ecc71; --warn:#e6a23c; --bad:#e06c75; }
+  :root {
+    --bg:#0E1116; --chrome:#12161C; --surface:#161B22; --surface-alt:#1A2028; --surface-hover:#212832;
+    --surface-active:#26303C; --border:#262E38; --border-strong:#37424F; --divider:#1E252E;
+    --text:#E8EDF4; --text-2:#96A2B3; --text-3:#6B7787;
+    --accent:#0A84FF; --accent-hover:#3B9BFF; --accent-pressed:#0A6FD8; --accent-soft:#152B44;
+    --accent-border:#2B4C72; --accent-text:#FFFFFF;
+    --success:#30D158; --warning:#E5B24A; --danger:#FF6B6B; --danger-soft:#2E1A1E; --danger-border:#5A3037;
+    --info:#6AB3FF; --field-bg:#0F141B; --field-border:#2C3745; --field-focus:#3E6FA6;
+    --radius-sm:8px;
+  }
   * { box-sizing:border-box; }
+  html, body { min-height:100%; }
   body { margin:0; background:var(--bg); color:var(--text);
-         font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif; padding:20px; }
-  h1 { font-size:22px; margin:0 0 4px; }
-  .sub { color:var(--dim); font-size:13px; margin-bottom:18px; }
-  .panel { background:var(--card); border:1px solid var(--line); border-radius:12px;
-           padding:16px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
-  input, button { background:#0d1219; color:var(--text); border:1px solid var(--line);
-                  border-radius:8px; padding:9px 14px; font-size:14px; outline:none; }
-  input:focus { border-color:#304a67; }
-  input::placeholder { color:#5a6675; }
-  input#account { min-width:220px; }
-  button { cursor:pointer; }
-  button.primary { background:#2b6cb0; border-color:#2b6cb0; }
-  button.primary:hover { background:#3479c0; }
-  button.mini { padding:5px 11px; font-size:12px; border-radius:6px; }
-  button.mini.rebuild { background:#1d3a2b; border-color:#2c5a41; color:#7fd6a1; }
-  button.mini.rebuild:hover { background:#244a37; }
-  button:disabled { opacity:.5; cursor:default; }
-  .account-head { margin-top:20px; display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
-  .account-name { font-size:18px; font-weight:600; }
-  .account-meta { color:var(--dim); font-size:13px; }
-  .empty { padding:44px; text-align:center; color:var(--dim); }
-  table { width:100%; border-collapse:collapse; margin-top:14px; background:var(--card);
-          border:1px solid var(--line); border-radius:12px; overflow:hidden; }
-  th, td { text-align:left; padding:12px 14px; border-bottom:1px solid var(--line); font-size:14px; }
-  th { color:var(--dim); font-weight:500; background:#111823; }
-  tr:last-child td { border-bottom:none; }
-  .bar { background:#0d1219; border:1px solid var(--line); border-radius:20px; height:18px; width:220px; overflow:hidden; }
-  .bar i { display:block; height:100%; background:var(--ok); border-radius:20px; transition:width .3s; }
-  .pct { margin-left:10px; color:var(--dim); font-size:13px; }
-  .st { padding:3px 10px; border-radius:20px; font-size:12px; white-space:nowrap; }
-  .st.brushing { background:rgba(46,204,113,.16); color:var(--ok); }
-  .st.running { background:rgba(43,108,176,.18); color:#6ea8dc; }
-  .st.finished { background:rgba(230,162,60,.16); color:var(--warn); }
-  .st.not_started { background:rgba(138,151,165,.14); color:var(--dim); }
-  .course-row { cursor:pointer; }
-  .course-row:hover td { background:#111823; }
-  .caret { color:var(--dim); font-size:11px; display:inline-block; width:14px; }
-  .chapter-detail td.chap { background:#0d1219; padding:10px 14px 14px 32px; }
-  .chap-row { display:flex; gap:12px; align-items:center; padding:5px 0;
-              border-bottom:1px dashed #1b2738; font-size:13px; }
+         font-family:system-ui,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif;
+         font-size:.875rem; line-height:1.5; -webkit-font-smoothing:antialiased;
+         font-optical-sizing:auto; -webkit-tap-highlight-color:transparent; }
+  ::selection { background:var(--accent-soft); color:var(--text); }
+  button, input { font:inherit; }
+  .hidden { display:none !important; }
+  .dim { color:var(--text-3); }
+
+  /* ---------- 品牌 ---------- */
+  .brand { display:flex; align-items:center; gap:10px; }
+  .mark { width:34px; height:34px; border-radius:9px; background:var(--accent); color:var(--accent-text);
+          display:inline-flex; align-items:center; justify-content:center; font-weight:700; font-size:1.0625rem; flex:none; }
+  .brand h1 { font-size:1.1875rem; margin:0; font-weight:700; letter-spacing:-.01em; line-height:1.25; }
+  .brand .sub { font-size:.75rem; color:var(--text-2); margin-top:1px; letter-spacing:.008em; }
+
+  /* ---------- 顶栏：半透明材质 + 底边渐隐 ---------- */
+  .topbar { display:flex; align-items:center; gap:12px; padding:14px 24px; position:sticky; top:0; z-index:5;
+            background:rgba(18,22,28,.72); backdrop-filter:blur(20px) saturate(180%);
+            -webkit-backdrop-filter:blur(20px) saturate(180%); }
+  .topbar::after { content:""; position:absolute; left:0; right:0; top:100%; height:14px; pointer-events:none;
+                   background:linear-gradient(to bottom, rgba(14,17,22,.5), rgba(14,17,22,0)); }
+  .topbar .brand h1 { font-size:1.0625rem; }
+  .topbar .brand .sub { color:#A7B2C1; letter-spacing:.012em; }
+  .top-right { margin-left:auto; display:flex; align-items:center; gap:10px; }
+
+  a.ghost-link { display:inline-flex; align-items:center; gap:6px; color:var(--text-2); text-decoration:none;
+                 font-size:.8125rem; padding:6px 12px; border-radius:var(--radius-sm); border:1px solid transparent;
+                 transition:color .14s ease, background-color .14s ease, border-color .14s ease, transform .1s ease-out; }
+  a.ghost-link:hover { color:var(--text); background:var(--surface-hover); border-color:var(--accent-border); }
+  a.ghost-link:active { transform:scale(.97); }
+  a.ghost-link:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+  .wrap { max-width:1080px; margin:0 auto; padding:26px 24px 44px; }
+
+  /* ---------- 首屏标题 ---------- */
+  .hero { margin:6px 0 16px; }
+  .hero h2 { margin:0 0 4px; font-size:1.5rem; font-weight:700; letter-spacing:-.02em; line-height:1.2; }
+  .hero p { margin:0; color:var(--text-2); font-size:.8125rem; }
+
+  .card { background:var(--surface); border:1px solid var(--border); border-radius:12px; }
+
+  /* ---------- 查询框 ---------- */
+  .search-card { padding:14px; }
+  .search-row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .search-field { position:relative; flex:1 1 260px; display:flex; align-items:center; }
+  .search-field .ico { position:absolute; left:12px; width:16px; height:16px; color:var(--text-3); pointer-events:none; }
+  .search-field input { padding-left:36px; }
+  input { background:var(--field-bg); color:var(--text); border:1px solid var(--field-border);
+          border-radius:var(--radius-sm); padding:10px 12px; font-size:.9375rem; outline:none; width:100%;
+          transition:border-color .14s ease, background-color .14s ease; }
+  input::placeholder { color:var(--text-3); }
+  input:hover { border-color:var(--border-strong); }
+  input:focus { border-color:var(--field-focus); }
+
+  button { cursor:pointer; background:var(--surface-alt); color:var(--text); border:1px solid var(--border-strong);
+           border-radius:var(--radius-sm); padding:10px 18px; font-size:.875rem; line-height:1.2; font-weight:500;
+           transition:background-color .14s ease, border-color .14s ease, color .14s ease, opacity .14s ease,
+                      transform .1s ease-out; white-space:nowrap; }
+  button:hover { background:var(--surface-hover); border-color:var(--accent-border); }
+  button:active { background:var(--surface-active); }
+  /* 按下瞬间就反馈：缩到 0.97，100ms ease-out；只动 transform */
+  button:active:not(:disabled) { transform:scale(.97); }
+  button:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-text); font-weight:600; }
+  button.primary:hover { background:var(--accent-hover); border-color:var(--accent-hover); }
+  button.primary:active { background:var(--accent-pressed); }
+  button.ghost { background:transparent; }
+  button.sm { padding:6px 12px; font-size:.75rem; border-radius:6px; }
+  button.rebuild { background:var(--accent-soft); border-color:var(--accent-border); color:var(--info); }
+  button.rebuild:hover { background:#1B3856; border-color:var(--info); color:#CFE6FF; }
+  button:disabled { opacity:.45; cursor:default; pointer-events:none; }
+
+  .spin { display:inline-block; width:12px; height:12px; margin-right:6px; vertical-align:-1px; border-radius:50%;
+          border:2px solid rgba(255,255,255,.35); border-top-color:#fff; animation:spin .7s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+
+  /* ---------- 结果区 ---------- */
+  #result { margin-top:16px; transition:opacity .15s ease; }
+  #result.loading { opacity:.55; pointer-events:none; }
+
+  .account-card { display:flex; align-items:center; gap:14px; padding:16px 18px; margin-bottom:12px; flex-wrap:wrap; }
+  .avatar { width:42px; height:42px; border-radius:50%; flex:none; display:inline-flex; align-items:center; justify-content:center;
+            font-weight:700; font-size:1.0625rem; color:#fff; background:linear-gradient(145deg, var(--accent), #4E7BFF); }
+  .acc-main { min-width:140px; }
+  .acc-name { font-size:1.0625rem; font-weight:700; letter-spacing:-.005em; line-height:1.3; }
+  .acc-meta { color:var(--text-2); font-size:.75rem; margin-top:2px; letter-spacing:.006em; }
+  .acc-stats { margin-left:auto; display:flex; gap:8px; flex-wrap:wrap; }
+  .stat { display:inline-flex; align-items:baseline; gap:4px; padding:4px 10px; border-radius:8px; background:var(--surface-alt);
+          border:1px solid var(--border); font-size:.75rem; color:var(--text-2); }
+  .stat b { font-size:.9375rem; color:var(--text); font-weight:700; }
+
+  /* ---------- 课程列表 ---------- */
+  .courses { display:flex; flex-direction:column; gap:10px; }
+  .course { background:var(--surface); border:1px solid var(--border); border-radius:12px; overflow:hidden;
+            animation:item-in .3s cubic-bezier(.2,.9,.25,1) both; animation-delay:calc(var(--i, 0) * 24ms);
+            transition:border-color .14s ease, background-color .14s ease; }
+  .course:hover { border-color:var(--border-strong); }
+  .course.open { border-color:var(--accent-border); }
+  @keyframes item-in { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }
+
+  .course-head { display:grid; grid-template-columns:18px minmax(150px, 1.35fr) minmax(190px, 1fr) auto auto;
+                 gap:12px; align-items:center; padding:13px 16px; cursor:pointer; user-select:none; }
+  .course-head:hover { background:var(--surface-hover); }
+  .course-head:active { background:var(--surface-active); }
+  .course-head:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; border-radius:10px; }
+  .caret { display:inline-flex; width:18px; height:18px; align-items:center; justify-content:center; color:var(--text-3); }
+  .caret svg { width:14px; height:14px; transition:transform .2s cubic-bezier(.2,.9,.25,1); }
+  .course.open .caret { color:var(--info); }
+  .course.open .caret svg { transform:rotate(90deg); }
+  .course-name { font-weight:600; font-size:.875rem; letter-spacing:.002em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+  .prog { display:flex; align-items:center; gap:10px; min-width:0; }
+  .bar { position:relative; flex:1 1 auto; height:6px; border-radius:6px; background:var(--surface-active); overflow:hidden; min-width:60px; }
+  .bar i { display:block; height:100%; width:0; border-radius:6px;
+           background:linear-gradient(90deg, var(--accent), #5AB0FF);
+           transition:width .45s cubic-bezier(.2,.9,.25,1); }
+  .course.done .bar i { background:linear-gradient(90deg, #26B84A, var(--success)); }
+  .pct { white-space:nowrap; font-size:.75rem; color:var(--text-2); letter-spacing:.006em; }
+  .pct b { color:var(--text); font-size:.8125rem; font-weight:700; margin-right:2px; }
+
+  .st { display:inline-flex; align-items:center; gap:4px; padding:2px 10px; border-radius:20px; font-size:.75rem;
+        white-space:nowrap; border:1px solid transparent; letter-spacing:.008em; font-weight:500; }
+  .st.brushing { background:rgba(229,178,74,.14); color:var(--warning); border-color:rgba(229,178,74,.3); }
+  .st.running { background:var(--accent-soft); color:var(--info); border-color:var(--accent-border); }
+  .st.finished { background:rgba(48,209,88,.12); color:var(--success); border-color:rgba(48,209,88,.3); }
+  .st.not_started { background:var(--surface-alt); color:var(--text-2); border-color:var(--border); }
+  .st.brushing::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; animation:pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:.3; } }
+
+  /* ---------- 章节详情 ---------- */
+  .detail { display:none; border-top:1px solid var(--divider); background:var(--surface-alt); }
+  .course.open .detail { display:block; }
+  .detail-inner { padding:8px 16px 12px 46px; animation:detail-in .22s cubic-bezier(.2,.9,.25,1) both; }
+  @keyframes detail-in { from { opacity:0; transform:translateY(-4px); } to { opacity:1; transform:translateY(0); } }
+  .chap-row { display:flex; align-items:center; gap:12px; padding:8px 0; border-bottom:1px solid var(--divider); font-size:.8125rem; }
   .chap-row:last-child { border-bottom:none; }
-  .chap-name { flex:1; color:#c3cedb; }
-  .chap-pct { color:var(--dim); font-size:12px; white-space:nowrap; }
-  #tip { margin-top:14px; color:var(--dim); font-size:13px; min-height:18px; }
-  .foot { margin-top:26px; text-align:center; font-size:12px; }
-  .foot a { color:#5a6675; text-decoration:none; }
-  .foot a:hover { color:var(--dim); }
+  .chap-name { flex:1 1 auto; min-width:0; color:#C9D3DF; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .mini-bar { flex:0 0 84px; height:4px; border-radius:4px; background:var(--surface-active); overflow:hidden; }
+  .mini-bar i { display:block; height:100%; border-radius:4px; background:var(--success); }
+  .chap-pct { flex:0 0 auto; color:var(--text-2); font-size:.75rem; white-space:nowrap; min-width:96px; text-align:right;
+              font-variant-numeric:tabular-nums; }
+  .chap-loading, .chap-err { color:var(--text-2); font-size:.8125rem; padding:8px 0; }
+  .chap-err { color:var(--danger); }
+
+  /* ---------- 空状态 / 占位 ---------- */
+  .state-card { padding:44px 24px; text-align:center; }
+  .state-icon { width:52px; height:52px; margin:0 auto 12px; border-radius:50%; display:flex; align-items:center; justify-content:center;
+                background:var(--surface-alt); border:1px solid var(--border); color:var(--text-3); }
+  .state-icon svg { width:24px; height:24px; }
+  .state-title { font-size:.9375rem; font-weight:600; margin-bottom:4px; }
+  .state-text { color:var(--text-2); font-size:.8125rem; }
+
+  /* ---------- toast ---------- */
+  #tip.toast { position:fixed; left:50%; bottom:26px; transform:translateX(-50%); background:var(--surface-active);
+               border:1px solid var(--border-strong); color:var(--text); padding:9px 16px; border-radius:10px;
+               font-size:.8125rem; box-shadow:0 10px 30px rgba(0,0,0,.45); z-index:50; max-width:80vw;
+               animation:toast-in .26s cubic-bezier(.2,.9,.25,1) both; }
+  #tip.toast.err { border-color:var(--danger-border); color:var(--danger); }
+  #tip.toast.ok { border-color:rgba(48,209,88,.4); color:var(--success); }
+  @keyframes toast-in { from { opacity:0; transform:translate(-50%, 10px) scale(.98); }
+                        to   { opacity:1; transform:translate(-50%, 0) scale(1); } }
+  @keyframes fade-in { from { opacity:0; } to { opacity:1; } }
+  @keyframes fade-out { from { opacity:1; } to { opacity:0; } }
+
+  /* ---------- 确认模态框 ---------- */
+  .mask { position:fixed; inset:0; background:rgba(5,8,12,.55); -webkit-backdrop-filter:blur(8px) saturate(120%);
+          backdrop-filter:blur(8px) saturate(120%); display:flex; align-items:center; justify-content:center;
+          padding:20px; z-index:40; animation:scrim-in .2s ease-out both; }
+  .modal { width:100%; max-width:400px; background:var(--surface); border:1px solid var(--border-strong);
+           border-radius:14px; padding:20px 22px 18px; box-shadow:0 24px 60px rgba(0,0,0,.5);
+           animation:modal-in .26s cubic-bezier(.2,.9,.25,1) both; }
+  .mask.closing { animation:scrim-out .13s ease-in both; pointer-events:none; }
+  .mask.closing .modal { animation:modal-out .13s ease-in both; }
+  @keyframes scrim-in { from { opacity:0; } to { opacity:1; } }
+  @keyframes scrim-out { from { opacity:1; } to { opacity:0; } }
+  @keyframes modal-in { from { opacity:0; transform:scale(.94); } to { opacity:1; transform:scale(1); } }
+  @keyframes modal-out { from { opacity:1; transform:scale(1); } to { opacity:0; transform:scale(.97); } }
+  .modal h3 { margin:0 0 6px; font-size:1rem; letter-spacing:-.005em; }
+  .modal .m-sub { color:var(--text-2); font-size:.8125rem; margin-bottom:4px; word-break:break-word; }
+  .modal .m-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:18px; }
+
+  .foot { margin-top:28px; text-align:center; color:var(--text-3); font-size:.75rem; letter-spacing:.006em; }
+
+  @media (max-width:760px) {
+    .wrap { padding:18px 12px 32px; }
+    .topbar { padding:10px 12px; }
+    .hero h2 { font-size:1.25rem; }
+    .course-head { grid-template-columns:18px 1fr auto; grid-template-areas:"caret name st" "prog prog rebuild"; row-gap:10px; }
+    .caret { grid-area:caret; } .course-name { grid-area:name; } .st { grid-area:st; justify-self:end; }
+    .prog { grid-area:prog; } .course-head .rebuild { grid-area:rebuild; justify-self:end; }
+    .detail-inner { padding:8px 12px 12px 20px; }
+    .mini-bar { display:none; }
+    .chap-pct { min-width:0; }
+    .acc-stats { margin-left:0; width:100%; }
+  }
+
+  /* ---------- 无障碍偏好 ---------- */
+  @media (prefers-reduced-motion: reduce) {
+    /* 不要位移/缩放/旋转，改成短促的透明度交叉淡入淡出；颜色反馈保留 */
+    button, a.ghost-link, input, .caret svg, .bar i, #result { transition:none; }
+    button:active:not(:disabled), a.ghost-link:active { transform:none; }
+    .course, .detail-inner, .mask, .modal, #tip.toast { animation-name:fade-in; animation-duration:.14s; animation-timing-function:ease-out; }
+    .mask.closing, .mask.closing .modal { animation-name:fade-out; animation-duration:.1s; animation-timing-function:ease-in; }
+    .spin { animation:none; border-top-color:rgba(255,255,255,.9); }
+    .st.brushing::before { animation:none; }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .topbar { background:var(--chrome); backdrop-filter:none; -webkit-backdrop-filter:none; }
+    .mask { background:rgba(5,8,12,.82); backdrop-filter:none; -webkit-backdrop-filter:none; }
+  }
+  @media (prefers-contrast: more) {
+    .topbar { background:var(--chrome); backdrop-filter:none; -webkit-backdrop-filter:none; border-bottom:1px solid var(--border-strong); }
+    .card, .course, .modal { border-color:var(--border-strong); }
+    input, button { border-color:var(--border-strong); }
+    .pct, .acc-meta, .chap-pct, .chap-name { color:var(--text); }
+  }
 </style>
 </head>
 <body>
-  <h1>CxStudy 内网查课系统</h1>
-  <div class="sub">输入学号或账号查询你的课程进度 · 数据来源学习通服务端任务点</div>
+  <header class="topbar">
+    <div class="brand"><span class="mark">C</span>
+      <div><h1>CxStudy 查课</h1><div class="sub">内网查课系统</div></div>
+    </div>
+    <div class="top-right"><a class="ghost-link" href="/admin">后台管理</a></div>
+  </header>
 
-  <div class="panel">
-    <input id="account" placeholder="输入学号 / 账号…" autocomplete="off">
-    <button class="primary" id="btn-query">查询</button>
-    <button id="btn-copy">复制地址</button>
+  <main class="wrap">
+    <section class="hero">
+      <h2>查课程进度</h2>
+      <p>输入学号或账号，查看每门课的任务点完成情况。数据来自学习通服务端。</p>
+    </section>
+
+    <section class="card search-card">
+      <div class="search-row">
+        <div class="search-field">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.2-3.2"></path>
+          </svg>
+          <input id="account" placeholder="输入学号 / 账号…" autocomplete="off" aria-label="学号或账号" spellcheck="false">
+        </div>
+        <button class="primary" id="btn-query">查询</button>
+        <button class="ghost" id="btn-copy">复制地址</button>
+      </div>
+    </section>
+
+    <div id="result" aria-live="polite"></div>
+
+    <div class="foot">CxStudy · 内网查课系统 · 进度以学习通服务端任务点为准</div>
+  </main>
+
+  <div id="tip" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <div id="mask" class="mask hidden">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle">
+      <h3 id="mTitle"></h3>
+      <div class="m-sub" id="mSub"></div>
+      <div class="m-actions">
+        <button id="mCancel">取消</button>
+        <button class="primary" id="mOk">确定</button>
+      </div>
+    </div>
   </div>
-
-  <div id="result"></div>
-  <div id="tip"></div>
-  <div class="foot"><a href="/admin">后台管理</a></div>
 
 <script>
 const $ = (id) => document.getElementById(id);
-let _account = null;    // 当前查询到的账号
-let _running = {};      // course_ref -> 已跑秒数
+/* 带访问口令（?token=xxx）打开时，接口也要带上同一个 token，否则 401 */
+const _token = new URLSearchParams(location.search).get('token') || '';
+function withToken(u) {
+  if (!_token) return u;
+  return u + (u.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(_token);
+}
+let _account = null;     // 当前查询到的账号
+let _running = {};       // course_ref -> 已跑秒数（以 _runningAt 为基准）
+let _runningAt = 0;
+let _expanded = new Set();   // 展开的课程 id（轮询重绘后保持展开）
+let _chars = {};             // course_ref -> 章节数据缓存
+let _queried = false;
+
+/* ------------------------------------------------------------ 接口 */
 async function jget(u) {
-  const r = await fetch(u);
+  const r = await fetch(withToken(u), { credentials: 'same-origin' });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r.json();
 }
 async function jpost(u) {
-  const r = await fetch(u, { method: 'POST' });
+  const r = await fetch(withToken(u), { method: 'POST', credentials: 'same-origin' });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r.json();
 }
-function tip(msg, isErr) {
-  $('tip').textContent = msg || '';
-  $('tip').style.color = isErr ? '#e06c75' : '#8a97a5';
+let _tipTimer = null;
+function tip(msg, isErr, isOk) {
+  const el = $('tip');
+  el.textContent = msg || '';
+  el.className = 'toast' + (isErr ? ' err' : (isOk ? ' ok' : ''));
+  if (!msg) { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden');
+  if (_tipTimer) clearTimeout(_tipTimer);
+  _tipTimer = setTimeout(() => el.classList.add('hidden'), 3200);
 }
 function esc(s) {
   return String(s == null ? '' : s)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
+
+/* ------------------------------------------------------------ 提示图标 */
+const ICON_EMPTY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.2-3.2"></path></svg>';
+const ICON_BOOK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"></path><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"></path></svg>';
+
+function stateCard(icon, title, text) {
+  return '<div class="card state-card"><div class="state-icon">' + icon + '</div>' +
+    '<div class="state-title">' + esc(title) + '</div><div class="state-text">' + esc(text) + '</div></div>';
+}
+
+/* ------------------------------------------------------------ 查询 */
 async function doQuery() {
   const key = ($('account').value || '').trim();
-  if (!key) { tip('请输入学号或账号', true); return; }
+  if (!key) { tip('请输入学号或账号', true); $('account').focus(); return; }
   $('btn-query').disabled = true;
-  tip('查询中…');
+  $('btn-query').innerHTML = '<span class="spin"></span>查询中…';
+  $('result').classList.add('loading');
   try {
     const r = await jget('/api/lookup?account=' + encodeURIComponent(key));
+    _queried = true;
     if (!r.found) {
-      _account = null;
-      $('result').innerHTML = '<div class="empty">未找到账号「' + esc(key) +
-        '」，请确认学号/账号是否正确。</div>';
+      _account = null; _expanded.clear(); _chars = {};
+      $('result').innerHTML = stateCard(ICON_EMPTY, '未找到这个账号',
+        '「' + key + '」不在本机已同步的账号里，请确认学号 / 账号是否正确。');
       tip('');
       return;
     }
-    _account = r;
+    _account = r; _expanded.clear(); _chars = {};
     await loadRunning();
     renderResult();
-    tip('查询成功');
+    tip('查询成功', false, true);
   } catch (e) {
     tip('查询失败：' + e.message, true);
+    if (!_queried) $('result').innerHTML = stateCard(ICON_EMPTY, '暂时查不到', '请求没有成功：' + e.message);
+  } finally {
+    // 不论「找到 / 没找到 / 出错」都要把按钮恢复（之前「没找到」直接 return，按钮永远停在查询中）
+    $('btn-query').disabled = false;
+    $('btn-query').textContent = '查询';
+    $('result').classList.remove('loading');
   }
-  $('btn-query').disabled = false;
 }
+
+function elapsedOf(ref) {
+  if (!(ref in _running)) return null;
+  return _running[ref] + (Date.now() - _runningAt) / 1000;
+}
+
 function renderResult() {
   if (!_account) return;
   const courses = _account.courses || [];
-  let html = '<div class="account-head"><span class="account-name">' +
-    esc(_account.name) + '</span>';
-  if (_account.uname) html += '<span class="account-meta">学号 ' + esc(_account.uname) + '</span>';
-  html += '</div>';
+  let html = '<section class="card account-card">' +
+    '<span class="avatar" aria-hidden="true">' + esc((_account.name || '?').slice(0, 1)) + '</span>' +
+    '<div class="acc-main"><div class="acc-name">' + esc(_account.name || '') + '</div>' +
+    (_account.uname ? '<div class="acc-meta">学号 ' + esc(_account.uname) + '</div>' : '') + '</div>';
+  if (courses.length) {
+    const finished = courses.filter(c => c.status === 'finished' || Number(c.progress) >= 100).length;
+    const running = courses.filter(c => elapsedOf(c.id) != null).length;
+    html += '<div class="acc-stats"><span class="stat"><b>' + courses.length + '</b> 门课程</span>' +
+      '<span class="stat"><b>' + finished + '</b> 门已完成</span>' +
+      (running ? '<span class="stat"><b>' + running + '</b> 门刷课中</span>' : '') + '</div>';
+  }
+  html += '</section>';
   if (!courses.length) {
-    html += '<div class="empty">这个账号下还没有同步到课程</div>';
+    html += stateCard(ICON_BOOK, '还没有课程', '这个账号下还没有同步到课程，请先在桌面端同步一次。');
     $('result').innerHTML = html;
     return;
   }
   const statusText = { finished: '已完成', running: '进行中', not_started: '未开始', brushing: '刷课中' };
-  html += '<table><thead><tr><th>课程</th><th>进度</th><th>状态</th><th>操作</th></tr></thead><tbody>';
-  for (const c of courses) {
-    const running = _running[c.id];
+  html += '<div class="courses">';
+  courses.forEach((c, i) => {
+    const el = elapsedOf(c.id);
+    const running = el != null;
     const cls = running ? 'brushing' : (c.status || 'running');
-    const txt = running ? ('刷课中 ' + Math.round(running) + 's')
-      : (statusText[c.status] || '进行中');
-    html += '<tr class="course-row" data-ref="' + c.id + '">' +
-      '<td><span class="caret">▸</span> ' + esc(c.name || '（未命名）') + '</td>' +
-      '<td><div class="bar"><i style="width:' + (c.progress || 0) + '%"></i></div>' +
-      '<span class="pct">' + (c.progress || 0) + '% · ' + (c.done || 0) + '/' + (c.total || 0) + '</span></td>' +
-      '<td><span class="st ' + cls + '">' + txt + '</span></td>' +
-      '<td><button class="mini rebuild" data-ref="' + c.id + '"' +
-      (running ? ' disabled' : '') + '>' + (running ? '刷课中…' : '重刷') + '</button></td></tr>';
-  }
-  html += '</tbody></table>';
-  $('result').innerHTML = html;
-  $('result').querySelectorAll('tr.course-row').forEach(tr => {
-    tr.addEventListener('click', (e) => {
-      if (e.target.closest('button')) return;
-      const ref = parseInt(tr.dataset.ref, 10);
-      const course = (_account.courses || []).find(c => c.id === ref);
-      if (course) toggleChapters(tr, course);
-    });
+    let st;
+    if (running) st = '<span class="st brushing">刷课中 <span class="el">' + Math.round(el) + 's</span></span>';
+    else st = '<span class="st ' + cls + '">' + (statusText[c.status] || '进行中') + '</span>';
+    const pct = Math.max(0, Math.min(100, Number(c.progress) || 0));
+    const done = Number(c.done) || 0, total = Number(c.total) || 0;
+    const open = _expanded.has(c.id);
+    html += '<article class="course' + (open ? ' open' : '') + (pct >= 100 ? ' done' : '') +
+      '" data-ref="' + c.id + '" style="--i:' + Math.min(i, 10) + '">' +
+      '<div class="course-head" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '">' +
+        '<span class="caret" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"></path></svg></span>' +
+        '<div class="course-name" title="' + esc(c.name || '') + '">' + esc(c.name || '（未命名）') + '</div>' +
+        '<div class="prog"><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '"><i style="width:' + pct + '%"></i></div>' +
+          '<span class="pct"><b>' + pct + '%</b> · ' + done + '/' + total + ' 任务点</span></div>' +
+        st +
+        '<button class="sm rebuild" data-ref="' + c.id + '"' + (running ? ' disabled' : '') + '>' +
+          (running ? '刷课中…' : '重刷') + '</button>' +
+      '</div>' +
+      '<div class="detail"><div class="detail-inner"></div></div>' +
+    '</article>';
   });
-  $('result').querySelectorAll('button.rebuild').forEach(b => {
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      doRebuild(parseInt(b.dataset.ref, 10), b);
+  html += '</div>';
+  $('result').innerHTML = html;
+
+  $('result').querySelectorAll('.course').forEach((el) => {
+    const ref = parseInt(el.dataset.ref, 10);
+    const course = courses.find(c => c.id === ref);
+    const head = el.querySelector('.course-head');
+    head.addEventListener('click', (e) => { if (!e.target.closest('button')) toggleChapters(el, course); });
+    head.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleChapters(el, course); }
     });
+    el.querySelector('button.rebuild').addEventListener('click', (e) => {
+      e.stopPropagation();
+      doRebuild(ref, e.currentTarget, course);
+    });
+    if (course && _expanded.has(ref)) fillChapters(el, course);
   });
 }
-async function toggleChapters(tr, course) {
-  const next = tr.nextElementSibling;
-  if (next && next.classList.contains('chapter-detail')) {
-    next.remove();
-    tr.querySelector('.caret').textContent = '▸';
+
+/* ------------------------------------------------------------ 章节展开 */
+function fillChapters(el, course) {
+  const ref = course.id;
+  const box = el.querySelector('.detail-inner');
+  if (!box) return;
+  if (_chars[ref]) { renderChapters(box, _chars[ref]); return; }
+  box.innerHTML = '<div class="chap-loading">加载章节…</div>';
+  jget('/api/chapters?course_ref=' + encodeURIComponent(ref)).then((chs) => {
+    _chars[ref] = chs || [];
+    const cur = $('result').querySelector('.course[data-ref="' + ref + '"] .detail-inner');
+    if (cur && _expanded.has(ref)) renderChapters(cur, _chars[ref]);
+  }).catch((e) => {
+    const cur = $('result').querySelector('.course[data-ref="' + ref + '"] .detail-inner');
+    if (cur && _expanded.has(ref)) cur.innerHTML = '<div class="chap-err">加载章节失败：' + esc(e.message) + '</div>';
+  });
+}
+function renderChapters(box, chs) {
+  if (!chs || !chs.length) { box.innerHTML = '<div class="chap-loading">暂无章节数据</div>'; return; }
+  box.innerHTML = chs.map((ch) => {
+    const p = Math.max(0, Math.min(100, Number(ch.percent) || 0));
+    return '<div class="chap-row"><span class="chap-name" title="' + esc(ch.name || '未分章') + '">' + esc(ch.name || '未分章') + '</span>' +
+      '<span class="mini-bar" aria-hidden="true"><i style="width:' + p + '%"></i></span>' +
+      '<span class="chap-pct">' + p + '% · ' + (Number(ch.done) || 0) + '/' + (Number(ch.total) || 0) + '</span></div>';
+  }).join('');
+}
+function toggleChapters(el, course) {
+  const ref = course.id;
+  const head = el.querySelector('.course-head');
+  if (_expanded.has(ref)) {
+    _expanded.delete(ref);
+    el.classList.remove('open');
+    head.setAttribute('aria-expanded', 'false');
     return;
   }
-  tr.querySelector('.caret').textContent = '▾';
-  const det = document.createElement('tr');
-  det.className = 'chapter-detail';
-  det.innerHTML = '<td colspan="4" class="chap">加载章节…</td>';
-  tr.after(det);
-  try {
-    const chs = await jget('/api/chapters?course_ref=' + encodeURIComponent(course.id));
-    if (!chs.length) { det.querySelector('.chap').textContent = '暂无章节数据'; return; }
-    det.querySelector('.chap').innerHTML = chs.map(ch =>
-      '<div class="chap-row"><span class="chap-name">' + esc(ch.name || '未分章') + '</span>' +
-      '<span class="chap-pct">' + (ch.percent || 0) + '% · ' + (ch.done || 0) + '/' + (ch.total || 0) + '</span></div>'
-    ).join('');
-  } catch (e) { det.querySelector('.chap').textContent = '加载章节失败：' + e.message; }
+  _expanded.add(ref);
+  el.classList.add('open');
+  head.setAttribute('aria-expanded', 'true');
+  fillChapters(el, course);
 }
-async function doRebuild(ref, btn) {
-  if (!confirm('确定重刷这门课？会真实请求学习通并跑任务。')) return;
+
+/* ------------------------------------------------------------ 确认模态框 */
+let _modalOk = null, _modalCancel = null, _closeTimer = null;
+let _lastPointer = { x: null, y: null };
+document.addEventListener('pointerdown', (e) => { _lastPointer = { x: e.clientX, y: e.clientY }; }, true);
+function closeModal() {
+  const mask = $('mask');
+  _modalOk = null; _modalCancel = null;
+  if (mask.classList.contains('hidden') || mask.classList.contains('closing')) return;
+  mask.classList.add('closing');
+  clearTimeout(_closeTimer);
+  _closeTimer = setTimeout(() => { mask.classList.add('hidden'); mask.classList.remove('closing'); }, 140);
+}
+$('mask').addEventListener('mousedown', (e) => { if (e.target === $('mask')) $('mCancel').click(); });
+$('mCancel').addEventListener('click', () => { const f = _modalCancel; closeModal(); if (f) f(); });
+$('mOk').addEventListener('click', () => { const f = _modalOk; closeModal(); if (f) f(); });
+document.addEventListener('keydown', (e) => {
+  const mask = $('mask');
+  if (e.key === 'Escape' && !mask.classList.contains('hidden') && !mask.classList.contains('closing')) $('mCancel').click();
+});
+function askConfirm(title, sub, okText) {
+  return new Promise((resolve) => {
+    const mask = $('mask');
+    clearTimeout(_closeTimer);
+    mask.classList.remove('hidden'); mask.classList.remove('closing');
+    $('mTitle').textContent = title;
+    $('mSub').textContent = sub || '';
+    $('mOk').textContent = okText || '确定';
+    $('mOk').disabled = false;
+    _modalOk = () => resolve(true);
+    _modalCancel = () => resolve(false);
+    const modalEl = mask.querySelector('.modal');
+    if (_lastPointer.x != null) {
+      const r = modalEl.getBoundingClientRect();
+      const ox = Math.min(Math.max(_lastPointer.x - r.left, 0), r.width);
+      const oy = Math.min(Math.max(_lastPointer.y - r.top, 0), r.height);
+      modalEl.style.transformOrigin = ox.toFixed(0) + 'px ' + oy.toFixed(0) + 'px';
+    } else modalEl.style.transformOrigin = '50% 50%';
+    setTimeout(() => $('mOk').focus(), 30);
+  });
+}
+
+/* ------------------------------------------------------------ 重刷 */
+async function doRebuild(ref, btn, course) {
+  const name = (course && course.name) || '这门课';
+  const ok = await askConfirm('开始重刷', '「' + name + '」会真实请求学习通并重新跑任务点，期间进度会自动更新。', '开始重刷');
+  if (!ok) return;
   btn.disabled = true; btn.textContent = '启动中…';
   try {
     const r = await jpost('/api/rebuild?course_ref=' + encodeURIComponent(ref));
@@ -191,7 +527,7 @@ async function doRebuild(ref, btn) {
       btn.disabled = false; btn.textContent = '重刷';
       return;
     }
-    tip('重刷已启动，进度会自动更新…');
+    tip('重刷已启动，进度会自动更新…', false, true);
     await loadRunning();
     renderResult();
   } catch (e) {
@@ -204,26 +540,38 @@ async function loadRunning() {
     const list = await jget('/api/running');
     _running = {};
     for (const r of list) _running[r.course_ref] = r.elapsed;
+    _runningAt = Date.now();
   } catch (e) { /* 忽略 */ }
 }
+
+/* ------------------------------------------------------------ 复制地址 */
 async function copyAddr() {
   const text = location.href;
   try {
     await navigator.clipboard.writeText(text);
-    tip('地址已复制：' + text);
+    tip('地址已复制：' + text, false, true);
   } catch (e) {
-    // 老浏览器/非 https 下 clipboard 不可用，退化为选中提示
     const ta = document.createElement('textarea');
     ta.value = text; document.body.appendChild(ta); ta.select();
-    try { document.execCommand('copy'); tip('地址已复制：' + text); }
+    try { document.execCommand('copy'); tip('地址已复制：' + text, false, true); }
     catch (e2) { tip('复制失败，请手动复制：' + text, true); }
     document.body.removeChild(ta);
   }
 }
+
 $('btn-query').addEventListener('click', doQuery);
-$('account').addEventListener('keydown', (e) => { if (e.key === 'Enter') doQuery(); });
+$('account').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) doQuery(); });
 $('btn-copy').addEventListener('click', copyAddr);
-// 有重刷在跑时每 5 秒静默刷新一次
+
+/* 刷课中：每 1 秒更新已跑秒数，每 5 秒静默拉一次最新进度（保持展开状态） */
+setInterval(() => {
+  document.querySelectorAll('.st.brushing .el').forEach((el) => {
+    const art = el.closest('.course');
+    if (!art) return;
+    const sec = elapsedOf(parseInt(art.dataset.ref, 10));
+    if (sec != null) el.textContent = Math.round(sec) + 's';
+  });
+}, 1000);
 setInterval(async () => {
   if (!Object.keys(_running).length || !_account) return;
   try {
@@ -231,6 +579,10 @@ setInterval(async () => {
     if (r.found) { _account = r; await loadRunning(); renderResult(); }
   } catch (e) { /* 忽略 */ }
 }, 5000);
+
+/* 首屏占位：告诉用户这里能做什么（还没有查询时） */
+$('result').innerHTML = stateCard(ICON_EMPTY, '输入学号开始查课', '支持学号、手机号或账号；查询后点课程行可展开每章进度。');
+$('account').focus();
 </script>
 </body>
 </html>
