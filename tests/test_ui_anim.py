@@ -102,3 +102,29 @@ def test_motion_toggle_skips_animation(qt_app, tmp_path):
         b.close()
     finally:
         db.close_current()
+
+
+def test_combo_popup_items_are_centered(qt_app):
+    """下拉列表里的条目文字也居中（QSS ::item 不支持 text-align → 自绘）。"""
+    from app.ui.anim import CenteredComboBox, _CenteredItemDelegate
+
+    c = CenteredComboBox()
+    c.addItems(["深色（默认）", "浅色"])
+    c.resize(260, 40)
+    c.show()
+    qt_app.processEvents()
+    try:
+        c.showPopup()
+        qt_app.processEvents()
+        v = c.view()
+        w = v.window()
+        assert isinstance(v.itemDelegate(), _CenteredItemDelegate)
+        img = w.grab().toImage()
+        xs = [x for y in range(4, img.height() // 2) for x in range(4, img.width() - 4)
+              if img.pixelColor(x, y).lightness() > 140]
+        assert xs
+        center = (min(xs) + max(xs)) / 2
+        assert abs(center - (img.width() - 1) / 2) < 14, (img.width(), center)
+        c.hidePopup()
+    finally:
+        c.close()

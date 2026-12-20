@@ -8,6 +8,15 @@
 > → UI 细节修复（下拉/菜单/账号操作列）+ 按 Qt 官方 `qt-ui-design` 技能优化（0.0.194）。
 > 0.0.184 的「液态玻璃」尝试实测有重影且无磨砂，已在 0.0.185 撤回。
 
+## 2026-12-20（续 6）— 下拉列表条目文字也居中（0.0.200）
+
+- 反馈：下拉框本体文字居中了，但点开后的列表条目（深色（默认）/ 浅色）还是靠左。
+- 原因：QSS 的 `::item` 不支持 `text-align`，`QStyledItemDelegate` 默认把文字画在条目左侧。
+- 改：新增 `anim._CenteredItemDelegate(QStyledItemDelegate)` —— 默认绘制时清空 `opt.text`（只画背景/圆角高亮），
+  再用 QPainter 把文字画在条目矩形正中（颜色取主题 `text`）；`polish_combo_popup()` 改用它，
+  全部 9 个 CenteredComboBox 的弹出列表统一生效。
+- 离屏抓图核对选中项/未选中项均居中；新增 `test_combo_popup_items_are_centered`；全量 **342 项通过**。
+
 ## 2026-12-20（续 5）— 下拉框（QComboBox）当前项文字也居中（0.0.199）
 
 - QComboBox 没有 `setAlignment`，QSS 的 `text-align: center` 对它也不生效（离屏截图对比 before/after 字节级一致）。

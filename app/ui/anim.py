@@ -19,8 +19,16 @@ from PySide6.QtCore import (
     QVariantAnimation,
     Qt,
 )
-from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QComboBox, QMenu, QPushButton
+from PySide6.QtGui import QColor, QPainter, QPalette
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QMenu,
+    QPushButton,
+    QStyle,
+    QStyleOptionViewItem,
+    QStyledItemDelegate,
+)
 
 HOVER_MS = 160
 MENU_MS = 150
@@ -183,6 +191,34 @@ class StyledMenu(QMenu):
             self.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
 
 
+class _CenteredItemDelegate(QStyledItemDelegate):
+    """下拉列表条目：默认绘制（背景/选中圆角）之后，把文字画在条目正中。
+
+    QSS 的 ::item 不支持 text-align → 默认文字靠左。这里让默认绘制不画文字（opt.text 清空），
+    再用 QPainter 以条目矩形中心对齐重画。
+    """
+
+    def paint(self, painter, option, index):  # noqa: N802
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        text = opt.text
+        opt.text = ""
+        widget = opt.widget
+        style = widget.style() if widget is not None else QApplication.style()
+        style.drawControl(QStyle.CE_ItemViewItem, opt, painter, widget)
+        if text:
+            try:
+                from . import theme as _t
+
+                col = QColor(_t.color("text"))
+            except Exception:
+                col = opt.palette.color(QPalette.Text)
+            painter.save()
+            painter.setPen(col)
+            painter.drawText(opt.rect, Qt.AlignCenter, text)
+            painter.restore()
+
+
 def polish_combo_popup(combo) -> None:
     """QComboBox 下拉列表的弹出容器（QComboBoxPrivateContainer）默认是方底不透明，
     会把 QSS 的圆角盖成「方框套圆角」。改成透明 + 无边框（幂等）。"""
@@ -209,11 +245,9 @@ def polish_combo_popup(combo) -> None:
             pass
         # QComboBox 默认用老式 QComboBoxDelegate（QItemDelegate）：画选中项时直接用调色板
         # Highlight，忽略 QSS 的 ::item:selected / border-radius → 高亮是一条方角色块。
-        # 换成 QStyledItemDelegate 后 ::item 规则才生效（圆角高亮 + accentSoft 底色）。
-        from PySide6.QtWidgets import QStyledItemDelegate
-
-        if not isinstance(view.itemDelegate(), QStyledItemDelegate):
-            view.setItemDelegate(QStyledItemDelegate(view))
+        # 换成 QStyledItemDelegate（并自绘居中文字）后 ::item 规则才生效（圆角高亮 + accentSoft 底色）。
+        if not isinstance(view.itemDelegate(), _CenteredItemDelegate):
+            view.setItemDelegate(_CenteredItemDelegate(view))
     except Exception:
         pass
 
