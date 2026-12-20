@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
 """设计 token：深色 / 浅色两套语义色 + 间距 / 圆角 / 字号 / 动效。
 
-设计语言参考 Apple HIG（Clarity / Deference / Depth）整理，只借用「设计规范」：
-4pt 栅格、语义化色板、克制的强调色、留白优先于边框；不照搬其面向 Web 的实现
-（Qt QSS 不支持 backdrop-filter / SF Pro 字体授权也有限制）。
+设计原则按通用界面规范整理（清晰 / 克制 / 层次）：
+4pt 栅格、语义化色板、克制的强调色、留白优先于边框；实现只用 Qt QSS 现有能力。
 
 用法：``theme.qss(theme)`` 用 ``string.Template`` 把这里的 $占位 填成 QSS。
 """
@@ -99,7 +98,7 @@ LIGHT = {
 PALETTES = {"dark": DARK, "light": LIGHT}
 
 # ------------------------------------------------------------------ 尺度
-# 4pt 栅格（见 Apple HIG / skill 的 spacing 段）
+# 4pt 栅格
 SPACE = {"xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "2xl": 32}
 
 RADIUS = {"sm": 6, "md": 8, "lg": 12, "xl": 16, "pill": 999}

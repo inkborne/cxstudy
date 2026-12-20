@@ -301,7 +301,7 @@ class SettingsPage(QWidget):
         )
         self._add_setting(
             appearance_body, "界面主题",
-            "深色：低眩光，适合长时间刷课；浅色：接近 macOS 桌面风格。",
+            "深色：低眩光，适合长时间刷课；浅色：明亮清晰，白天或亮光下更易读。",
             self._theme_combo(),
         )
         self._add_setting(
