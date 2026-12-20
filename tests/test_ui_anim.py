@@ -202,3 +202,21 @@ def test_admin_html_redesigned_markup_and_no_native_prompt():
     assert "function askConfirm(" in html and "function openModal(" in html
     assert "function editPerms(u)" in html and 'id="pmView"' in html and 'id="pmRebuild"' in html
     assert 'id="pmPwd"' in html and 'id="pmEye"' in html
+
+
+def test_admin_html_apple_design_motion_and_materials():
+    """apple-design skill 的落地项：按下即反馈、材质顶栏、模态框从触发点放大/原路缩回、三档无障碍偏好。"""
+    from pathlib import Path
+
+    html = (Path(__file__).resolve().parent.parent / "app" / "server" / "admin.html").read_text(encoding="utf-8")
+    assert "button:active:not(:disabled) { transform:scale(.97); }" in html
+    assert "transform .1s ease-out" in html and "transform .1s ease-out" in html.split("button {")[1][:400]
+    assert "backdrop-filter:blur(20px) saturate(180%)" in html            # 半透明毛玻璃顶栏
+    assert "animation:modal-in .26s cubic-bezier(.2,.9,.25,1) both" in html
+    assert ".mask.closing .modal { animation:modal-out" in html           # 退场沿原路缩回
+    assert "transformOrigin" in html and "_lastPointer" in html           # 从触发点放大
+    assert "@media (prefers-reduced-motion: reduce)" in html
+    assert "@media (prefers-reduced-transparency: reduce)" in html
+    assert "@media (prefers-contrast: more)" in html
+    assert "font-optical-sizing:auto" in html and "font-size:.875rem" in html
+    assert "translateX(16px)" in html                                      # 开关 knob 用 transform 平移

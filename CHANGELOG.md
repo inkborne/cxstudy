@@ -8,6 +8,39 @@
 > → UI 细节修复（下拉/菜单/账号操作列）+ 按 Qt 官方 `qt-ui-design` 技能优化（0.0.194）。
 > 0.0.184 的「液态玻璃」尝试实测有重影且无磨砂，已在 0.0.185 撤回。
 
+## 2026-12-20（续 10）— 按 apple-design skill 打磨网页后台的交互与材质（0.0.204）
+
+装了 [emilkowalski/skills · apple-design](https://github.com/emilkowalski/skills/blob/main/skills/apple-design/SKILL.md)
+（`~/.dsh/skills/apple-design/SKILL.md`）。它讲的是「把 Apple 的流体交互翻译到 Web」，`/admin` 是纯网页正好适用。
+按它的条目逐项落到 `app/server/admin.html`：
+
+- **按下即反馈（§1）**：`button:active:not(:disabled){transform:scale(.97)}` + `transform .1s ease-out`；
+  只动 transform、不改布局。开关按下时 track 提亮（`.switch:active .track`）。
+- **材质与层次（§12）**：顶栏改半透明毛玻璃 `rgba(18,22,28,.72)` + `backdrop-filter:blur(20px) saturate(180%)`，
+  内容从下面滚过；去掉 1px 硬分割线，改为底边 14px 渐隐（`::after` 渐变）；半透明底上的副标题提高对比并加字距。
+  模态框遮罩压暗 + `backdrop-filter:blur(8px) saturate(120%)`，把背景推后。
+- **空间一致性（§7）**：模态框 `transform-origin` 由 JS 按最近一次 `pointerdown` 的坐标设到触发按钮上
+  （实测「改权限」→ `371px 7px`、「重置密码」→ `376px 23px`），从触发点 `scale(.94)→1` 放大淡入；
+  退场沿同一路径 `scale(1)→.97` 缩回（`.mask.closing`，130ms 后再 `hidden`）。
+- **缓动（§4）**：默认全用前快后缓的 `cubic-bezier(.2,.9,.25,1)`、不做过冲（临界阻尼手感）；
+  只有带惯性的手势才该有回弹，这里没有拖拽手势所以一个都没加。toast 由底部 10px 上浮淡入。
+- **开关 knob**：由 `transition:left` 改为 `translateX(16px)`（只动合成层属性）。
+- **减弱动效（§14）**：`prefers-reduced-motion: reduce` → 按钮缩放取消、过渡关闭；
+  遮罩/模态框/toast 改为 0.14s 透明度淡入淡出（实测 `animationName: fade-in`、`transitionDuration: 0s`）。
+  `prefers-reduced-transparency: reduce` → 顶栏/遮罩改实色、去掉 blur（实测 `backdrop-filter: none`）。
+  `prefers-contrast: more` → 实色顶栏 + 1px 强边框（实测边框 `rgb(55,66,79)`）。
+- **排版（§15）**：字体先用 `system-ui` 再落中文；正文基准 `0.875rem`、各字号统一 rem（跟随用户字号设置）；
+  `font-optical-sizing:auto`；标题负字距（-0.005 ~ -0.01em）、小字（标签/表头/提示）微正字距（+.006 ~ +.012em）。
+- **键盘**：模态框输入框里按 Enter 直接提交（`mBody` keydown → 点「保存」），Esc/点遮罩关闭并当作取消。
+- 没有改的：拖拽/速度接力/动量投影/橡皮筋这些手势条目 —— 后台是桌面端点击表单，没有可拖的东西，不硬加。
+
+**真实浏览器回归**（headless Edge，无 JS 报错）：错密码提示且保留密码 → 正确进入；改权限模态框带 origin 打开；
+保存后先 `mask closing` 再 `mask hidden`；重置密码 `123` 经 Enter 提交 → 框内「密码至少 6 位」，
+`newpass99` → 成功且 `auth.login` 为 True；删除确认 Esc 取消行数不变、确定后 3→2；新建用户校验与创建成功可登录。
+三档媒体偏好均以 CDP `Emulation.setEmulatedMedia` 实测生效。
+
+新增 `test_admin_html_apple_design_motion_and_materials`；全量 **347 项通过**。
+
 ## 2026-12-20（续 9）— 网页后台改版：整套界面重做（0.0.203）
 
 反馈「这后台系统也太差了」——原 `/admin` 只是能用：改密码/改权限/删除/改端口全靠浏览器原生 `prompt()/confirm()`，
