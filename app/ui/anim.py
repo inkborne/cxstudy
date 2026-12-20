@@ -5,7 +5,7 @@
   QSS 样式之上叠一层可动画的高光（paintEvent 里在 super().paintEvent 之后画），
   取代 QSS ``:hover`` 的瞬间跳变。
 - ``install_menu_animation(app)``：给所有 ``QMenu``（右键菜单、「更多 ▾」下拉）弹出
-  加一个 120ms 的淡入（``windowOpacity`` 0→1）。
+  加一个 150ms 的淡入（``QGraphicsOpacityEffect.opacity`` 0→1）；并把 QComboBox 弹出容器做透明圆角处理。
 """
 
 from __future__ import annotations
@@ -22,8 +22,8 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QComboBox, QMenu, QPushButton
 
-HOVER_MS = 140
-MENU_MS = 120
+HOVER_MS = 160
+MENU_MS = 150
 # 高光强度（叠在 QSS 已绘制的按钮上）：深色主题用白，浅色主题用黑，避免白上叠白看不见
 _GLOW_DARK = (255, 255, 255, 0.10)
 _GLOW_LIGHT = (0, 0, 0, 0.06)
@@ -39,16 +39,35 @@ def motion_enabled() -> bool:
         return True
 
 
-def _glow_color() -> QColor:
+def _glow_color(button=None) -> QColor:
+    """悬停高光颜色：按按钮类型/主题选，保证在各自底色上真的看得见。
+
+    之前统一用 10% 白（深色）/ 6% 黑（浅色），叠在深色底和蓝色主按钮上几乎看不出变化 → 像没有动画。
+    """
     try:
         from . import theme as _t
 
-        r, g, b, a = _GLOW_LIGHT if _t.current_theme() == "light" else _GLOW_DARK
+        light = _t.current_theme() == "light"
+        name = button.objectName() if button is not None else ""
+        if name == "primary":
+            c = QColor(255, 255, 255)
+            c.setAlphaF(0.30 if light else 0.24)
+            return c
+        if name == "danger":
+            c = QColor(_t.color("danger"))
+            c.setAlphaF(0.16 if light else 0.18)
+            return c
+        if light:
+            c = QColor(0, 0, 0)
+            c.setAlphaF(0.10)
+            return c
+        c = QColor(_t.color("accent"))
+        c.setAlphaF(0.20)
+        return c
     except Exception:
-        r, g, b, a = _GLOW_DARK
-    c = QColor(r, g, b)
-    c.setAlphaF(a)
-    return c
+        c = QColor(255, 255, 255)
+        c.setAlphaF(0.12)
+        return c
 
 
 class MotionButton(QPushButton):
@@ -108,7 +127,7 @@ class MotionButton(QPushButton):
         super().paintEvent(event)
         g = getattr(self, "_glow", 0.0)
         if g > 0.002 and self.isEnabled():
-            col = _glow_color()
+            col = _glow_color(self)
             col.setAlphaF(col.alphaF() * min(1.0, g))
             p = QPainter(self)
             p.setRenderHint(QPainter.Antialiasing, True)
@@ -166,27 +185,52 @@ def polish_combo_popup(combo) -> None:
 
 
 class _MenuFade(QObject):
-    """应用级事件过滤器：QMenu 每次 Show 时把 windowOpacity 从 0 动画到 1。"""
+    """应用级事件过滤器：QMenu 每次 Show 时淡入 + QComboBox 的弹出容器做圆角处理。
+
+    菜单淡入用 QGraphicsOpacityEffect 动 opacity（不再用 windowOpacity：在 Windows 的分层/
+    透明弹出窗上 setWindowOpacity 不生效，之前「界面动效」看不到效果就是这个原因）。
+    """
 
     def eventFilter(self, obj, event):  # noqa: N802
         try:
             if event.type() == QEvent.Show and isinstance(obj, QMenu):
-                if not motion_enabled():
-                    obj.setWindowOpacity(1.0)
-                    return False
-                obj.setWindowOpacity(0.0)
-                anim = QPropertyAnimation(obj, b"windowOpacity", obj)
-                anim.setDuration(MENU_MS)
-                anim.setStartValue(0.0)
-                anim.setEndValue(1.0)
-                anim.setEasingCurve(QEasingCurve.OutCubic)
-                anim.start()
-                obj._menu_fade_anim = anim
+                self._fade_menu(obj)
             elif event.type() == QEvent.Show and isinstance(obj, QComboBox):
                 polish_combo_popup(obj)
         except Exception:
             pass
         return False
+
+    @staticmethod
+    def _fade_menu(menu) -> None:
+        if not motion_enabled():
+            menu.setWindowOpacity(1.0)
+            try:
+                menu.setGraphicsEffect(None)
+            except Exception:
+                pass
+            return
+        from PySide6.QtWidgets import QGraphicsOpacityEffect
+
+        eff = QGraphicsOpacityEffect(menu)
+        eff.setOpacity(0.0)
+        menu.setGraphicsEffect(eff)
+        anim = QPropertyAnimation(eff, b"opacity", menu)
+        anim.setDuration(MENU_MS)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+
+        def _done(menu=menu, a=anim):
+            if getattr(menu, "_menu_fade_anim", None) is a:
+                try:
+                    menu.setGraphicsEffect(None)   # 动画结束撤掉特效，菜单恢复正常绘制
+                except Exception:
+                    pass
+
+        anim.finished.connect(_done)
+        menu._menu_fade_anim = anim
+        anim.start()
 
 
 def install_menu_animation(app) -> None:
