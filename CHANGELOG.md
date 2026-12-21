@@ -8,6 +8,328 @@
 > → UI 细节修复（下拉/菜单/账号操作列）+ 按 Qt 官方 `qt-ui-design` 技能优化（0.0.194）。
 > 0.0.184 的「液态玻璃」尝试实测有重影且无磨砂，已在 0.0.185 撤回。
 
+## 2026-12-21（续 10）— 左侧账号栏「＋」改为文字按钮「添加账号」（0.0.206 追加）
+
+- `app/ui/main_window.py`：`self.btn_new = MotionButton("＋")`（36×36 固定尺寸）改为 `MotionButton("添加账号")`，最小宽度 86、固定高度 34、手型光标，tooltip「添加学习通账号（账号密码登录或内置浏览器扫码登录）」；点击行为不变（仍调用 `account_page.add_account` 打开添加账号对话框）。
+- `app/ui/theme.py`：`QPushButton#addAccount` 字号由 20px 图标字号改为 12px、字重 600、padding 5px 12px、min-height 20px，保持浅色强调底 + 强调色文字、悬停反色；深/浅双主题截图复核正常。
+
+## 2026-12-21（续 9）— 总学习进度多端统一口径；日志账号筛选/显示修复 + 网页后台日志账号列与历史回看（0.0.206 追加）
+
+针对反馈「现在在别的设备上…31% 和 18% 对不上，总任务点也对不上；日志里名字出来只有别人，却没有刷的那两个人的日志」。
+
+### 一、总学习进度只有一套口径（31% vs 18% / 总数对不上）
+- **根因**：桌面顶部「总学习进度」用 `progress_report()["global"]`（所有启用课程汇总）；运行监控「全局 x% done/total」的 `_refresh_global()` 只累加「当前运行监控队列里的课程」，排除了已完成的其它课程，所以出现顶部 31% 而监控 18% 136/753；且二者都带 `enabled=1` 过滤，与网页端按账号/课程列出全部课程的范围不一致。
+- **统一口径**：`engines.progress.global_progress()` 改为统计**本地已同步的全部课程**（所有账号的每一门课，不论是否勾选参与刷课、是否已完成；不再用 `enabled=1` 过滤）；`done = SUM(MIN(done_points,total_points))`（防服务端 96/93 类矛盾计数），`total = SUM(total_points)`，百分比 `round(done/total*100,1)`。
+  - `progress_report()` 的 `global` 直接取 `global_progress()`（桌面顶部 `MainWindow._on_progress` 显示的就是它）。
+  - `MonitorPage._refresh_global()` 改为调用 `global_progress()`（`want` 参数保留兼容但不再影响统计）：监控「全局」与顶部「总学习进度」永远同一数字、同一总任务点。
+  - 网页端 `/api/summary` 原本就用 `global_progress()`，现在与桌面完全一致。
+  - 后台 `GET /api/admin/overview` 新增 `study_percent / study_done / study_total / study_courses`；网页后台「概览」新增「总学习进度（全部课程）54% · 128 / 239 任务点 · 4 门课程」。
+  - 每门课百分比（桌面课程页、学生查课页、后台课程进度表）仍按各课程自己的 `done/total`；各账号进度之和 == 总进度（account_progress 本就统计全部课程）。
+- 文档说明：总进度含已完成课程、含被取消勾选（不参与刷课）的课程；未同步的 0/0 课程计入课程数但不进分母。
+
+### 二、日志账号名 / 缺失两个在刷账号的日志
+- **根因（桌面运行监控）**：`MonitorPage` 的日志账号筛选下拉 `account_box` 只在 `_build()` 初始化时填了一次（当时只有最早存在的账号）；运行中新增/导入的账号（如示例同学B、示例同学C）从未加入下拉，点任务行 `_on_row_selected()` 时 `findData(account_id)` 为 -1 无法聚焦到他们的日志；同时 `_account_labels` 原名用 `extra.name` 优先于用户备注，与左侧账号列表（remark 优先）不一致。另日志视图原先只保留本次进程收到的实时日志，重启/刚打开时为空。
+- **修复**：
+  - `MonitorPage._refresh_account_labels()` 名称优先级改为 **备注 remark → 学习通姓名 extra.name → uid**（与主窗口左侧账号列表一致）；并在 `account_box` 已存在时自动调用 `_rebuild_account_box()`：保留当前选中账号、重建「全部账号 + 所有账号（按 id）」，若聚焦账号被删除则回落到「全部账号」并重渲染日志。
+  - 新增 `MonitorPage.refresh_accounts()`；`MainWindow.reload_accounts()` 末尾调用它（账号新增/删除/改名/EV_ACCOUNT 后日志下拉与名称立即同步）。
+  - 新增 `_preload_recent_logs()`：创建监控页时用 `LogRepo.tail(300)` 载入最近 300 条历史运行日志（按时间正序，带 `account_id` → 显示 `[账号名]`），随后实时日志继续追加；切换账号/级别筛选对历史日志同样生效。
+- **网页后台「日志与审计」**：
+  - `GET /api/admin/logs` 返回的每条日志新增 `account_name`（按 account_id 解析：备注/姓名，无账号为空；查不到的显示 `账号#id`），响应新增 `accounts: [{id, name}]`；仍支持 `account_id` 过滤。
+  - 后台日志表新增「**账号**」列（第 3 列），无归属显示 `—`；筛选栏新增「全部账号 / 各账号」下拉（`#logAccount`，change 即查询）；CSV 导出新增「账号」列；提示文案说明可按账号筛选。
+  - 结果：在别的设备上打开网页后台「日志与审计」→ 能看到示例同学C / 示例同学B / 示例同学A各自名下的日志，并可直接筛选某个在刷账号只看它的日志；网页登录等未关联学习通账号的日志显示 `—`。
+
+### 验证
+- 新增 `tests/test_progress_consistency.py` 2 项：① 纯 DB：完成课 93/93 + 10/23 + 取消勾选的 5/23 + 另一账号 20/100 + 未同步 0/0 → `global_progress() == {courses:5,total:239,done:128,percent:53.6}`；`progress_report()["global"]` 与之完全相等；两账号 `account_progress` 之和 == 全局；服务端 40/30 矛盾计数被钳制；② 多端一致：MonitorPage `_refresh_global` 显示「全局 54%  128 / 239」、进度条 53（与 `global_progress` 一致）；网页 `/api/summary` 返回 `{courses:4,done:128,total:239,percent:53.6}`；后台 overview `study_percent=53.6 / study_done=128 / study_total=239 / study_courses=4` 且 `courses=4`；`/api/admin/logs` 每条带 `account_name`（示例同学C/示例同学B/空），`accounts` 含两人，按 `account_id=示例同学B` 过滤只返回示例同学B的两条且 `account_name` 均为示例同学B。
+- 更新 `tests/test_monitor_multi_account.py`：全局测试改为规范口径（历史完成课也计入，预期「全局 78%  108 / 139」）；新增 2 项：`test_log_account_filter_lists_new_accounts_and_renames`（运行中新增示例同学B/示例同学C后下拉立即包含两人；选中示例同学B只显示 `[示例同学B] …` 日志；备注改名同步；删除当前聚焦账号回落全部账号并重渲染）；`test_log_view_preloads_recent_history_with_account_names`（创建监控页即载入历史日志并显示各账号名前缀，切换筛选可按账号过滤历史日志）。
+- **全量 391 项测试通过**。headless Edge（网页后台，零 JS 异常）：概览显示「总学习进度（全部课程）54% · 128 / 239 任务点 · 4 门课程」；「日志与审计」账号下拉为 全部账号/示例同学C/示例同学B/示例同学A，表格显示各条日志的账号列（示例同学C study、示例同学B cdp、示例同学A study、未关联账号显示 —），选「示例同学B」后只剩「示例同学B cdp 视频时长 7099s」一条。
+
+## 2026-12-21（续 8）— 网页后台课程进度表补上「同步」按钮：从学习通同步章节/任务点与服务端进度（0.0.206 追加）
+
+按反馈「这个没有同步的按钮啊？同步的是学习通上的课程进度」。上一轮账号行的「同步」只拉课程清单（`sync_courses`），课程表只有「重刷」，导致新账号的课程全是 0/0「未同步」。
+
+### 一、后端（`app/server/http_server.py`）
+- 复用任务注册表 `_account_jobs`，新增两个动作：
+  - **`POST /api/admin/courses/sync {course_ref}`**（仅管理员）：校验课程存在（404 `course_not_found`）；并发保护：同一课程已在同步 → 409 `already_syncing`，同账号在「同步全部进度」或「同步列表」中 → 409 `sync_running`。立即返回 `{ok:true, job, course_ref, account_id}`；后台线程 `_sync_course_worker` 用 `account_manager.worker_session(account_id)` + `CourseSync(session).sync_course_detail(course_ref)`（**与桌面端课程页「同步选中课程」完全一致**：拉取该课程章节树与任务点、清理已删除章节/孤儿任务，并以学习通 `get_server_progress` 的**服务端任务点数覆盖本地 `done_points/total_points/status`** 落库）。完成后任务 `{state:"done", course_ref, account_id, done, total, chapters, tasks, empty, no_points, severity, message:"课程「X」已同步学习通进度：7/66 任务点（N 章 / M 条任务）"}`；服务端无可刷任务点/暂无章节 → `state="done"` + `severity="warn"` 并说明「学习通上没有可刷任务点 / 暂无章节内容」；失败（如会话过期）→ `state="error", code="sync_failed", message:"课程「X」同步失败：…"`。审计 `web.audit`「同步课程进度」/失败、运行日志 INFO/WARN/ERROR。
+  - **`POST /api/admin/courses/sync-all {account_id}`**（仅管理员）：账号不存在 404 `account_not_found`；同账号已有全部同步、列表同步、或任一课程正在单门同步 → 409 `sync_running`（`_account_course_sync_running` / `_account_sync_running` / `_course_sync_running`）。立即返回 `{ok:true, job, account_id}`；后台线程 `_sync_all_courses_worker` 对该账号现有课程**依次**执行 `sync_course_detail`，每门开始前更新任务进度字段 `current/total/current_name/done_courses/failed_courses`（`_update_account_job`）；单门失败不中断其它课程。完成：`{state:"done", courses, done_courses, failed_courses, empty_courses, tasks, severity:"ok"|"warn", message:"账号「X」同步完成：3/4 门课程，任务点合计 N（k 门无任务点/无章节），失败 1 门（课程名: 原因）"}`；账号下没有课程 → `state="done", severity="warn", message:"…还没有课程，请先点账号行的「同步列表」拉取课程清单"`；审计「同步全部课程进度」/失败与运行日志。
+- **并发/删除保护**：`_course_sync_running`（单课程）、`_account_course_sync_running`（账号全部同步）；账号「同步列表」与「删除账号」在被占用时返回 409（`sync_running` / `account_busy`）。
+- 所有进度同步仅管理员（`role=admin`）；普通用户即使有 view+rebuild 也 403；未登录 401。
+
+### 二、网页后台「账号与课程 → 课程进度」表（`admin.html`）
+- **「操作」列每门课程新增「同步」按钮**（在「重刷」左边，仅管理员可见）：点击后按钮变「同步中…」，toast「正在从学习通同步「课程」的章节、任务点与服务端进度，请稍候…」，轮询任务（最长 600 秒）完成后 toast 任务结果（成功绿色 / 无任务点等 warn 橙色 / 失败红色），随后 `loadAccounts()` 刷新账号列表与当前账号课程进度（百分比、done/total、状态由「未同步」变为真实进度，如 `10.6% · 7/66 · 进行中`）。
+- **课程进度卡片右上角新增「同步全部进度」按钮**（仅管理员可见，`margin-left:auto`，与「刷新课程」并排）：点击后依次同步该账号全部课程；同步过程中按钮显示「同步中 1/2」等进度，`title` 显示「正在同步：课程名」，最长等待 1 小时；完成后 toast 汇总（成功/失败/无任务点门数）并刷新。
+- **账号行按钮改名**：原「同步」改为「**同步列表**」并加 tooltip「只重新拉取该账号的课程清单（快）；课程的真实进度请在下方课程进度表点『同步』」，避免再把「拉课程清单」误当成「同步进度」。
+- 提示文案：课程为空时引导先点账号行「同步列表」；卡片底部说明「同步 = 从学习通拉取该课程的章节、任务点，并以学习通服务端任务点数覆盖本地进度（未同步的课程点它即可变成真实进度）；重刷 = 真实请求学习通重新执行任务点；课程多时可点右上角『同步全部进度』」。
+
+### 验证
+- 新增 `tests/test_admin_course_sync.py` 3 项（离线假实现替换 `CourseSync.sync_course_detail`，不访问学习通）：
+  - ① 单门课程：初始 `unsynced/0/0` → 管理员 POST `/api/admin/courses/sync` → 轮询任务 `done`：`done=7, total=66, chapters=8, tasks=72`、消息含「已同步学习通进度：7/66 任务点」；本地 `CourseRepo` 与后台课程 API 变为 `running 7/66`、`progress=10.6`，另一门课未受影响；学生端 `/api/lookup` 同一份数据也变为真实进度；审计 `web.audit` 含「同步课程进度…园林工程技术…7/66」，运行日志含完成记录。
+  - ② 同步全部：4 门课（两门成功 7/66、1/11；一门无任务点 → `empty`；一门会话过期失败）→ 任务 `done, severity=warn, total=4, current=4, done_courses=3, failed_courses=1, empty_courses=1, tasks=144`，消息含「3/4 门课程」「失败 1 门」「会话过期的课」；逐门落库正确，失败课程保持原状；审计含「同步全部课程进度 3/4」；空账号 → `done, severity=warn`，提示先同步课程列表。
+  - ③ 权限/校验/并发：未登录 401；不存在课程 `course_not_found` 404、不存在账号 `account_not_found` 404；普通用户（view+rebuild）同步单门/全部均 403 且无副作用；用阻塞假实现验证进行中重复同步同课程 → 409 `already_syncing`，同账号 `sync-all` → 409 `sync_running`；释放后任务完成 `done 2/8` 且可再次同步。
+- **全量 387 项测试通过**。headless Edge 端到端（零 JS 异常，假同步函数每次 sleep 0.4s）：管理员进入「账号与课程」→ 选中「示例同学A」→ 课程进度表两门课每行都有「同步」「重刷」两个按钮，右上角有「同步全部进度」；点「园林工程技术」的「同步」→ toast「课程「园林工程技术」已同步学习通进度：7/66 任务点（8 章 / 72 条任务）」，该行从「— 0/0 未同步」变为「10.6% · 7/66 · 进行中」；点「同步全部进度」→ 按钮显示「同步中 1/2」且 title「正在同步：园林工程技术」→ 最终 toast「账号「示例同学A」同步完成：2/2 门课程，任务点合计 102」，两门课均显示真实进度（第二门 100% 30/30 已完成）。
+
+## 2026-12-21（续 7）— 网页后台补上「账号管理」：添加账号（账号密码登录 + 自动同步课程列表）/ 同步 / 删除（0.0.206 追加）
+
+按反馈「后台怎么没有添加账号还有同步的按钮呢？补上账号管理」。
+
+### 一、后端（`app/server/http_server.py`）
+- **后台异步任务注册表**：`_account_jobs`（job_id → `{id, action, state: running/done/error, message, started_at, finished_at, account_id, …}`）+ `_account_jobs_lock`；`_new_account_job / _finish_account_job / _get_account_job`；超过 1 小时的非运行任务自动清理。
+- **添加账号** `POST /api/admin/accounts/add {phone, password, remark?}`：仅管理员（`role=admin`，普通用户即使有 view+rebuild 也是 403；未登录 401）；校验手机号/账号非空、无空白、≤64，密码非空 ≤256，否则 400 `bad_phone/bad_password`。立即返回 `{ok:true, job, state:"running"}`；后台线程 `_add_account_worker` 调用与桌面端相同的 `account_manager.login_with_password(phone, password, remark)` → 成功后入库（含加密保存的密码、Cookie、姓名/学号/登录方式），随后**自动用 `CourseSync(session).sync_courses()` 同步课程列表**。任务完成返回 `{state:"done", account_id, name, courses, sync_ok, message:"账号「X」已添加，已同步 N 门课程"}`；账号已添加但自动同步失败时 `state="done", sync_ok=False, severity="warn"` 并说明原因。登录失败分类：`need_captcha=True` → `code="need_captcha"`，消息提示「该账号登录需要图形验证码或滑块验证，请到桌面端『账号管理 → 添加账号 → 内置浏览器』完成登录。」；其它登录失败 → `code="login_failed"` + 学习通返回消息；异常 → `code="exception"`。审计 `web.audit`「添加账号」成功/失败（不含密码）、运行日志 `后台添加学习通账号成功/失败/异常`。
+- **同步账号课程** `POST /api/admin/accounts/sync {account_id}`：仅管理员；账号不存在 → 404 `account_not_found`；同一账号并发同步 → 409 `sync_running`（`_account_sync_running` 集合）；立即返回 `{ok:true, job, account_id}`；后台线程 `_sync_account_worker` 用 `account_manager.worker_session(account_id)` + `CourseSync(session).sync_courses()` 重新拉取该账号课程清单并落库（与桌面端账号页「同步」一致，只更新课程列表，快；章节/任务点仍在后台课程视图按需「重刷」或桌面端课程页同步），完成后 `{state:"done", courses:N, message:"账号「X」课程列表已同步：共 N 门课程"}`；异常 `state="error"`；审计「同步账号课程」成功/失败、运行日志 INFO/ERROR；结束关闭 worker 会话并释放集合。
+- **删除账号** `POST /api/admin/accounts/delete {account_id}`：仅管理员；不存在 → 404；同步中 → 409 `account_busy`；该账号有课程正在网页重刷 → 409 `account_running`（先停止再删）；调用 `account_manager.remove(account_id)`（关闭会话、清理 CDP 浏览器配置目录、删除账号并级联删除课程/章节/任务等）；写 `run_log` WARN 与审计「删除学习通账号」。
+- **任务查询** `GET /api/admin/accounts/job?id=…`（需 view 权限）：返回任务状态 JSON；不存在 404 `job_not_found`。
+
+### 二、网页后台「账号与课程」页签（`admin.html`）
+- 「学习通账号」卡片右上角新增主按钮 **「添加账号」**（仅管理员可见）+「刷新」；账号表新增第 7 列 **「操作」**（非管理员显示 —）。
+- 每个账号行新增 **「同步」** 与 **「删除」** 按钮（`stopPropagation` 不触发行选中）：同步按钮点击后变「同步中…」并轮询 `waitAccountJob(job, 180s)`，成功/失败 toast 显示任务消息并刷新列表（同时刷新选中账号的课程进度）；删除弹红色确认框（说明会清理本地会话、课程进度、任务数据与浏览器配置且不可恢复），确认后调用 API、清空选中态并刷新列表。
+- **「添加账号」模态框**（复用 `openModal`）：字段 `手机号 / 账号`、`学习通密码`（password 输入框）、`备注（可选）`；副标题说明用账号密码登录并自动同步课程列表，需要图形验证码/滑块的账号请到桌面端「账号管理 → 添加账号 → 内置浏览器」扫码登录。点「添加并同步」：前端校验非空 → `POST /api/admin/accounts/add` → 立即关闭模态框并 toast「正在登录学习通并同步课程列表，请稍候…」→ 轮询任务 `waitAccountJob(job, 240s)` → 成功 toast 任务消息（含账号名/同步课程数，同步失败时按 warn 样式提示）并刷新账号列表；失败 toast 具体原因（含需要验证码的引导）。空提交在模态框内显示错误（如「请输入学习通手机号或账号」）。
+- 账号为空时的提示更新为引导点击「添加账号」；底部 hint 说明同步只更新课程清单、删除会清理数据、Cookie 失效需到桌面端内置浏览器重登、这些操作仅管理员可用。
+
+### 验证
+- 新增 `tests/test_admin_accounts.py` 2 项（离线假实现替换 `login_with_password` 与 `CourseSync`，不访问学习通）：
+  - ① 完整流程：管理员登录 → 添加账号返回 job → 轮询完成：`done、courses=1、sync_ok=True`、消息含「已添加」「已同步 1 门课程」、`AccountRepo` 入库含备注、课程落库可查；账号列表出现新账号且仅公开字段（无 cookies/pwd_enc）；再次同步 → `done、共 1 门课程`；审计 `web.audit` 含「添加账号」「同步账号课程」且不含密码明文，运行日志含成功记录；删除账号 → 账号/课程/任务全部级联清空、审计含「删除学习通账号」；不存在的 job → 404。
+  - ② 校验/失败/权限：未登录添加/同步/删除 → 401；空/含空格手机号 → 400 `bad_phone`，空密码 → 400 `bad_password`；不存在账号同步/删除 → 404 `account_not_found`；需要验证码 → job `error code=need_captcha` 且消息引导桌面端内置浏览器；密码错误 → `error code=login_failed`；失败均不入库；普通用户（view+rebuild）添加/同步/删除 → 403 且账号未被改动；普通用户仍可查看账号列表与任务状态。
+- **全量 384 项测试通过**。headless Edge 端到端（零 JS 异常，假登录/假同步）：管理员进入「账号与课程」→「添加账号」按钮可见、已有账号行出现「同步 / 删除」；点添加 → 模态框标题「添加账号」/确定按钮「添加并同步」/字段齐全；空手机号提交 → 模态框内错误「请输入学习通手机号或账号」；填手机号/密码/备注「李华」提交 → 模态框关闭、toast「账号「李华」已添加，已同步 1 门课程」、列表新增「李华」行；点该行「同步」→ toast「账号「李华」课程列表已同步：共 1 门课程」；点「删除」→ 确认框标题「删除学习通账号」→ 确认后 toast「账号「李华」已删除」、列表与数据库只剩老账号。
+
+## 2026-12-21（续 6）— 手动封禁 / 解禁 IP（桌面端 IP 统计表操作列 + 输入框，持久化，后台管理员 API）（0.0.206 追加）
+
+按需求「加个可以封禁和解禁 IP 的功能」。
+
+### 一、后端：手动封禁与解禁
+- **持久化表 `portal_ban`**（`db.py` SCHEMA_SQL 新增，`init_db` / `_ensure_visit_table` 自动建表）：`ip TEXT PRIMARY KEY, banned_until REAL NOT NULL DEFAULT 0, reason, actor, created_at, updated_at`。`banned_until=0` 表示**一直封禁直到手动解禁**；`>0` 为定时手动封禁（到点自动失效）。启动时 `_load_manual_bans()` 从表载入未过期的记录（清理过期行），因此**手动封禁跨服务重启仍生效**（自动限速封禁仍是内存态 10 分钟）。
+- `http_server.manual_ban_ip(ip, minutes=None, actor="desktop", reason="manual") -> dict`：用 `ipaddress.ip_address` 校验 IPv4/IPv6（非法返回 `{"ok":False,"error":"bad_ip"}`）；`minutes` 为空/0 → 永久直到解禁，>0 → 定时封禁；UPSERT `portal_ban` 并更新内存 `_manual_bans`、清空该 IP 残留 strikes；写 `portal_visit` 一条 `path='manual_ban'`（`query_key` 为「永久（直到手动解禁）」或「N 分钟」、`status=200`、UA 为操作者）与 `run_log` WARN「管理员 X 手动封禁 IP …」；返回 `{ok, ip, manual, indefinite, banned_until, scope}`。
+- `http_server.manual_unban_ip(ip, actor="desktop") -> dict`：校验 IP；删除 `portal_ban` 行并移出 `_manual_bans`，**同时清除该 IP 的自动限速封禁**（`banned_until=0`、`strikes=[]`、令牌恢复满额、`ts=now`），立即恢复访问；写 `manual_unban` 访问记录与运行日志（INFO）；返回 `{ok, ip, was_banned}`（对未封禁 IP 也成功，`was_banned=False`）。
+- `_ip_ban_info(ip, now=None) -> {banned, manual, indefinite, remaining}`：合并手动封禁（内存 + 持久化载入）与自动封禁状态；`_banned_ip_count()` 统计并集（概览 `banned_ips` 与桌面统计卡「当前封禁 IP」同时包含两类）；`_ip_banned_remaining` 保留给旧调用。
+- **拦截行为**：`_portal_ip_check` 先查 `_manual_bans`——永久封禁返回 `(False, 3600, 0, False)`，定时手动封禁返回剩余秒数；`_portal_rate_guard` 对封禁中 IP 的**查课端口任何路径**返回 `429 {"error":"ip_banned","message":…,"retry_after":…,"manual":true|false}` + `Retry-After`：手动永久 →「该 IP 已被管理员封禁，请联系管理员解禁」（Retry-After 3600）；手动定时 →「该 IP 已被管理员封禁，请 N 秒后再试」；自动封禁文案不变。后台端口不受任何影响。`_rate_limit_reset()` 只清自动状态，不动手动封禁。
+- **后台网页 API（仅管理员 role=admin）**：`POST /api/admin/ips/ban {ip, minutes?}`、`POST /api/admin/ips/unban {ip}`；非法 IP 返回 `{ok:False,error:"bad_ip"}`；操作写 `web.audit` 审计（「封禁 IP 10.9.8.7（永久（直到手动解禁））」/「解禁 IP …」及失败记录）；普通用户（即使有 rebuild 权限）403，未登录 401。网页后台「访问记录」行为列同步识别 `manual_ban → 手动封禁 IP`、`manual_unban → 手动解禁 IP`。
+
+### 二、桌面端「查询系统设置」→ IP 统计
+- IP 统计表由 6 列扩为 7 列：IP 地址 / 访问次数 / 学号查询 / 首次访问 / 最近访问 / 当前状态 / **操作**（「当前状态」列自适应拉伸，「操作」固定窄列；不出现横向滚动条）。
+  - 状态：正常；自动封禁 →「封禁中 · 剩余 N 秒」；手动永久 →「手动封禁 · 待解禁」；手动定时 →「手动封禁 · 剩余 N 秒」。
+  - **操作列**：正常 IP 显示红色「封禁」、封禁中显示蓝色「解禁」，点击单元格即触发（`ip_table.cellClicked` → `_on_ip_cell_clicked`；使用可点击的着色文本项而非 `cellWidget`，避免每 5 秒刷新出现旧控件重影）。点「封禁」弹确认框说明「该 IP 访问查课端口会被拒绝（HTTP 429），直到你点击解禁为止；后台端口不受影响」；点「解禁」弹确认框说明立即恢复（自动封禁会同时清空违规计数与额度）。取消不生效。
+  - IP 统计页签顶部新增手动输入栏：`输入 IP 地址，如 203.0.113.9` + **封禁此 IP** + **解禁此 IP**（回车即封禁）——可封禁任意合法 IPv4/IPv6（即使尚未出现在访问记录里）；空值提示「请输入要封禁/解禁的 IP 地址」，非法格式警告「IP 地址格式不正确」，对已封禁 IP 重复封禁给出提示；成功后清空输入并刷新数据。
+- 操作后 `action_hint` 显示结果（如「已封禁 IP 203.0.113.9（永久（直到手动解禁）），仅限制查课端口；后台端口不受影响。」「已解禁 IP …，立即恢复访问查课端口」），`_refresh_visits()` 立即刷新统计卡、三张表；访问记录顶部即时出现「手动封禁 IP / 手动解禁 IP」条目。服务未启动时仍可封禁/解禁（写入 `portal_ban` 与内存，启动后生效）。
+- 统计卡「当前封禁 IP」副标题改为「含手动封禁与自动封禁 · 可在下方解禁」。
+
+### 验证
+- 新增 `tests/test_manual_ip_ban.py` 4 项：① 纯函数：非法 IP 拒绝、永久/定时（30 分钟）手动封禁、`_ip_ban_info` 字段、`_portal_ip_check` 拒绝与 retry、`portal_ban` 落库、`manual_ban` 访问记录与 run_log WARN、其他 IP 不受影响、解禁后立即恢复且 `portal_ban` 删除、`manual_unban` 记录、对未封禁 IP 解禁 `was_banned=False`；② 解禁自动封禁：耗尽额度触发自动封禁 → `manual_unban_ip` `was_banned=True` → 立刻放行且 strikes=[]、tokens 满额；③ HTTP 持久化：手动封禁本机 IP → 查课端口 `/`、`/api/lookup`、`/api/summary`、`/api/qr.png` 全部 429（`manual=true`、Retry-After=3600、文案「管理员封禁…解禁」），后台端口仍 200；**重启服务后仍 429**；解禁后立即 200；④ 后台 API：未登录 401、管理员封禁任意 IP/定时封禁/非法 IP `bad_ip`/解禁/解禁非法 IP，overview `banned_ips` 与 `/api/admin/visits` 含 `manual_ban`，`web.audit` 含「封禁 IP」「解禁 IP」；普通用户带 rebuild 权限 403。
+- 更新 `tests/test_web_settings_page.py`：IP 表 7 列（表头「操作」）、输入栏存在；模拟自动封禁后行操作文本「解禁」、点非操作列不触发、点操作列封禁/解禁（mock 确认框）→ `portal_ban` 落库与删除、统计卡变琥珀色/恢复、状态文案「手动封禁 · 待解禁」/「正常」、访问记录顶部出现「手动封禁 IP / 手动解禁 IP」、输入框封禁任意 IP 10.0.0.200 并解禁、取消确认不生效、非法/空 IP 提示。
+- **全量 382 项测试通过**。离屏渲染（深色主题、IP 统计页签、带手动封禁示例数据）截图复核：状态列、操作列蓝色「解禁」/红色「封禁」、输入栏按钮正常，无重影、无横向滚动条。
+
+## 2026-12-21（续 5）— 桌面端「查询系统设置」改版为运营面板：访问统计 / 访问记录 / IP 统计 / 每日访问量 / 口令显隐（0.0.206 追加）
+
+针对反馈「设置页面感觉太不专业了，加上访问记录、IP 记录、访问量等等」。
+
+### 一、布局重做（专业仪表盘式）
+- 整页改为 `QScrollArea` 可滚动内容区；顶部标题 + 右侧服务状态胶囊（`● 运行中` 绿色 / `● 未启动` 中性，objectName `svcPillOn/svcPillOff` 随主题换肤）。
+- **第一行双栏**：
+  - 左「**访问入口**」（伸缩 3）：查课入口 / 后台入口两个端点行（`QFrame#endpointRow`，含标签、可选中 URL、说明与独立「复制」按钮）；
+    - 查课入口：`http://内网IP:查课端口/`（无口令），“无需口令 · 打开即查 · 自动记录访问 IP”；「复制」只复制查课地址。
+    - 后台入口：`http://内网IP:后台端口/admin`（界面显示不带 token；完整 `?token=` 地址只用于「打开后台」与「复制」后台地址，且只发给管理员）。
+    - 右侧 156×156 二维码框（`QFrame#qrFrame` 白底）：未启动显示占位「启动服务后在此生成查课二维码」，运行后显示二维码；下方说明「手机扫码打开查课页」。
+    - 后台口令不再明文印在多行地址里：改为 `token_hint` 一行提示「后台访问口令已生效…点右侧『显示』可查看」。
+  - 右「**服务配置**」（伸缩 2）：4 行紧凑表单（监听地址 / 查课端口 / 后台端口 / 后台访问口令），文案精简；口令 `QLineEdit` 默认 `Password` 掩码，旁边「显示 / 隐藏」切换按钮（`MotionButton`，objectName `tokenEye`）。
+- **服务控制条**：启动查课服务（主按钮）/ 停止服务 / 打开查课页 / 打开后台 / 开放防火墙端口；未启动时打开/复制/停止禁用，右侧一行提示当前操作建议。
+- 新增主题 QSS（深/浅双主题自动适配）：`statTile` 统计卡、`statTileLabel / statTileValue / statTileValueWarn / statTileHint`、`svcPillOn/Off`、`endpointRow / endpointTag / endpointUrl / endpointUrlMuted / endpointHint`、`qrFrame / qrCaption`、`tokenEye`、`dashHint`、`emptyHint`、`visitTabs`。
+
+### 二、访问数据（读 `portal_visit`，不再只是空设置表单）
+- **四张统计卡**（`_refresh_visits()` 实时读取本机 SQLite）：
+  - **今日访问量**：今日 `portal_visit` 条数，副标题「累计 N 次」；
+  - **今日独立 IP**：今日去重 IP 数，副标题「累计 N 个 IP」；
+  - **今日学号查询**：今日 `path='lookup'` 次数，副标题「累计 N 次」；
+  - **当前封禁 IP**：`http_server._banned_ip_count()`；>0 时数字变琥珀色（`statTileValueWarn`），副标题「封禁 10 分钟 · 到期自动解封」，否则显示「当前没有被封禁的 IP」。
+- **三张表**（`QTabWidget#visitTabs`，深色表格样式、无网格、斑马纹、禁止编辑、最后列自适应省略号、无横向滚动条）：
+  - **最近访问记录**：时间 / IP / 行为（打开查课页、学号查询、手动回源刷新、封禁 10 分钟）/ 学号·账号 / 状态码 / User-Agent；按 `created_at DESC, id DESC` 最多 200 条；空时显示引导提示。
+  - **IP 统计**：IP 地址 / 访问次数 / 学号查询次数 / 首次访问 / 最近访问 / 当前状态（正常 或「封禁中 · 剩余 N 秒」实时取自内存限速状态）；按最近访问倒序最多 200 个 IP。
+  - **每日访问量**：近 7 天 日期 / 访问量 / 独立 IP / 学号查询次数，按日期倒序。
+- **自动刷新**：`QTimer` 每 5 秒在页面可见时静默刷新；`showEvent` 与启停服务后立即刷新；另有「刷新数据」按钮手动刷新。服务停止后历史记录仍保留可查。
+- `_refresh_visits` 的时间倒序兼容历史导入数据（`ORDER BY created_at DESC, id DESC`）。
+
+### 验证
+- 重写 `tests/test_web_settings_page.py`（2 项）：① 初始未启动状态（状态胶囊、占位二维码、按钮禁用、统计卡为 0、三张表空提示）→ 口令默认掩码、显示/隐藏切换 → 启动后 URL 文案（查课干净地址、后台显示不带 token、`_admin_url` 含 token）、二维码 pixmap 非空、复制查课地址与后台地址内容正确、双端口监听/配置落库/幂等启动 → 停止后复位；同端口拒绝启动。② 造 5 条访问（2 个今天 IP + 1 个 3 天前 IP，含 lookup 与 ban）：统计卡「今日 4 / 累计 5」「今日独立 IP 2 / 累计 3」「今日学号查询 1 / 累计 1」；最近访问记录 5 行且倒序行为/学号/UA 正确；IP 统计 3 行（10.0.0.5 三次访问一次查询）；每日访问量 2 行（今日 4/2/1、三天前 1/1）；模拟 `10.0.0.9` 被封禁后统计卡变 `statTileValueWarn`、数值 1、IP 统计该行显示「封禁中 · 剩余 N 秒」而正常 IP 仍为「正常」；解除后恢复。
+- 主题新增 QSS 后 `test_buttons_use_motion_button` 等 UI 断言通过（口令显隐按钮同样使用 `MotionButton`）。
+- **全量 378 项测试通过**。离屏渲染截图复核深/浅双主题（带演示访问数据滚动到底部）：两张卡片并排、状态胶囊、四张数字卡、三张表头与斑马纹表格均正常，无横向滚动条。
+- 截图已更新：`docs/screenshots/gui_6_web_settings.png` 与 `docs/screenshots/light/gui_6_web_settings.png`。
+
+## 2026-12-21（续 4）— 查课页去掉后台入口；同一 IP 连续 5 次高强度访问封禁 10 分钟（0.0.206 追加）
+
+### 一、查课页不再有任何后台入口
+- `index.html` 顶栏移除 `<a href="/admin">后台管理</a>`，只保留「扫码分享」；页面内不再出现 `href="/admin"` 或「后台管理」字样（查课端口上的 `/admin`、`/api/admin/*`、`/api/rebuild` 仍一律 404）。后台只能从桌面端「打开后台」/显示的带口令地址进入。
+
+### 二、查课端口按 IP 限速与临时封禁（替代 token 之后的又一道防刷）
+- 仅作用于 **查课端口（student 角色）**；后台端口与单端口兼容模式不受影响；只认 TCP 来源 IP（`client_address[0]`），不信任 `X-Forwarded-For`；`/favicon.ico` 直接 204 且不计额度。
+- **令牌桶**：每个 IP 突发额度 `RATE_BUCKET_CAPACITY = 20` 次请求，按 `RATE_REFILL_PER_SEC = 1.0` 次/秒恢复（≈ 持续高于 1 请求/秒才可能耗尽）。
+- **高强度访问**：额度耗尽后仍继续到达的请求记为一次「高强度访问」，立即返回 `429 {"error":"too_many_requests","message":"访问过于频繁，请稍后再试","strikes":k,"strike_limit":5}` + `Retry-After: 1`；计数窗口 `RATE_STRIKE_WINDOW = 120` 秒（窗口内累计，不因中间偶发放行而清零）。
+- **封禁**：窗口内累计达到 `RATE_STRIKE_LIMIT = 5` 次 → 该 IP **封禁 10 分钟**（`IP_BAN_SECONDS = 600`）。封禁期内该 IP 对查课端口**任何路径**（页面、查询、二维码、刷新、轮询…）均返回 `429 {"error":"ip_banned","message":"访问过于频繁，该 IP 已被封禁 10 分钟，请 N 秒后再试","retry_after":N}` + `Retry-After: N`；到期自动解除并重置额度与计数。状态为进程内内存态（按 IP 桶数量上限保护，闲置 1 小时且未封禁的会清理），重启服务即清空。
+- **留痕**：封禁发生时写入 `portal_visit` 一条 `path='ban'`、`status=429` 的记录（后台「访问记录」显示为「封禁 10 分钟（高强度访问）」），同时写 `run_log` 的 WARN 级事件「查课端口封禁 IP x.x.x.x 10 分钟…」；`/api/admin/overview` 新增 `banned_ips`（当前封禁 IP 数），概览「查课访客 IP（去重）」行在有人被封禁时追加「· 当前封禁 N 个 IP」。
+- 学生页 `doQuery` 失败时直接把 `ip_banned` 的消息显示在提示条（如「查询失败：访问过于频繁，该 IP 已被封禁 10 分钟，请 600 秒后再试」），查询按钮照常恢复可点。
+
+### 验证
+- 新增 `tests/test_ip_ban.py` 2 项：
+  - 确定性令牌桶单测：突发 20 次放行；额度耗尽后第 1–4 次为 `too_many_requests`（strikes 1..4）不封禁；第 5 次 `just_banned=True`、retry=600；封禁期内（t+30s）仍拒绝且 retry≈570；其他 IP 不受影响；到期（t+600.x）恢复放行；`_banned_ip_count` 统计正确。
+  - 真实 HTTP（split 双端口）：正常页面+查询+轮询 200；连打后出现 429 `too_many_requests` 再升级 `ip_banned`（retry_after 与 `Retry-After` 590–601）；封禁期内 `/`、`/api/lookup`、`/api/qr.png`、`/api/running` 全部 `429 ip_banned`；`portal_visit` 有且仅有一条 `ban` 记录、`run_log` 有 WARN「封禁 IP 127.0.0.1 10 分钟」；**同一 IP 的后台端口仍可登录**，overview `banned_ips == 1`、`/api/admin/visits` 含 `kind=ban` 记录；模拟到期后查课端口恢复 200。
+- `tests/test_index_page_ui.py` 断言学员页不存在 `href="/admin"` 与「后台管理」。
+- **全量 377 项测试通过**。headless Edge：页面顶栏只剩「扫码分享」、后台链接数 0、无 JS 异常；同 IP 连打至第 25 个请求被封禁（`429, Retry-After: 600, 访问过于频繁，该 IP 已被封禁 10 分钟，请 600 秒后再试`）；封禁后学员页点「查询」提示条显示同一封禁消息且按钮恢复「查询」；同一 IP 访问后台端口 `/api/admin/me?token=T` 仍返回 200。
+
+## 2026-12-21（续 3）— 查课与后台分端口：查课端口免口令，改为记录访问 IP（0.0.206 追加）
+
+按需求「查课是查课，后台是后台，两个端口分开，查课不用 token 验证，改为记录 IP 地址」。
+
+### 一、两个独立端口
+- **查课端口**（`web.port`，默认 **8600**）：只提供学员端路由 `/`、`/index.html`、`/api/lookup`、`/api/courses`、`/api/chapters`、`/api/running`、`/api/refresh`、`/api/summary`、`/api/qr.png`；**完全不校验 token**（`_auth()` 对 student 角色恒为 True；query / header / Cookie 里带不带、带错都不影响）。该端口上的 `/admin`、`/api/admin/*`、`/api/rebuild` 一律返回 404，不暴露任何后台入口或写操作。
+- **后台端口**（`web.admin_port`，默认 **8601**）：只提供 `/admin`、`/api/admin/*` 与后台重刷用的 `/api/rebuild`；访问 `/` 会 302 到 `/admin`；学员端接口（`/`、`/api/lookup`、`/api/summary`、`/api/qr.png` 等）在其上返回 404。仍需后台账号登录；后台口令门槛（`web.admin_require_token`，默认开）与 `cx_gate` Cookie 交换现在只作用于后台端口；非回环监听且口令留空时仍自动生成随机口令，但只保护后台。
+- `http_server.start(host, port, token, admin_port=…)`：`admin_port` 不为 None 时启动两个监听线程（`ThreadingHTTPServer.portal_role = "student" | "admin"`），返回查课端口 httpd，新增 `get_admin_port() / get_port() / is_split()`；`admin_port=None` 保留旧的单端口兼容模式（测试与旧调用不受影响，行为同以前）。`stop_current()` 同时关闭两个监听；`_change_port(new_port, new_admin_port)` 校验 1024–65535 且两端口不同，存 `web.port` / `web.admin_port` 后整体重启；`POST /api/admin/port` 接受 `{port, admin_port}`。
+- 桌面端「查询系统设置」：新增「后台端口」输入框（默认 8601）与「打开后台」按钮；保存 `web.admin_port`；两个端口相同时拒绝启动并提示；非回环监听时对两个端口都请求防火墙放行；运行状态分行显示「查课地址（学员端，无需口令）：http://IP:8600/」与「后台地址（管理员登录）：http://IP:8601/admin?token=…」，二维码只编码查课地址；「复制地址」复制查课地址；`_open` 打开查课页、`_open_admin` 打开后台。
+- 后台「服务设置」：端口设置拆为「查课端口」「后台端口」两个输入框（从概览数据回填，避免把当前后台端口误当查课端口）；「概览」「服务信息」分别展示查课端口与后台端口（独立端口标记）。
+- CLI `python -m app.server`：新增 `--admin-port`（默认 8601），启动后分别打印查课地址与后台地址；`--token` 说明改为「后台访问口令（仅保护后台端口；非回环留空自动生成）」。
+
+### 二、查课端口改为记录 IP
+- `db.py` 模式新增 `portal_visit` 表（`ip, method, path, query_key, status, ua, created_at`，索引 `(ip,id DESC)`、`(created_at)`）；`init_db` 与 `http_server.start()` 自动建表（`_ensure_visit_table`，旧库无需迁移版本）。
+- `Handler.log_request` 在 student 端口上调用 `_record_portal_visit(ip, method, path, status, UA)`：只记录 **打开查课页（page）**、**学号查询（lookup，保存查询的学号/账号，截断 64 字符）**、**手动回源刷新（refresh）**；`/api/running` 等轮询接口不落库；同一 `(IP, 行为类型, 学号)` 60 秒内去重；自动只保留最近 5000 条；访问日志 `web.log` 仍按请求记录 IP（token/scope 打码）。留痕不含口令、scope、Cookie。
+- 后台新增 `GET /api/admin/visits?limit=&ip=`（需 view 权限；返回 `visits[], distinct_ips, limit`，按时间倒序，可按 IP 精确筛选）与概览字段 `visitor_ips`（去重 IP 数）、`visits_today`（今日记录条数）。
+- 后台控制台新增第七个页签「访问记录」：表格列 时间 / IP / 行为（打开查课页 / 学号查询 / 手动回源刷新）/ 学号账号 / 状态 / UA，支持按 IP 筛选、刷新、显示独立 IP 数；概览增加「查课访客 IP（去重）」。
+
+### 验证
+- 新增 `tests/test_port_split.py` 3 项：① 双端口实际监听且不同；查课端口匿名（无任何 token/Cookie）可开页面、查询、取二维码、凭 scope 刷新；查课端口上 `/admin`、`/api/admin/*`、`/api/rebuild` 均 404；后台端口匿名 401、带后台口令后 `/api/admin/me` 可通过但未登录；后台端口不提供学员接口；后台页面带 token 换取 Cookie 后落在干净地址并登录，overview 报告 `split_ports/port/admin_port`；改端口两端口相同被拒（`bad_admin_port`）。② 查课端口访问记录：page/lookup/refresh 落库、同 IP 同学号 60 秒去重、不同学号各自记录、不含口令/scope/Cookie、`/api/running` `/api/summary` 不落库；后台 `/api/admin/visits` 列表/按 IP 筛选/概览统计正确。③ 非回环监听自动生成后台口令：查课端口仍匿名可用，后台端口无口令 401、带口令过门槛。
+- 更新 `tests/test_web_settings_page.py`：双端口 18622/18623 启动、两行地址文案、二维码非空、`web.admin_port` 落库、`get_port()/get_admin_port()/is_split()`、相同端口拒绝启动；`tests/test_index_page_ui.py` 增加新标记（访问记录页签、`/api/admin/visits`、查课/后台端口输入、双端口概览等）。
+- **全量 375 项测试通过**。headless Edge 端到端（零 JS 异常）：`http://127.0.0.1:<查课端口>/` 直接打开（无 token、无 Cookie）→ 查询显示 `王**` 与课程 → 查课端口 `/admin` `/api/admin/me` 均 404、`/api/qr.png` 200 image/png → 点「刷新进度」成功并进入 60 秒倒计时 → 扫码分享图片加载；`http://127.0.0.1:<后台端口>/admin?token=…` 换取 Cookie 落在干净地址 → 用账号密码登录进入概览（显示「查课端口（无需口令）127.0.0.1:18600」「后台端口（账号登录）127.0.0.1:18601 · 独立后台端口」）→ 服务设置回填查课端口与后台端口两个正确值 → 「访问记录」页签显示刚产生的三条：打开查课页 / 学号查询 2025000001 / 手动回源刷新，IP 均为 127.0.0.1，独立 IP 1 个。
+
+## 2026-12-21（续 2）— 查课页升级为「学生进度面板」：新鲜度 / 回源刷新 / 二维码 / 浅色主题 / 桌面端运行可见（0.0.206 追加）
+
+针对第三轮审查（「查课页缺的是新鲜度和归属感」）逐条落地；不做学生登录注册、WebSocket/SSE、课程详情页/趋势图。
+
+### 一、把已有但没用上的能力接上
+1. **数据新鲜度**：`_filtered_courses` 输出 `synced_at`；`CourseRepo.set_counts` 写进度时同步刷新 `synced_at`（以最后一次进度写入为准）。学生页账号卡显示「刚刚更新 / 数据更新于 x 分钟前 / x 小时前」，超过 30 分钟加琥珀色 `stale` 标记；全无记录显示「暂无更新记录」。
+2. **学生页手动回源刷新**：`/api/lookup` 返回 `account_id`；`/api/refresh?account_id=&scope=` 由「刷新进度」按钮调用。服务端按账号 60 秒冷却（`REFRESH_COOLDOWN`，`_refresh_last`），冷却内返回 `429 rate_limited {remain}`；没有真正发起刷新（如 `no_session`）不占冷却。前端按钮显示「正在回源刷新… / N 秒后可刷新」倒计时，成功后提示「更新 X 门 / Y 门失败」并立即重查。
+3. **二维码**：桌面端「查询系统设置」用已有 `qrcode` 依赖生成 PNG 到 `QLabel`（150×150）；学生页顶部「扫码分享」弹出二维码面板（`/api/qr.png`，需口令或 Cookie；只接受 http(s) `url` 参数；默认编码带一次性 token 的首页地址，扫码后由 Cookie 记住并 302 到干净地址）。
+4. **浅色主题**：`index.html` 与 `admin.html` 增加 `@media (prefers-color-scheme: light)` 变量覆盖（沿用桌面端浅色 token）及顶栏/阴影/标签适配，跟随系统深浅色。
+
+### 二、四个真实缺陷
+- **桌面端刷课学生看不到**：`app/scheduler/scheduler.py` 新增 `set_live_scheduler()` / `live_scheduler_units()`（主窗口创建 Scheduler 后登记，只读快照：course_ref、account_id、state、elapsed、done/total/failed/skipped）。`http_server` 的 `_filtered_courses` 把桌面端调度器运行中的单元并入 `brushing`，并给出 `running_source=desktop`、`desktop_elapsed`；`/api/running` 与 `/api/admin/running` 合并返回 `source=web|desktop`、`state`、`done/total`；学生页状态标签显示「桌面端刷课中 Ns」（每秒走字），后台运行状态表新增「来源」「进度」列，概览「正在重刷」为合并计数。
+- **进度不会自动刷新**：去掉轮询前提 `Object.keys(_running).length` —— 只要有查询到的账号，每 10 秒静默 `reloadAccount()`（保留展开态与章节缓存；静默失败不弹提示）。
+- **复制地址带口令**：首次带正确 `?token=` 访问 `/`、`/index.html`、`/admin` → 服务端 `Set-Cookie: cx_gate=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800` 并 **302** 到去掉 token 的干净路径（保留其它查询参数）；`_auth()` 接受 query / X-Token / Cookie 三种凭证。学生页「复制地址」只复制 `origin + pathname`；桌面端地址第一行显示干净地址、第二行仅作「首次访问口令」提示并写入二维码；「复制地址」按钮只复制干净地址；「在浏览器打开」仍用带口令地址完成首次交换。日志仍对 `token=` 打码。
+- **`total=0` 与「未同步」混淆**：`_filtered_courses` 对 `total==0` 且本地无任何任务 → `unsynced`（显示「— · 未同步」+ 虚线灰标签，不再显示 0%/未开始）；`total==0` 但本地有任务，或 `total>0` 且 `done=0` → `not_started`。后台课程视图状态映射同步补「未同步」。
+
+### 三、建议新增（按投入产出比）
+- **下一章高亮**：`renderChapters` 找第一个 `done < total` 的章节，顶部显示「下一章：<名称>（done/total）」，对应行加 `.chap-row.next` 高亮（左边琥珀色条 + 浅底）。
+- **本次与上次的变化**：`localStorage` 的 `cx_snap_<学号>` 存每门课上次的 `done`；重新查询时在进度旁显示「+N 任务点 / −N 任务点 / 已完成 / 较上次无变化」。仅作提示，不参与状态判断。
+- **记住这台设备**：`localStorage` 的 `cx_last_account` 存最近查询键，下次打开自动回填并自动查一次（隐私模式禁用存储时跳过）。
+- **文本摘要一键复制**：账号卡「复制摘要」→「姓名 学号 / N 门课 / 已完成 x / 进行中 y / 未开始 z / 未同步 w」；剪贴板不可用时回退 `execCommand('copy')`。
+- **二维码**：见上（桌面端 + 学生页「扫码分享」）。
+
+### 验证
+- 新增 `tests/test_student_portal.py` 5 项：freshness 与 unsynced 区分（含 set_counts 刷新 synced_at）；按账号刷新冷却 + 越权 403 + 冷却到期恢复 + 失败不占冷却；token→HttpOnly Cookie→302 干净地址→Cookie 访问接口/后台；`/api/qr.png` 鉴权/PNG/非法 URL 拒绝；桌面端调度器运行单元在学生 lookup、`/api/running`、`/api/admin/running`、overview 中可见（来源 desktop、done/total、账号名/课程名）。并更新 `test_web_server.py`、`test_quiz_answer_map.py`、`test_admin_console.py`、`test_web_settings_page.py`、`test_index_page_ui.py` 以匹配新契约。
+- **全量 372 项测试通过**。headless Edge 端到端（无 JS 异常）：带 token 首访 → 地址栏变干净且 `document.cookie` 看不到 HttpOnly 的 cx_gate；查询后显示脱敏姓名、新鲜度标签、三门课分别「未同步 / 桌面端刷课中 Ns / 已完成」；展开出现「下一章」提示与高亮行；复制地址得到干净 URL、复制摘要得到「王** 2025000001 / 3 门课 / 已完成 1 / 进行中 1 / 未同步 1」；扫码分享图片正常加载；点「刷新进度」→ 提示更新 1 门、按钮倒计时、二次请求 429 rate_limited；刷新页面自动回填学号并自动查询、显示「+5 任务点 / 已完成」；模拟 `prefers-color-scheme: light` 背景 `rgb(242,243,245)` 文字 `rgb(28,30,33)`，深色恢复；后台登录后「用户管理」下部「在线会话」表显示 admin 当前会话与 IP/时间/过期与「退出该会话」，浅色下表也正常。
+
+## 2026-12-21（续）— 后台控制台：从「用户管理」扩展为运营控制台（0.0.206 追加）
+
+针对第二轮审查（职责范围窄、安全治理空洞、业务侧缺位、权限模型倒挂、后台入口无前置门槛）逐条落地。
+
+### 一、马上能补的四项（后端已有数据，做成界面）
+- **标签页控制台**：`/admin` 改为「概览 / 账号与课程 / 运行状态 / 用户管理 / 日志与审计 / 服务设置」六个页签。顶部失败告警横幅。
+- **账号总览**：`/api/admin/accounts` 只读展示列（不解密 Cookie）新增 `login / last_login_at / valid_until / created_at`；表格显示姓名、学号/uid、状态（正常/需重登/已过期/已停用）、登录方式、最后登录、有效期；点一行展开该账号课程。
+- **课程与进度**：`/api/admin/courses?account_id=` 改为派生状态（含 brushing），课程行显示进度条、done/total、状态；**重刷按钮迁到这里**（见结构 A）。
+- **运行状态**：新增 `/api/admin/running`（课程名、账号名、已运行秒数），页面每 10 秒刷新；顶部概览另有「正在重刷」计数。
+- **服务信息**：新增 `/api/admin/overview`：版本、监听地址:端口、是否仅回环、**访问口令是否开启**、/admin 是否启用、后台口令门槛/仅本机开关状态、运行时长、账号/课程/用户/在线会话数、服务器时间、最近备份。
+
+### 二、安全与治理
+- **强制首次改密 + 密码策略**：`web_user.must_change` 列（旧库自动迁移）；初始管理员、新建用户、被管理员重置密码的用户均带 `must_change=1`；
+  策略 `≥8 位且同时含字母和数字`（`auth.validate_password`）。登录响应与 `/api/admin/me` 返回 `must_change`；
+  `must_change` 期间 `_require_user` 对其余后台接口返回 403 `must_change_password`（`/api/admin/me`、改密、登出除外），`viewer` 身份同样不生效。
+  新增 `POST /api/admin/password`（校验原密码 + 策略 + 新旧不同；成功后清标记并吊销该账号**其它**会话，保留当前会话）。
+  后台页面弹出不可关闭的「修改初始密码」模态框（Esc/遮罩/取消全部无效）；新建/重置密码前端同步按新策略校验。
+- **会话列表与踢下线**：`web_session` 增 `ip / ua / last_seen` 列（已存在/新建均兼容），登录记录 IP 与 UA，`session()` 节流写最近活跃；
+  新增 `GET /api/admin/sessions`（用户、角色、IP、UA、登录时间、最近活跃、过期时间、当前会话标记；只暴露令牌哈希）与 `POST /api/admin/sessions/revoke`。
+  改密码（管理员重置或本人修改）会吊销该用户旧会话（本人改密保留当前会话并续满 12 小时）。
+- **操作审计**：所有后台写操作写 `run_log` 的 `web.audit` 模块（payload 含 actor/action/detail/ok/ip）：登录成功/失败、退出、新建用户、修改用户（状态/权限/角色/重置密码）、删除、解锁、批量操作汇总、踢下线、改端口、改后台设置、备份/下载备份、本人改密。
+  「日志与审计」页直接复用 `LogRepo.search`：按模块 / 级别 / 关键词筛选，勾选「只看操作审计」即 `module=web.audit`；支持导出 CSV（UTF-8 BOM）。
+- **失败告警**：`task` 表新增 `failed_at`（SCHEMA_VERSION 3，旧库自动加列；`TaskRepo.set_status` 在 status=failed 时写入）。规则：30 分钟内 failed 任务数 ≥ 5（`FAIL_ALERT_THRESHOLD`）的账号进入 `GET /api/admin/alerts`，后台顶部红色横幅显示账号名与数量，每 30 秒刷新。
+
+### 三、业务侧
+- **题库与错题统计**：`GET /api/admin/bank-stats` → 题库存量（bank）、错题数（wrongbook）、今日命中次数（run_log module=answer 的「命中答案[local]」/「命中答案[…]」按 created_at 当日统计）、今日本地命中率 = 本地命中 ÷ 今日全部来源命中（无命中显示 —）；概览页三张数字卡片。
+- **日志检索 + 导出**：`GET /api/admin/logs?module&level&q&account_id&limit&offset`（调用 LogRepo.search，列表不含 payload），页面表格 + CSV 导出（客户端 Blob，不落盘）。
+- **批量操作**：`POST /api/admin/users/batch {action, ids, password?}`：enable/disable、grant_view/revoke_view、grant_rebuild/revoke_rebuild、reset_password（按新策略校验并置 must_change=1、吊销会话）、delete；
+  单个失败不影响其它（返回逐项 results / succeeded / failed），管理员受保护规则沿用 update_user/delete_user。用户表新增勾选列 + 批量工具栏（已选计数、全选普通用户）。
+- **数据库备份/导出**：`POST /api/admin/backup` 用 SQLite 在线备份 API 写入 `<data>/backup/cxstudy-YYYYmmdd-HHMMSS.db`（WAL 下一致性快照），返回下载地址；
+  `GET /api/admin/backup/download?name=` 仅管理员、文件名白名单 + 目录逃逸校验；服务设置页「立即备份数据库」按钮与自动下载；概览显示最近备份。
+- 明确不做：多角色 RBAC、SSO、图表看板、WebSocket 实时推送（与审查建议一致）。
+
+### 四、结构性问题 A/B
+- **A. 重刷统一收进后台**：查课页（`/`）移除重刷按钮、确认模态框与 `doRebuild`/`refreshMe` 等全部相关代码 —— 学生页只剩查询（学号 → 账号卡片 → 课程/章节明细/刷课中只读状态）；重刷仅在后台「账号与课程 → 点账号 → 课程行」由已登录且有 rebuild 权限的账号触发（`/api/rebuild` 在 `do_POST` 中先于共享口令校验，凭后台会话 + `check_perm(rebuild)`）。
+- **B. 后台入口前置门槛**：`_admin_gate()` 三道门：总开关 → 可选的「仅允许本机访问 /admin」（`web.admin_local_only`，非回环来源 403 `admin_local_only`）→ 「口令开启时 /admin 同样要求口令」（`web.admin_require_token`，默认开；缺口令 401）。
+  `admin.html` 新增 `withToken()`，所有后台 API 与下载链接自动携带当前 URL 的 `?token=`；服务设置页两个开关（`POST /api/admin/settings`，仅管理员，只接受这两个 key）。
+
+### 验证
+- 新增 `tests/test_admin_console.py` 3 大项（密码策略/强制改密/本人改密与会话吊销；控制台全部数据接口 + 会话踢下线 + 审计轨迹 + 批量操作 + 备份/下载/越权；后台口令门槛 / 仅本机 / 设置开关），并更新既有 Web/鉴权测试以适配新密码策略与 `must_change`。
+- **全量 365 项测试通过**。headless Edge 真浏览器：初始密码登录 → 强制改密模态框不可被 Esc/遮罩关闭 → 弱新密码被拒 → 改密后进入概览（题库统计、服务信息、告警横幅）；六个页签逐一切换加载无 JS 异常；
+  账号→课程联动、后台课程重刷确认框正常（取消不启动）；日志筛选与「只看操作审计」、模块下拉去重；备份按钮生成 .db 快照并提示；批量授予重刷 / 取消权限 / 重置密码（弱密码被拒、成功提示）均生效；学员页无重刷按钮、章节仍可展开。
+
+## 2026-12-21 — 内网服务安全加固：默认回环 + 强制口令 + 越权防护 + 锁定/事务/日志/会话（0.0.206）
+
+针对外部代码审查报告（P0 五项、P1 四项）逐条修复；P2（复杂度拆分、异常收窄、ruff/mypy/pyproject/依赖哈希、测试命名）列入后续，不在本版范围。
+
+### P0-1 默认监听回环 + 内网监听强制口令
+- `web_settings_page` 默认监听地址 `0.0.0.0` → **`127.0.0.1`**，界面文案同步（留空 = 仅本机，不再「留空不校验」）。
+- `http_server.start(host="127.0.0.1", ..., token="")`：当 host 不是回环地址（`127.*` / `localhost` / `::1`）且 token 为空时，
+  **强制生成随机访问口令**（`secrets.token_urlsafe(18)`），新增 `get_token()` 返回生效口令；
+  桌面端启动后把生效口令回填到「访问口令」并落库、拼进访问地址；仅本机监听不再尝试加防火墙规则（不弹 UAC）。
+- CLI `main()` 默认 `--host 127.0.0.1`；`--host 0.0.0.0` 且未给 `--token` 时同样自动生成并在启动输出里打印带口令地址。
+
+### P0-2 堵住按自增 ID 越权遍历
+- 新增学员端 **scope**：`/api/lookup` 命中即签发 `scope = secrets.token_urlsafe(24)`，只映射该 `account_id`，2 小时过期，上限 2000 条自动淘汰。
+- `/api/courses?account_id=`：必须「有 view 权限的后台会话」或「scope 与 account_id 匹配」，否则 403；
+- `/api/chapters?course_ref=`：必须后台会话，或 scope 所属账号**拥有**该课程，否则 403；
+- `/api/running`：后台会话看全部；scope 只返回自己账号课程；无凭证返回 `[]`；
+- `/api/refresh`：同样要求 view 会话或匹配 scope，别人的账号直接 403（不进入网络刷新）；
+- `/api/lookup` 匿名请求**姓名脱敏**（`王**`）、不返回 `uid`、`masked: true`；完整姓名/uid 仅对带 view 权限的后台会话返回（`reveal=True`）。
+- 查课页 JS：保存 lookup 返回的 scope，`/api/chapters`、`/api/running` 自动携带 `&scope=`；轮询兜底用最近一次查询键。
+
+### P0-3 重刷权限不再被绕过
+- `/api/rebuild`：仅凭共享访问口令不再能触发。必须 `_user()` 登录会话 + `auth.check_perm(cur, "rebuild")`：
+  未登录 401 `login_required`，无 rebuild 权限 403 `forbidden`（校验先于 `_rebuild`，不会起线程）。
+- 查课页启动/查询时调用 `/api/admin/me`：未登录或无 rebuild 权限时「重刷」按钮禁用并带提示；
+  失败响应解析 JSON 的 `error/message`，映射为「需要先登录具备重刷权限的后台账号 / 当前账号没有重刷权限」。
+
+### P0-4 登录失败锁定不再可被用来长期锁死管理员
+- 新增 `MAX_LOCK = 3600`：单次锁定 `min(5min × 2^level, 60min)` **封顶 60 分钟**（此前可无限翻倍到天级）；
+- `web_user` 增加 `last_fail` 列（旧库 `ensure_schema` 自动 `ALTER TABLE` 迁移）：距上次失败超过 `LOCK_DECAY = 24h` → 失败计数与锁定等级自动清零；
+- 登录成功：`fail_count / lock_until / lock_level / last_fail` 全部清零；管理员手动「解锁」逻辑不变。
+
+### P0-5 初始管理员密码不再留内存副本、不再重复提示
+- `ensure_schema()` 只通过返回值交付初始密码，不再写模块级 `_bootstrap_password`；`take_bootstrap_password()` 保留为兼容（返回 None）。
+- `http_server.start()` 改为 `_bootstrap_password = auth.ensure_schema() or ""`：改端口重启后不会把早已失效的旧密码再显示一次。
+
+### P1-6 仓储层事务
+- `db.transaction()`：`BEGIN IMMEDIATE` → 全部成功才 `commit`，异常整体 `rollback`；可嵌套（仅最外层真正提交）；
+  `execute()/executemany()` 在事务内不再逐条 commit；`close_current()` 重置事务深度。
+- `auth.update_user()`：**所有校验前置**（密码长度等），写入包在单个事务里——修掉「改角色 + 过短密码」报错后角色已被提交的半途生效问题。
+
+### P1-7 不再吞异常、补齐访问日志
+- 新增 `cxstudy.web` logger：`<数据目录>/logs/web.log`，`RotatingFileHandler` 1 MB × 3；`Handler.log_message` 覆盖为写访问日志（此前是 `pass`，零访问日志）；
+  日志中的 `token=` 与 `scope=` 值统一打码为 `***`。
+- `_rebuild` 工作线程：`worker_session` 为空 → WARNING；`run_course` 返回 `ok:false` → WARNING；抛异常 → `logger.exception`（完整 traceback）+ 写入 `run_log`（module=`web`，桌面端「历史日志」可见）。
+- `_refresh` 单课异常、`_change_port` 重启失败也落日志（不再 `except: pass`）。
+
+### P1-8 锁粒度与查询开销
+- `_refresh` 的全局 `_refresh_lock`（把网络请求包在锁里）改为**按账号**的刷新锁：一个人刷新慢不再让所有人排队。
+- `_lookup` 不再调用 `AccountRepo.list_all()`（会对全部账号逐个解密 Cookie/Storage）；新增 `AccountRepo.find_by_ident()` 只读 `id/uid/phone/remark/extra` 展示列。
+
+### P1-9 会话落库
+- 新增 `web_session` 表（`token_hash` 主键 = 令牌 SHA-256，不存原文；`user_id`、`expires`、`created_at`），去掉进程内 `_sessions` 字典：
+  服务重启不掉线；剩余有效期不足一半自动**滑动续期**到完整 12 小时；过期/停用/删除用户时清理会话；`session()` 每次回库读最新角色/权限/状态。
+
+### 验证
+- 新增 `tests/test_web_security.py` 10 项（默认回环/强制口令、设置页默认值、scope 归属矩阵、重刷权限矩阵、锁定封顶/衰减/重置、事务原子性与回滚、初始密码一次性、会话落库/续期/过期/级联、访问日志脱敏、重刷异常日志）；
+  更新 `tests/test_web_server.py` 为 scope/脱敏/登录后重刷契约。
+- **全量 362 项测试通过**；headless Edge 端到端：匿名查课显示 `王**`、重刷按钮禁用、章节经 scope 正常展开；页面内直连 `/api/courses`(他人) 403、`/api/chapters`(无 scope) 403、`/api/rebuild` 401；
+  管理员登录后重刷按钮启用、确认框正常、无 JS 异常；查无账号按钮恢复正常。
+- 桌面设置页（offscreen）：默认 `host=127.0.0.1`；设为 `0.0.0.0` + 空口令启动 → 自动生成 24 位口令，回填输入框、URL、数据库与 `http_server.get_token()` 一致。
+
+### 升级注意
+- 既有 `web.host=0.0.0.0` 且 `web.token` 为空的配置：升级后首次启动会自动生成口令并回填，请用新地址（含 `?token=`）重新分享。
+- 旧会话（进程内）升级后失效，需要重新登录一次；数据库结构只增不改（`web_user.last_fail`、`web_session`）。
+- 学员端匿名查询只显示脱敏姓名；如需完整姓名请用有「查看」权限的后台账号登录同一浏览器。
+- 未做的事（P2 后续）：热点函数拆分、`except Exception` 收窄、引入 ruff/mypy/pyproject 与依赖哈希锁、测试文件改名。
+
 ## 2026-12-20（续 11）— 查课页（`/`）按同一套设计语言整页重做（0.0.205）
 
 `app/server/index.html` 从「朴素表格」重写成与后台 `/admin` 同一套设计系统（同一组语义色 token、同一套材质与动效规则，
@@ -39,7 +361,7 @@
 - 状态配色更直观：已完成=绿、进行中=蓝、刷课中=琥珀色带呼吸圆点、未开始=灰；100% 的进度条变绿。
 
 **真实浏览器验证**（headless Edge，`?token=t0k` 打开，临时库 4 门课，无 JS 报错）：
-初始占位「输入学号开始查课」→ 查询学号「王钟林 / 学号 202501022413」，统计「4 门课程 / 1 门已完成 / 1 门刷课中」，
+初始占位「输入学号开始查课」→ 查询学号「示例同学A / 学号 2025000001」，统计「4 门课程 / 1 门已完成 / 1 门刷课中」，
 状态依次「刷课中 16→17s（重刷按钮禁用）/ 已完成 / 未开始 / 进行中」，超长课程名截断不撑破行；
 展开第一门课显示 3 个章节（100%·1/1、100%·1/1、0%·0/1），再点收起；重刷确认框取消后 `mask hidden` 且输入/按钮不卡；
 查 `no_such_user` 显示「未找到这个账号」且按钮恢复可用；420px 移动视口截图布局正常；两档媒体偏好生效。截图核对桌面结果页、展开态、移动态三张。
@@ -498,7 +820,7 @@ iPhone 式左右滑动开关：
 
 ### 验证
 
-- 实机：主题 深→浅→深 双向切换生效；切账号（赵明雪↔韩宇桐）课程数 30↔25 刷新正确；
+- 实机：主题 深→浅→深 双向切换生效；切账号（赵明雪↔示例同学A）课程数 30↔25 刷新正确；
   0 任务点课程显示「无任务点」；点「开始刷课」未勾选时弹「至少勾选一门课程」；
 - 全量 **326 项测试通过**；双主题截图重生成（docs/screenshots + light/）。
 

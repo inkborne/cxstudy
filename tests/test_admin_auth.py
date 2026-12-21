@@ -52,8 +52,8 @@ def test_lockout_escalates_5_then_10_minutes(tmp_path):
 
 def test_role_and_permission_management(tmp_path):
     _fresh(tmp_path)
-    assert auth.create_user("staff", "123456", perms={"view": 1, "rebuild": 0})["ok"]
-    assert auth.create_user("staff", "123456")["ok"] is False   # 重名
+    assert auth.create_user("staff", "Abc12345", perms={"view": 1, "rebuild": 0})["ok"]
+    assert auth.create_user("staff", "Abc12345")["ok"] is False   # 重名
     uid = [u["id"] for u in auth.list_users() if u["username"] == "staff"][0]
 
     assert auth.update_user(uid, role="admin")["ok"]
@@ -61,7 +61,7 @@ def test_role_and_permission_management(tmp_path):
     assert auth.update_user(uid, role="user")["ok"] is False
     assert auth.get_user(uid)["role"] == "admin"
 
-    assert auth.create_user("staff2", "123456", perms={"view": 1, "rebuild": 0})["ok"]
+    assert auth.create_user("staff2", "Abc12345", perms={"view": 1, "rebuild": 0})["ok"]
     uid2 = [u["id"] for u in auth.list_users() if u["username"] == "staff2"][0]
     assert auth.update_user(uid2, perms={"view": 0, "rebuild": 1})["ok"]
     staff = [u for u in auth.list_users() if u["id"] == uid2][0]
@@ -75,8 +75,8 @@ def test_role_and_permission_management(tmp_path):
 
 def test_session_perms_live_refresh(tmp_path):
     _fresh(tmp_path)
-    auth.create_user("staff2", "123456", perms={"view": 1})
-    tok = auth.login("staff2", "123456")["token"]
+    auth.create_user("staff2", "Abc12345", perms={"view": 1})
+    tok = auth.login("staff2", "Abc12345")["token"]
     assert auth.check_perm(auth.session(tok), "view") is True
     uid = [u["id"] for u in auth.list_users() if u["username"] == "staff2"][0]
     auth.update_user(uid, perms={"view": 0})
@@ -114,7 +114,9 @@ def test_admin_toggle_switch_off(tmp_path):
 
 def test_http_admin_login_and_perm_isolation(tmp_path):
     admin_password = _fresh(tmp_path)
-    auth.create_user("staff3", "123456", perms={"view": 1})
+    auth.create_user("staff3", "Abc12345", perms={"view": 1})
+    # 新密码策略下新建用户/初始管理员都带 must_change=1；这里模拟已完成首次改密
+    db.execute("UPDATE web_user SET must_change=0")
 
     from app.server.http_server import start  # noqa: PLC0415
 
@@ -145,7 +147,7 @@ def test_http_admin_login_and_perm_isolation(tmp_path):
 
         staff = opener()
         assert post(staff, "/api/admin/login",
-                    {"username": "staff3", "password": "123456"})["ok"]
+                    {"username": "staff3", "password": "Abc12345"})["ok"]
         assert code(staff, "/api/admin/users") == 403        # 普通用户不能管用户
         assert code(staff, "/api/admin/accounts") == 200     # 有 view 权限
 
@@ -162,7 +164,8 @@ def test_http_admin_login_and_perm_isolation(tmp_path):
 def test_port_change_is_admin_only(tmp_path):
     """端口只归管理员：学员旧接口已删除、未登录 401、普通用户 403。"""
     _fresh(tmp_path, "port_gate.db")
-    auth.create_user("staffp", "123456", perms={"view": 1})
+    auth.create_user("staffp", "Abc12345", perms={"view": 1})
+    db.execute("UPDATE web_user SET must_change=0")
 
     from app.server.http_server import start  # noqa: PLC0415
 
@@ -196,7 +199,7 @@ def test_port_change_is_admin_only(tmp_path):
         # 普通用户 403
         staff = opener()
         post(staff, "/api/admin/login",
-             {"username": "staffp", "password": "123456"})
+             {"username": "staffp", "password": "Abc12345"})
         try:
             post(staff, "/api/admin/port", {"port": 18888})
             raise AssertionError("普通用户应 403")

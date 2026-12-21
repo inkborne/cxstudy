@@ -90,6 +90,41 @@ class AccountRepo:
         return labels
 
     @staticmethod
+    def list_public() -> list[dict]:
+        """后台总览用：全部账号的展示字段（不解密任何密文，不含 Cookie）。"""
+        rows = db.query(
+            "SELECT id, uid, phone, remark, state, valid_until, last_login_at, extra, created_at "
+            f"FROM {AccountRepo.TABLE} ORDER BY id")
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["extra"] = _loads(r["extra"], {}) or {}
+            out.append(d)
+        return out
+
+    @staticmethod
+    def find_by_ident(ident: str) -> dict | None:
+        """按 uid / 手机号 / extra.uname / extra.phone 查账号，只取展示字段。
+
+        查课页每 5 秒轮询一次：以前每次 ``list_all()`` 都要把全部账号的 Cookie/Storage
+        解密一遍；这里只读 id/uid/phone/remark/extra，不解密任何密文。
+        """
+        key = (ident or "").strip()
+        if not key:
+            return None
+        rows = db.query(f"SELECT id, uid, phone, remark, extra FROM {AccountRepo.TABLE} ORDER BY id")
+        for r in rows:
+            extra = _loads(r["extra"], {}) or {}
+            ids = {str(r["uid"] or ""), str(r["phone"] or ""),
+                   str(extra.get("uname") or ""), str(extra.get("phone") or "")}
+            ids.discard("")
+            if key in ids:
+                d = dict(r)
+                d["extra"] = extra
+                return d
+        return None
+
+    @staticmethod
     def get(account_id: int) -> dict | None:
         r = db.query_one(f"SELECT * FROM {AccountRepo.TABLE} WHERE id=?", (account_id,))
         return AccountRepo._row(r) if r else None
@@ -239,14 +274,15 @@ class CourseRepo:
 
     @staticmethod
     def set_counts(course_ref: int, total: int, done: int, status: str | None = None) -> None:
+        # 同时把 synced_at 刷成当前时间：学生页「数据更新于 x 分钟前」以最后一次进度写入为准
         if status:
             db.execute(
-                "UPDATE course SET total_points=?, done_points=?, status=? WHERE id=?",
+                "UPDATE course SET total_points=?, done_points=?, status=?, synced_at=datetime('now','localtime') WHERE id=?",
                 (total, done, status, course_ref),
             )
         else:
             db.execute(
-                "UPDATE course SET total_points=?, done_points=? WHERE id=?",
+                "UPDATE course SET total_points=?, done_points=?, synced_at=datetime('now','localtime') WHERE id=?",
                 (total, done, course_ref),
             )
 
@@ -355,9 +391,10 @@ class TaskRepo:
         db.execute(
             """UPDATE task SET status=?,
                    done_at=CASE WHEN ?='done' THEN datetime('now','localtime') ELSE NULL END,
+                   failed_at=CASE WHEN ?='failed' THEN datetime('now','localtime') ELSE NULL END,
                    last_error=?, attempts=attempts+?
                WHERE id=?""",
-            (status, status, error, 1 if bump_attempt else 0, task_id),
+            (status, status, status, error, 1 if bump_attempt else 0, task_id),
         )
 
     @staticmethod

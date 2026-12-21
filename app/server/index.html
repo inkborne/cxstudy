@@ -49,6 +49,7 @@
   a.ghost-link:hover { color:var(--text); background:var(--surface-hover); border-color:var(--accent-border); }
   a.ghost-link:active { transform:scale(.97); }
   a.ghost-link:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  button.ghost-link { background:transparent; border-color:transparent; cursor:pointer; }
 
   .wrap { max-width:1080px; margin:0 auto; padding:26px 24px 44px; }
 
@@ -86,8 +87,6 @@
   button.primary:active { background:var(--accent-pressed); }
   button.ghost { background:transparent; }
   button.sm { padding:6px 12px; font-size:.75rem; border-radius:6px; }
-  button.rebuild { background:var(--accent-soft); border-color:var(--accent-border); color:var(--info); }
-  button.rebuild:hover { background:#1B3856; border-color:var(--info); color:#CFE6FF; }
   button:disabled { opacity:.45; cursor:default; pointer-events:none; }
 
   .spin { display:inline-block; width:12px; height:12px; margin-right:6px; vertical-align:-1px; border-radius:50%;
@@ -118,7 +117,7 @@
   .course.open { border-color:var(--accent-border); }
   @keyframes item-in { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }
 
-  .course-head { display:grid; grid-template-columns:18px minmax(150px, 1.35fr) minmax(190px, 1fr) auto auto;
+  .course-head { display:grid; grid-template-columns:18px minmax(150px, 1.35fr) minmax(190px, 1fr) auto;
                  gap:12px; align-items:center; padding:13px 16px; cursor:pointer; user-select:none; }
   .course-head:hover { background:var(--surface-hover); }
   .course-head:active { background:var(--surface-active); }
@@ -205,9 +204,9 @@
     .wrap { padding:18px 12px 32px; }
     .topbar { padding:10px 12px; }
     .hero h2 { font-size:1.25rem; }
-    .course-head { grid-template-columns:18px 1fr auto; grid-template-areas:"caret name st" "prog prog rebuild"; row-gap:10px; }
+    .course-head { grid-template-columns:18px 1fr auto; grid-template-areas:"caret name st" "prog prog prog"; row-gap:10px; }
     .caret { grid-area:caret; } .course-name { grid-area:name; } .st { grid-area:st; justify-self:end; }
-    .prog { grid-area:prog; } .course-head .rebuild { grid-area:rebuild; justify-self:end; }
+    .prog { grid-area:prog; }
     .detail-inner { padding:8px 12px 12px 20px; }
     .mini-bar { display:none; }
     .chap-pct { min-width:0; }
@@ -234,6 +233,56 @@
     input, button { border-color:var(--border-strong); }
     .pct, .acc-meta, .chap-pct, .chap-name { color:var(--text); }
   }
+
+  /* ---------- 学生进度面板增强 ---------- */
+  .fresh-tag { display:inline-block; margin-left:8px; padding:1px 8px; border-radius:20px; font-size:.75rem;
+               background:var(--surface-alt); border:1px solid var(--border); color:var(--text-2); letter-spacing:.006em; }
+  .fresh-tag.stale { color:var(--warning); border-color:rgba(229,178,74,.45); background:rgba(229,178,74,.10); }
+  .delta { display:inline-block; margin-left:6px; padding:0 7px; border-radius:6px; font-size:.6875rem; white-space:nowrap; font-weight:600; }
+  .delta.up { color:var(--success); background:rgba(48,209,88,.12); border:1px solid rgba(48,209,88,.3); }
+  .delta.down { color:var(--danger); background:var(--danger-soft); border:1px solid var(--danger-border); }
+  .delta.same { color:var(--text-3); background:var(--surface-alt); border:1px solid var(--border); font-weight:400; }
+  .chap-next { padding:6px 10px; margin-bottom:6px; border-radius:8px; font-size:.8125rem; color:var(--warning);
+               background:rgba(229,178,74,.10); border:1px solid rgba(229,178,74,.35); }
+  .chap-next b { color:var(--text); font-weight:600; }
+  .chap-row.next { background:rgba(229,178,74,.08); border-radius:7px; padding-left:8px; padding-right:8px;
+                   box-shadow:inset 3px 0 0 var(--warning); border-bottom-color:transparent; }
+  .st.unsynced { background:var(--surface-alt); color:var(--text-3); border-color:var(--border); border-style:dashed; }
+  .summary-btn { margin-left:2px; }
+  .share-box { position:fixed; right:20px; top:64px; z-index:30; width:224px; padding:14px 14px 10px; text-align:center;
+               background:var(--surface); border:1px solid var(--border-strong); border-radius:14px; box-shadow:0 18px 48px rgba(0,0,0,.4);
+               animation:toast-in .22s cubic-bezier(.2,.9,.25,1) both; }
+  .share-box img { width:180px; height:180px; border-radius:8px; background:#fff; display:block; margin:0 auto 8px; }
+  .share-tip { font-size:.8125rem; color:var(--text); line-height:1.5; }
+  .share-tip span { color:var(--text-3); font-size:.75rem; }
+  .share-box button { margin-top:8px; }
+  @media (max-width:520px) { .share-box { right:12px; top:56px; } }
+
+  /* ---------- 浅色主题：跟随系统 prefers-color-scheme ---------- */
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg:#F2F3F5; --chrome:#FFFFFF; --surface:#FFFFFF; --surface-alt:#F7F8FA; --surface-hover:#EEF1F4;
+      --surface-active:#E6EAEF; --border:#E1E4E9; --border-strong:#C6CCD5; --divider:#EDEFF2;
+      --text:#1C1E21; --text-2:#5F6773; --text-3:#8A929E;
+      --accent:#007AFF; --accent-hover:#0B6FE0; --accent-pressed:#0062CC; --accent-soft:#E8F1FF;
+      --accent-border:#B5D3FF; --accent-text:#FFFFFF;
+      --success:#1F8A3B; --warning:#A9660A; --danger:#D92D20; --danger-soft:#FDECEA; --danger-border:#F5C2BD;
+      --info:#0A6AD6; --field-bg:#FFFFFF; --field-border:#D2D6DD; --field-focus:#7FB2F5;
+    }
+    .topbar { background:rgba(255,255,255,.82); }
+    .topbar::after { background:linear-gradient(to bottom, rgba(242,243,245,.65), rgba(242,243,245,0)); }
+    .topbar .brand .sub { color:var(--text-2); }
+    .course-head:hover { background:var(--surface-alt); }
+    .chap-name { color:#2B3138; }
+    .share-box { box-shadow:0 18px 48px rgba(15,23,42,.16); }
+    #tip.toast { box-shadow:0 10px 30px rgba(15,23,42,.18); }
+    .st.brushing { background:rgba(169,102,10,.10); border-color:rgba(169,102,10,.35); }
+    .fresh-tag.stale { background:rgba(169,102,10,.10); }
+    .delta.up { background:rgba(31,138,59,.10); border-color:rgba(31,138,59,.3); }
+    .chap-next { background:rgba(169,102,10,.08); }
+    .chap-row.next { background:rgba(169,102,10,.07); }
+    @media (prefers-reduced-transparency: reduce) { .topbar { background:var(--chrome); } }
+  }
 </style>
 </head>
 <body>
@@ -241,13 +290,20 @@
     <div class="brand"><span class="mark">C</span>
       <div><h1>CxStudy 查课</h1><div class="sub">内网查课系统</div></div>
     </div>
-    <div class="top-right"><a class="ghost-link" href="/admin">后台管理</a></div>
+    <div class="top-right">
+      <button class="ghost-link" id="btnShare" type="button">扫码分享</button>
+    </div>
   </header>
+  <div id="shareBox" class="share-box hidden" role="dialog" aria-label="分享本页二维码">
+    <img id="shareQr" alt="分享本页二维码" width="180" height="180">
+    <div class="share-tip">手机扫码打开本页<br><span>首次扫码会自动记住访问口令，地址栏不再带 token</span></div>
+    <button class="sm ghost" id="btnShareClose" type="button">关闭</button>
+  </div>
 
   <main class="wrap">
     <section class="hero">
       <h2>查课程进度</h2>
-      <p>输入学号或账号，查看每门课的任务点完成情况。数据来自学习通服务端。</p>
+      <p>输入学号或账号，查看每门课的任务点完成情况。数据来自学习通服务端，可手动回源刷新；同一设备会记住上次查询的学号。</p>
     </section>
 
     <section class="card search-card">
@@ -259,6 +315,7 @@
           <input id="account" placeholder="输入学号 / 账号…" autocomplete="off" aria-label="学号或账号" spellcheck="false">
         </div>
         <button class="primary" id="btn-query">查询</button>
+        <button class="ghost" id="btn-refresh" type="button" disabled title="向学习通回源刷新进度（每账号 60 秒一次）">刷新进度</button>
         <button class="ghost" id="btn-copy">复制地址</button>
       </div>
     </section>
@@ -270,17 +327,6 @@
 
   <div id="tip" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <div id="mask" class="mask hidden">
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle">
-      <h3 id="mTitle"></h3>
-      <div class="m-sub" id="mSub"></div>
-      <div class="m-actions">
-        <button id="mCancel">取消</button>
-        <button class="primary" id="mOk">确定</button>
-      </div>
-    </div>
-  </div>
-
 <script>
 const $ = (id) => document.getElementById(id);
 /* 带访问口令（?token=xxx）打开时，接口也要带上同一个 token，否则 401 */
@@ -290,21 +336,44 @@ function withToken(u) {
   return u + (u.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(_token);
 }
 let _account = null;     // 当前查询到的账号
-let _running = {};       // course_ref -> 已跑秒数（以 _runningAt 为基准）
+let _scope = '';         // 最近一次 lookup 签发的只读凭证（只能访问该账号的数据）
+let _queryKey = '';      // 最近一次查询用的学号/账号（轮询兜底）
+let _running = {};       // course_ref -> 已跑秒数（以 _runningAt 为基准；网页端重刷 + 桌面端调度器运行单元）
+let _runningSource = {}; // course_ref -> 'web' | 'desktop'
 let _runningAt = 0;
 let _expanded = new Set();   // 展开的课程 id（轮询重绘后保持展开）
 let _chars = {};             // course_ref -> 章节数据缓存
 let _queried = false;
+let _prevSnapshot = null;    // 上次查询时各课程的 done 数（localStorage），用于显示本次变化
+let _refreshUntil = 0;       // 手动刷新冷却截止时间（毫秒）
+let _refreshTimer = null;
+let _pollBusy = false;
+const LS_LAST = 'cx_last_account';
+const snapKey = (k) => 'cx_snap_' + k;
+function readSnapshot(k) { try { return JSON.parse(localStorage.getItem(snapKey(k)) || 'null'); } catch (e) { return null; } }
+function saveSnapshot(k) {
+  try {
+    const m = {};
+    for (const c of ((_account && _account.courses) || [])) m[c.id] = Number(c.done) || 0;
+    localStorage.setItem(snapKey(k), JSON.stringify(m));
+  } catch (e) { /* 隐私模式禁用存储时忽略 */ }
+}
 
 /* ------------------------------------------------------------ 接口 */
+async function httpErr(r) {
+  let d = null;
+  try { d = await r.json(); } catch (e) { d = null; }
+  const msg = (d && (d.message || d.error)) || ('HTTP ' + r.status);
+  return Object.assign(new Error(msg), { status: r.status, code: (d && d.error) || '', data: d || {} });
+}
 async function jget(u) {
   const r = await fetch(withToken(u), { credentials: 'same-origin' });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
+  if (!r.ok) throw await httpErr(r);
   return r.json();
 }
 async function jpost(u) {
   const r = await fetch(withToken(u), { method: 'POST', credentials: 'same-origin' });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
+  if (!r.ok) throw await httpErr(r);
   return r.json();
 }
 let _tipTimer = null;
@@ -337,20 +406,27 @@ async function doQuery() {
   if (!key) { tip('请输入学号或账号', true); $('account').focus(); return; }
   $('btn-query').disabled = true;
   $('btn-query').innerHTML = '<span class="spin"></span>查询中…';
+  $('btn-refresh').disabled = true;
   $('result').classList.add('loading');
   try {
     const r = await jget('/api/lookup?account=' + encodeURIComponent(key));
     _queried = true;
     if (!r.found) {
-      _account = null; _expanded.clear(); _chars = {};
+      _account = null; _expanded.clear(); _chars = {}; _scope = ''; _queryKey = '';
       $('result').innerHTML = stateCard(ICON_EMPTY, '未找到这个账号',
         '「' + key + '」不在本机已同步的账号里，请确认学号 / 账号是否正确。');
       tip('');
       return;
     }
     _account = r; _expanded.clear(); _chars = {};
+    _scope = r.scope || ''; _queryKey = key;
+    _prevSnapshot = readSnapshot(key);
+    try { localStorage.setItem(LS_LAST, key); } catch (e) { /* 忽略 */ }
     await loadRunning();
     renderResult();
+    saveSnapshot(key);
+    if (Date.now() < _refreshUntil) setRefreshCooldown(_refreshUntil);
+    else { $('btn-refresh').disabled = false; $('btn-refresh').textContent = '刷新进度'; }
     tip('查询成功', false, true);
   } catch (e) {
     tip('查询失败：' + e.message, true);
@@ -360,6 +436,7 @@ async function doQuery() {
     $('btn-query').disabled = false;
     $('btn-query').textContent = '查询';
     $('result').classList.remove('loading');
+    if (!_account) { $('btn-refresh').disabled = true; $('btn-refresh').textContent = '刷新进度'; }
   }
 }
 
@@ -368,19 +445,38 @@ function elapsedOf(ref) {
   return _running[ref] + (Date.now() - _runningAt) / 1000;
 }
 
+function fmtSynced(v) {
+  if (!v) return null;
+  const t = new Date(String(v).replace(' ', 'T')).getTime();
+  return isNaN(t) ? null : t;
+}
+function freshLabel(courses) {
+  let latest = 0;
+  for (const c of courses) { const t = fmtSynced(c.synced_at); if (t && t > latest) latest = t; }
+  if (!latest) return { text: '暂无更新记录', stale: false };
+  const minutes = Math.max(0, Math.floor((Date.now() - latest) / 60000));
+  let text;
+  if (minutes < 1) text = '刚刚更新';
+  else if (minutes < 60) text = '数据更新于 ' + minutes + ' 分钟前';
+  else if (minutes < 1440) text = '数据更新于 ' + Math.floor(minutes / 60) + ' 小时 ' + (minutes % 60) + ' 分钟前';
+  else text = '数据更新于 ' + Math.floor(minutes / 1440) + ' 天前';
+  return { text, stale: minutes > 30 };
+}
 function renderResult() {
   if (!_account) return;
   const courses = _account.courses || [];
+  const fresh = freshLabel(courses);
   let html = '<section class="card account-card">' +
     '<span class="avatar" aria-hidden="true">' + esc((_account.name || '?').slice(0, 1)) + '</span>' +
     '<div class="acc-main"><div class="acc-name">' + esc(_account.name || '') + '</div>' +
-    (_account.uname ? '<div class="acc-meta">学号 ' + esc(_account.uname) + '</div>' : '') + '</div>';
+    '<div class="acc-meta">' + (_account.uname ? '学号 ' + esc(_account.uname) + ' ' : '') +
+      '<span class="fresh-tag' + (fresh.stale ? ' stale' : '') + '" id="freshTag" title="课程数据最后写入时间；超过 30 分钟标黄，可点「刷新进度」回源">' + esc(fresh.text) + '</span></div></div>';
   if (courses.length) {
-    const finished = courses.filter(c => c.status === 'finished' || Number(c.progress) >= 100).length;
-    const running = courses.filter(c => elapsedOf(c.id) != null).length;
-    html += '<div class="acc-stats"><span class="stat"><b>' + courses.length + '</b> 门课程</span>' +
-      '<span class="stat"><b>' + finished + '</b> 门已完成</span>' +
-      (running ? '<span class="stat"><b>' + running + '</b> 门刷课中</span>' : '') + '</div>';
+    const finished = courses.filter(c => c.status === 'finished').length;
+    const running = courses.filter(c => c.status === 'brushing' || c.status === 'running' || elapsedOf(c.id) != null).length;
+    html += '<div class="acc-stats"><span class="stat"><b>' + finished + '</b> 门已完成</span>' +
+      '<span class="stat"><b>' + running + '</b> 门进行中</span>' +
+      '<button class="sm ghost summary-btn" id="btn-summary" type="button" title="复制文字摘要，方便发班群 / 辅导员">复制摘要</button></div>';
   }
   html += '</section>';
   if (!courses.length) {
@@ -388,28 +484,42 @@ function renderResult() {
     $('result').innerHTML = html;
     return;
   }
-  const statusText = { finished: '已完成', running: '进行中', not_started: '未开始', brushing: '刷课中' };
+  const statusText = { finished: '已完成', running: '进行中', not_started: '未开始', brushing: '刷课中', unsynced: '未同步' };
   html += '<div class="courses">';
   courses.forEach((c, i) => {
     const el = elapsedOf(c.id);
-    const running = el != null;
+    const running = el != null || c.status === 'brushing';
+    const src = _runningSource[c.id] || c.running_source || '';
     const cls = running ? 'brushing' : (c.status || 'running');
     let st;
-    if (running) st = '<span class="st brushing">刷课中 <span class="el">' + Math.round(el) + 's</span></span>';
-    else st = '<span class="st ' + cls + '">' + (statusText[c.status] || '进行中') + '</span>';
-    const pct = Math.max(0, Math.min(100, Number(c.progress) || 0));
+    if (running) {
+      const sec = el != null ? Math.round(el) : Math.round(Number(c.desktop_elapsed) || 0);
+      st = '<span class="st brushing">' + (src === 'desktop' ? '桌面端刷课中' : '刷课中') + ' <span class="el">' + sec + 's</span></span>';
+    } else {
+      st = '<span class="st ' + cls + '">' + (statusText[c.status] || c.status || '—') + '</span>';
+    }
+    const uns = c.status === 'unsynced';
+    const pct = uns ? 0 : Math.max(0, Math.min(100, Number(c.progress) || 0));
     const done = Number(c.done) || 0, total = Number(c.total) || 0;
     const open = _expanded.has(c.id);
-    html += '<article class="course' + (open ? ' open' : '') + (pct >= 100 ? ' done' : '') +
+    // 与上次查询对比（localStorage 快照）：只做提示，不参与任何状态判断
+    let deltaHtml = '';
+    if (_prevSnapshot && !uns && Object.prototype.hasOwnProperty.call(_prevSnapshot, c.id)) {
+      const d = done - Number(_prevSnapshot[c.id] || 0);
+      if (d > 0) deltaHtml = '<span class="delta up" title="较上次查询">+' + d + ' 任务点</span>';
+      else if (d < 0) deltaHtml = '<span class="delta down" title="较上次查询">' + d + ' 任务点</span>';
+      else if (c.status === 'finished') deltaHtml = '<span class="delta same">已完成</span>';
+      else deltaHtml = '<span class="delta same">较上次无变化</span>';
+    }
+    const pctHtml = uns ? '<b>—</b> · 未同步' : '<b>' + pct + '%</b> · ' + done + '/' + total + ' 任务点';
+    html += '<article class="course' + (open ? ' open' : '') + (!uns && pct >= 100 ? ' done' : '') +
       '" data-ref="' + c.id + '" style="--i:' + Math.min(i, 10) + '">' +
       '<div class="course-head" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '">' +
         '<span class="caret" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"></path></svg></span>' +
         '<div class="course-name" title="' + esc(c.name || '') + '">' + esc(c.name || '（未命名）') + '</div>' +
         '<div class="prog"><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '"><i style="width:' + pct + '%"></i></div>' +
-          '<span class="pct"><b>' + pct + '%</b> · ' + done + '/' + total + ' 任务点</span></div>' +
+          '<span class="pct">' + pctHtml + '</span>' + deltaHtml + '</div>' +
         st +
-        '<button class="sm rebuild" data-ref="' + c.id + '"' + (running ? ' disabled' : '') + '>' +
-          (running ? '刷课中…' : '重刷') + '</button>' +
       '</div>' +
       '<div class="detail"><div class="detail-inner"></div></div>' +
     '</article>';
@@ -421,13 +531,9 @@ function renderResult() {
     const ref = parseInt(el.dataset.ref, 10);
     const course = courses.find(c => c.id === ref);
     const head = el.querySelector('.course-head');
-    head.addEventListener('click', (e) => { if (!e.target.closest('button')) toggleChapters(el, course); });
+    head.addEventListener('click', () => toggleChapters(el, course));
     head.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleChapters(el, course); }
-    });
-    el.querySelector('button.rebuild').addEventListener('click', (e) => {
-      e.stopPropagation();
-      doRebuild(ref, e.currentTarget, course);
     });
     if (course && _expanded.has(ref)) fillChapters(el, course);
   });
@@ -440,7 +546,7 @@ function fillChapters(el, course) {
   if (!box) return;
   if (_chars[ref]) { renderChapters(box, _chars[ref]); return; }
   box.innerHTML = '<div class="chap-loading">加载章节…</div>';
-  jget('/api/chapters?course_ref=' + encodeURIComponent(ref)).then((chs) => {
+  jget('/api/chapters?course_ref=' + encodeURIComponent(ref) + '&scope=' + encodeURIComponent(_scope)).then((chs) => {
     _chars[ref] = chs || [];
     const cur = $('result').querySelector('.course[data-ref="' + ref + '"] .detail-inner');
     if (cur && _expanded.has(ref)) renderChapters(cur, _chars[ref]);
@@ -451,9 +557,19 @@ function fillChapters(el, course) {
 }
 function renderChapters(box, chs) {
   if (!chs || !chs.length) { box.innerHTML = '<div class="chap-loading">暂无章节数据</div>'; return; }
-  box.innerHTML = chs.map((ch) => {
+  let nextIdx = -1;
+  for (let i = 0; i < chs.length; i++) {
+    const tot = Number(chs[i].total) || 0, dn = Number(chs[i].done) || 0;
+    if (tot > 0 && dn < tot) { nextIdx = i; break; }
+  }
+  let head = '';
+  if (nextIdx >= 0) {
+    const nx = chs[nextIdx];
+    head = '<div class="chap-next">下一章：<b>' + esc(nx.name || '未分章') + '</b>（' + (Number(nx.done) || 0) + '/' + (Number(nx.total) || 0) + '）</div>';
+  }
+  box.innerHTML = head + chs.map((ch, i) => {
     const p = Math.max(0, Math.min(100, Number(ch.percent) || 0));
-    return '<div class="chap-row"><span class="chap-name" title="' + esc(ch.name || '未分章') + '">' + esc(ch.name || '未分章') + '</span>' +
+    return '<div class="chap-row' + (i === nextIdx ? ' next' : '') + '"><span class="chap-name" title="' + esc(ch.name || '未分章') + '">' + esc(ch.name || '未分章') + '</span>' +
       '<span class="mini-bar" aria-hidden="true"><i style="width:' + p + '%"></i></span>' +
       '<span class="chap-pct">' + p + '% · ' + (Number(ch.done) || 0) + '/' + (Number(ch.total) || 0) + '</span></div>';
   }).join('');
@@ -473,97 +589,127 @@ function toggleChapters(el, course) {
   fillChapters(el, course);
 }
 
-/* ------------------------------------------------------------ 确认模态框 */
-let _modalOk = null, _modalCancel = null, _closeTimer = null;
-let _lastPointer = { x: null, y: null };
-document.addEventListener('pointerdown', (e) => { _lastPointer = { x: e.clientX, y: e.clientY }; }, true);
-function closeModal() {
-  const mask = $('mask');
-  _modalOk = null; _modalCancel = null;
-  if (mask.classList.contains('hidden') || mask.classList.contains('closing')) return;
-  mask.classList.add('closing');
-  clearTimeout(_closeTimer);
-  _closeTimer = setTimeout(() => { mask.classList.add('hidden'); mask.classList.remove('closing'); }, 140);
-}
-$('mask').addEventListener('mousedown', (e) => { if (e.target === $('mask')) $('mCancel').click(); });
-$('mCancel').addEventListener('click', () => { const f = _modalCancel; closeModal(); if (f) f(); });
-$('mOk').addEventListener('click', () => { const f = _modalOk; closeModal(); if (f) f(); });
-document.addEventListener('keydown', (e) => {
-  const mask = $('mask');
-  if (e.key === 'Escape' && !mask.classList.contains('hidden') && !mask.classList.contains('closing')) $('mCancel').click();
-});
-function askConfirm(title, sub, okText) {
-  return new Promise((resolve) => {
-    const mask = $('mask');
-    clearTimeout(_closeTimer);
-    mask.classList.remove('hidden'); mask.classList.remove('closing');
-    $('mTitle').textContent = title;
-    $('mSub').textContent = sub || '';
-    $('mOk').textContent = okText || '确定';
-    $('mOk').disabled = false;
-    _modalOk = () => resolve(true);
-    _modalCancel = () => resolve(false);
-    const modalEl = mask.querySelector('.modal');
-    if (_lastPointer.x != null) {
-      const r = modalEl.getBoundingClientRect();
-      const ox = Math.min(Math.max(_lastPointer.x - r.left, 0), r.width);
-      const oy = Math.min(Math.max(_lastPointer.y - r.top, 0), r.height);
-      modalEl.style.transformOrigin = ox.toFixed(0) + 'px ' + oy.toFixed(0) + 'px';
-    } else modalEl.style.transformOrigin = '50% 50%';
-    setTimeout(() => $('mOk').focus(), 30);
-  });
-}
-
-/* ------------------------------------------------------------ 重刷 */
-async function doRebuild(ref, btn, course) {
-  const name = (course && course.name) || '这门课';
-  const ok = await askConfirm('开始重刷', '「' + name + '」会真实请求学习通并重新跑任务点，期间进度会自动更新。', '开始重刷');
-  if (!ok) return;
-  btn.disabled = true; btn.textContent = '启动中…';
-  try {
-    const r = await jpost('/api/rebuild?course_ref=' + encodeURIComponent(ref));
-    if (!r.ok) {
-      tip('重刷启动失败：' + (r.error || '未知'), true);
-      btn.disabled = false; btn.textContent = '重刷';
-      return;
-    }
-    tip('重刷已启动，进度会自动更新…', false, true);
-    await loadRunning();
-    renderResult();
-  } catch (e) {
-    tip('重刷失败：' + e.message, true);
-    btn.disabled = false; btn.textContent = '重刷';
-  }
-}
+/* ------------------------------------------------------------ 运行状态（只读，重刷已统一收进后台控制台） */
 async function loadRunning() {
   try {
-    const list = await jget('/api/running');
-    _running = {};
-    for (const r of list) _running[r.course_ref] = r.elapsed;
+    const list = await jget('/api/running' + (_scope ? '?scope=' + encodeURIComponent(_scope) : ''));
+    _running = {}; _runningSource = {};
+    for (const r of list) { _running[r.course_ref] = r.elapsed; _runningSource[r.course_ref] = r.source || 'web'; }
     _runningAt = Date.now();
   } catch (e) { /* 忽略 */ }
 }
 
-/* ------------------------------------------------------------ 复制地址 */
-async function copyAddr() {
-  const text = location.href;
+/* ------------------------------------------------------------ 复制（地址 / 摘要） */
+async function copyText(text, okPrefix, errPrefix) {
   try {
     await navigator.clipboard.writeText(text);
-    tip('地址已复制：' + text, false, true);
+    tip((okPrefix || '已复制：') + text, false, true);
   } catch (e) {
     const ta = document.createElement('textarea');
-    ta.value = text; document.body.appendChild(ta); ta.select();
-    try { document.execCommand('copy'); tip('地址已复制：' + text, false, true); }
-    catch (e2) { tip('复制失败，请手动复制：' + text, true); }
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); tip((okPrefix || '已复制：') + text, false, true); }
+    catch (e2) { tip((errPrefix || '复制失败，请手动复制：') + text, true); }
     document.body.removeChild(ta);
   }
+}
+function copyAddr() {
+  // 只复制「干净地址」：口令已通过首次 ?token= 访问写入 HttpOnly Cookie，不再出现在链接 / 历史 / Referer 里
+  copyText(location.origin + location.pathname, '地址已复制：', '复制失败，请手动复制：');
+}
+function copySummary() {
+  if (!_account) return;
+  const cs = _account.courses || [];
+  const finished = cs.filter(c => c.status === 'finished').length;
+  const running = cs.filter(c => c.status === 'brushing' || c.status === 'running' || elapsedOf(c.id) != null).length;
+  const notStarted = cs.filter(c => c.status === 'not_started').length;
+  const unsynced = cs.filter(c => c.status === 'unsynced').length;
+  const parts = [((_account.name || '') + ' ' + (_account.uname || '')).trim(), cs.length + ' 门课', '已完成 ' + finished];
+  if (running) parts.push('进行中 ' + running);
+  if (notStarted) parts.push('未开始 ' + notStarted);
+  if (unsynced) parts.push('未同步 ' + unsynced);
+  copyText(parts.join(' / '), '摘要已复制：', '复制失败，请手动复制：');
+}
+
+/* ------------------------------------------------------------ 回源刷新（按账号 60 秒冷却，服务端强制） */
+function setRefreshCooldown(untilMs) {
+  _refreshUntil = untilMs;
+  const btn = $('btn-refresh');
+  if (_refreshTimer) { clearInterval(_refreshTimer); _refreshTimer = null; }
+  const tick = () => {
+    const left = Math.ceil((_refreshUntil - Date.now()) / 1000);
+    if (left <= 0) {
+      if (_refreshTimer) { clearInterval(_refreshTimer); _refreshTimer = null; }
+      if (_account) btn.disabled = false;
+      btn.textContent = '刷新进度';
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = left + ' 秒后可刷新';
+  };
+  tick();
+  if (_refreshUntil > Date.now()) _refreshTimer = setInterval(tick, 500);
+}
+async function doRefresh() {
+  if (!_account || !_scope) return;
+  const btn = $('btn-refresh');
+  btn.disabled = true; btn.textContent = '正在回源刷新…';
+  try {
+    const r = await jpost('/api/refresh?account_id=' + encodeURIComponent(_account.account_id) + '&scope=' + encodeURIComponent(_scope));
+    if (!r || r.ok === false) throw Object.assign(new Error((r && (r.message || r.error)) || '刷新失败'), { data: r || {} });
+    tip('已回源刷新：更新 ' + (r.updated || 0) + ' 门课程' + (r.errors ? ('，' + r.errors + ' 门失败') : ''), !!r.errors, !r.errors);
+    await reloadAccount(false);
+    setRefreshCooldown(Date.now() + 60000);
+  } catch (e) {
+    if (e.code === 'rate_limited' || e.status === 429) {
+      const remain = Number((e.data && e.data.remain) || 60);
+      tip('刷新太频繁，请 ' + remain + ' 秒后再试', true);
+      setRefreshCooldown(Date.now() + remain * 1000);
+    } else {
+      tip('刷新失败：' + (e.message || '未知错误'), true);
+      btn.disabled = false; btn.textContent = '刷新进度';
+    }
+  }
+}
+async function reloadAccount(silent) {
+  if (!_account) return;
+  const key = _account.uname || _account.uid || _queryKey;
+  if (!key) return;
+  try {
+    const r = await jget('/api/lookup?account=' + encodeURIComponent(key));
+    if (r.found) {
+      _account = r; _scope = r.scope || _scope;
+      await loadRunning();
+      renderResult();
+    }
+  } catch (e) { if (!silent) tip('刷新失败：' + (e.message || '未知错误'), true); }
+}
+
+/* ------------------------------------------------------------ 扫码分享 */
+let _shareOpen = false;
+function toggleShare(force) {
+  const box = $('shareBox');
+  _shareOpen = (force === undefined) ? !_shareOpen : !!force;
+  if (_shareOpen) {
+    const img = $('shareQr');
+    if (!img.getAttribute('src')) img.src = '/api/qr.png?ts=' + Date.now();
+    box.classList.remove('hidden');
+  } else box.classList.add('hidden');
 }
 
 $('btn-query').addEventListener('click', doQuery);
 $('account').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) doQuery(); });
 $('btn-copy').addEventListener('click', copyAddr);
+$('btn-refresh').addEventListener('click', doRefresh);
+$('btnShare').addEventListener('click', () => toggleShare());
+$('btnShareClose').addEventListener('click', () => toggleShare(false));
+$('result').addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('#btn-summary');
+  if (b) { e.stopPropagation(); copySummary(); }
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && _shareOpen) toggleShare(false); });
 
-/* 刷课中：每 1 秒更新已跑秒数，每 5 秒静默拉一次最新进度（保持展开状态） */
+/* 刷课中：每 1 秒更新已跑秒数（网页端重刷 + 桌面端调度器运行单元都走这里） */
 setInterval(() => {
   document.querySelectorAll('.st.brushing .el').forEach((el) => {
     const art = el.closest('.course');
@@ -572,17 +718,21 @@ setInterval(() => {
     if (sec != null) el.textContent = Math.round(sec) + 's';
   });
 }, 1000);
+/* 数据新鲜度：只要页面上有账号就每 10 秒静默重查（不再只在「网页触发的重刷」时才轮询） */
 setInterval(async () => {
-  if (!Object.keys(_running).length || !_account) return;
-  try {
-    const r = await jget('/api/lookup?account=' + encodeURIComponent(_account.uname || _account.uid || ''));
-    if (r.found) { _account = r; await loadRunning(); renderResult(); }
-  } catch (e) { /* 忽略 */ }
-}, 5000);
+  if (!_account || _pollBusy) return;
+  _pollBusy = true;
+  try { await reloadAccount(true); } catch (e) { /* 忽略 */ } finally { _pollBusy = false; }
+}, 10000);
 
 /* 首屏占位：告诉用户这里能做什么（还没有查询时） */
-$('result').innerHTML = stateCard(ICON_EMPTY, '输入学号开始查课', '支持学号、手机号或账号；查询后点课程行可展开每章进度。');
+$('result').innerHTML = stateCard(ICON_EMPTY, '输入学号开始查课', '支持学号、手机号或账号；查询后点课程行可展开每章进度。同一设备会记住上次查询的学号。');
 $('account').focus();
+/* 记住这台设备：回填上次学号并自动查一次（隐私模式禁用存储时跳过） */
+try {
+  const last = localStorage.getItem(LS_LAST);
+  if (last) { $('account').value = last; setTimeout(() => { if ($('account').value.trim() === last) doQuery(); }, 60); }
+} catch (e) { /* 忽略 */ }
 </script>
 </body>
 </html>

@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable
 
 from .. import paths
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS account (
@@ -79,6 +80,7 @@ CREATE TABLE IF NOT EXISTS task (
     attempts        INTEGER NOT NULL DEFAULT 0,
     last_error      TEXT,
     done_at         TEXT,
+    failed_at       TEXT,                       -- 最近一次进入 failed 的时间（用于近 30 分钟告警统计）
     extra           TEXT                        -- JSON：附件/steps/题目参数等
 );
 CREATE INDEX IF NOT EXISTS idx_task_course ON task(course_ref, status);
@@ -139,6 +141,28 @@ CREATE TABLE IF NOT EXISTS run_log (
 CREATE INDEX IF NOT EXISTS idx_log_account ON run_log(account_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_log_module ON run_log(module, id DESC);
 CREATE INDEX IF NOT EXISTS idx_log_level ON run_log(level, id DESC);
+
+-- 查课端口访问留痕（只记录 IP + 时间 + 行为类型，不存任何口令）
+CREATE TABLE IF NOT EXISTS portal_visit (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ip          TEXT NOT NULL,
+    method      TEXT NOT NULL DEFAULT '',
+    path        TEXT NOT NULL DEFAULT '',      -- page / lookup / refresh
+    query_key   TEXT NOT NULL DEFAULT '',      -- lookup 的学号/账号（截断 64）
+    status      INTEGER NOT NULL DEFAULT 0,
+    ua          TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_portal_visit_ip ON portal_visit(ip, id DESC);
+-- 管理员手动封禁的 IP（持久化：服务重启后仍生效；banned_until=0 表示直到手动解禁）
+CREATE TABLE IF NOT EXISTS portal_ban (
+    ip           TEXT PRIMARY KEY,
+    banned_until REAL NOT NULL DEFAULT 0,
+    reason       TEXT NOT NULL DEFAULT '',
+    actor        TEXT NOT NULL DEFAULT '',
+    created_at   TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at   TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
 """
 
 
@@ -183,6 +207,8 @@ def close_current() -> None:
             c.close()
         finally:
             _local.conn = None
+    # 连接都换了，未完成的事务深度不能留给下一条连接
+    _local.tx_depth = 0
 
 
 def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
@@ -213,6 +239,14 @@ def _migrate(c: sqlite3.Connection, from_version: int) -> None:
             # 旧库没写 user_version：按索引特征判断，已是 v2 结构就不用动
             return
         _migrate_task_v2(c)
+    if from_version < 3:
+        # 失败时间戳：只加列，旧行为 backfill 为 NULL（不算进告警窗口）
+        try:
+            if not has_column(c, "task", "failed_at"):
+                c.execute("ALTER TABLE task ADD COLUMN failed_at TEXT")
+            c.commit()
+        except sqlite3.Error:
+            pass
 
 
 def _task_needs_v2(c: sqlite3.Connection) -> bool:
@@ -303,10 +337,46 @@ def query_one(sql: str, params: Iterable[Any] = ()) -> sqlite3.Row | None:
     return conn().execute(sql, tuple(params)).fetchone()
 
 
+def _in_transaction() -> bool:
+    return getattr(_local, "tx_depth", 0) > 0
+
+
+@contextmanager
+def transaction():
+    """把多条语句合成一个事务：全部成功才提交，任一步抛错整体回滚。
+
+    ``execute()/executemany()`` 在事务内不再逐条 commit；可嵌套（只有最外层
+    真正 BEGIN/COMMIT）。用 ``BEGIN IMMEDIATE`` 先拿写锁，避免并发下
+    「升级锁失败」把半截写入留在库里。
+    """
+    c = conn()
+    depth = getattr(_local, "tx_depth", 0)
+    if depth == 0:
+        if c.in_transaction:      # 理论上不该有（execute 都 commit），保险
+            c.commit()
+        c.execute("BEGIN IMMEDIATE")
+    _local.tx_depth = depth + 1
+    try:
+        yield c
+    except BaseException:
+        if depth == 0:
+            try:
+                c.rollback()
+            except sqlite3.Error:
+                pass
+        raise
+    else:
+        if depth == 0:
+            c.commit()
+    finally:
+        _local.tx_depth = depth
+
+
 def execute(sql: str, params: Iterable[Any] = ()) -> int:
     c = conn()
     cur = c.execute(sql, tuple(params))
-    c.commit()
+    if not _in_transaction():
+        c.commit()
     head = sql.lstrip().split(None, 1)[0].upper() if sql.strip() else ""
     if head in ("INSERT", "REPLACE"):
         return cur.lastrowid or cur.rowcount
@@ -318,7 +388,8 @@ def execute(sql: str, params: Iterable[Any] = ()) -> int:
 def executemany(sql: str, seq: Iterable[Iterable[Any]]) -> None:
     c = conn()
     c.executemany(sql, seq)
-    c.commit()
+    if not _in_transaction():
+        c.commit()
 
 
 def now() -> str:

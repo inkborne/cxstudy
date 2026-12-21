@@ -96,12 +96,20 @@ def account_progress(account_id: int) -> dict:
 
 
 def global_progress() -> dict:
+    """总学习进度（全应用唯一口径）。
+
+    统计**本地已同步的全部课程**（所有账号下的每一门课，不论是否勾选参与刷课、是否已完成），
+    完成/总数均取课程的服务端任务点口径 ``done_points / total_points``，并把 done 钳到 ≤ total。
+    桌面端顶部「总学习进度」、运行监控「全局」、网页端 ``/api/summary``、后台概览的
+    ``study_percent / study_done / study_total`` 全部调用本函数，保证多端数字与总任务点一致；
+    每门课的百分比仍按各自 ``done/total`` 计算（课程页、查课页、后台课程进度）。
+    """
     from ..core import db
 
     row = db.query_one(
         "SELECT COUNT(*) AS n, COALESCE(SUM(total_points),0) AS total, "
         "COALESCE(SUM(MIN(done_points,total_points)),0) AS done "
-        "FROM course WHERE enabled=1"
+        "FROM course"
     )
     total = int(row["total"] or 0)
     done = int(row["done"] or 0)
@@ -126,15 +134,11 @@ def progress_report(account_id: int | None = None) -> dict:
             courses.append({**c, "percent": cp["percent"], "done": cp["done"], "total": cp["total"]})
         accounts.append({**ap, "uid": acc["uid"], "remark": acc.get("remark", ""),
                          "state": acc.get("state"), "course_list": courses})
-    # 全局只统计启用中的账号课程；done 钳到 ≤ total（服务端偶发 96/93 类矛盾计数）
-    row = db.query_one(
-        """SELECT COALESCE(SUM(c.total_points),0) AS total,
-                  COALESCE(SUM(MIN(c.done_points,c.total_points)),0) AS done
-           FROM course c JOIN account a ON a.id=c.account_id WHERE c.enabled=1"""
-    )
-    total, done = int(row["total"] or 0), int(row["done"] or 0)
+    # 全局与 global_progress() 同一函数、同一口径（全部已同步课程；done 钳到 ≤ total），
+    # 保证桌面顶部「总学习进度」、运行监控「全局」、网页端/后台看到的是同一组数字。
+    g = global_progress()
     return {
-        "global": {"total": total, "done": done, "percent": _percent(done, total)},
+        "global": {"courses": g["courses"], "total": g["total"], "done": g["done"], "percent": g["percent"]},
         "accounts": accounts,
     }
 

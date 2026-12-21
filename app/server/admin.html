@@ -203,6 +203,74 @@
     .card, .login-card, .modal, .table-wrap { border-color:var(--border-strong); }
     input, select, button { border-color:var(--border-strong); }
   }
+
+  /* ---------- 控制台：标签页 / 概览 / 日志 ---------- */
+  .tabs { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px; padding:5px; background:var(--surface);
+          border:1px solid var(--border); border-radius:11px; width:fit-content; max-width:100%; }
+  .tab { background:transparent; border-color:transparent; color:var(--text-2); padding:7px 14px; border-radius:8px; font-size:.8125rem; }
+  .tab:hover { background:var(--surface-hover); color:var(--text); border-color:transparent; }
+  .tab.active { background:var(--accent-soft); color:var(--info); border-color:var(--accent-border); font-weight:600; }
+  .alert-banner { display:flex; align-items:center; gap:8px; margin-bottom:14px; padding:11px 14px; border-radius:10px;
+                  background:rgba(255,107,107,.10); border:1px solid var(--danger-border); color:#FFB3B3; font-size:.8125rem; }
+  .alert-banner b { color:var(--danger); }
+  .stat-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin-bottom:18px; }
+  .stat-card { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:14px 16px; }
+  .stat-card .num { font-size:1.75rem; font-weight:700; letter-spacing:-.02em; line-height:1.2; }
+  .stat-card .lbl { color:var(--text-2); font-size:.75rem; margin-top:4px; }
+  .stat-card .sub { color:var(--text-3); font-size:.75rem; margin-top:2px; }
+  .kv-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:8px 18px; }
+  .kv { display:flex; justify-content:space-between; gap:10px; padding:7px 0; border-bottom:1px solid var(--divider); font-size:.8125rem; }
+  .kv .k { color:var(--text-2); } .kv .v { text-align:right; word-break:break-all; }
+  .ok-dot { color:var(--success); } .warn-dot { color:var(--warning); } .bad-dot { color:var(--danger); }
+  .batch-bar { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:10px; padding:8px 10px;
+               background:var(--surface-alt); border:1px solid var(--border); border-radius:9px; font-size:.75rem; }
+  .batch-bar .muted { color:var(--text-2); margin-right:4px; }
+  .chkcol { width:30px; text-align:center; }
+  input[type=checkbox].rowchk { width:15px; height:15px; accent-color:var(--accent); cursor:pointer; }
+  tr.selected td { background:var(--accent-soft) !important; }
+  .mini-progress { display:flex; align-items:center; gap:8px; min-width:140px; }
+  .mini-bar { flex:1 1 auto; height:6px; border-radius:6px; background:var(--surface-active); overflow:hidden; min-width:60px; }
+  .mini-bar i { display:block; height:100%; border-radius:6px; background:var(--accent); }
+  .mini-bar.done i { background:var(--success); }
+  .muted { color:var(--text-2); }
+  .small { font-size:.75rem; }
+  .clickable { cursor:pointer; }
+  .clickable:hover td { background:var(--surface-hover); }
+  tr.active-row td { background:var(--accent-soft) !important; }
+  .log-table td { vertical-align:top; font-size:.75rem; }
+  .log-table td.msg { white-space:pre-wrap; word-break:break-word; }
+  .lvl { display:inline-block; padding:0 7px; border-radius:5px; font-size:.6875rem; font-weight:600; }
+  .lvl.INFO { background:var(--accent-soft); color:var(--info); }
+  .lvl.WARN { background:rgba(229,178,74,.14); color:var(--warning); }
+  .lvl.ERROR { background:var(--danger-soft); color:var(--danger); }
+  .lvl.DEBUG { background:var(--surface-alt); color:var(--text-2); }
+  .log-filters { margin-bottom:12px; align-items:center; }
+  .log-filters select, .log-filters input { width:auto; min-width:130px; }
+  .empty.small-empty { padding:16px; }
+  .inline-actions { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+
+  /* ---------- 浅色主题：跟随系统 prefers-color-scheme ---------- */
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg:#F2F3F5; --chrome:#FFFFFF; --surface:#FFFFFF; --surface-alt:#F7F8FA; --surface-hover:#EEF1F4;
+      --surface-active:#E6EAEF; --border:#E1E4E9; --border-strong:#C6CCD5; --divider:#EDEFF2;
+      --text:#1C1E21; --text-2:#5F6773; --text-3:#8A929E; --text-disabled:#B3B9C2;
+      --accent:#007AFF; --accent-hover:#0B6FE0; --accent-pressed:#0062CC; --accent-soft:#E8F1FF;
+      --accent-border:#B5D3FF; --accent-text:#FFFFFF;
+      --success:#1F8A3B; --warning:#A9660A; --danger:#D92D20; --danger-soft:#FDECEA; --danger-border:#F5C2BD;
+      --info:#0A6AD6; --field-bg:#FFFFFF; --field-border:#D2D6DD; --field-focus:#7FB2F5;
+    }
+    .topbar { background:rgba(255,255,255,.82); }
+    .topbar::after { background:linear-gradient(to bottom, rgba(242,243,245,.65), rgba(242,243,245,0)); }
+    .topbar .brand .sub { color:var(--text-2); }
+    .login-card { box-shadow:0 18px 48px rgba(15,23,42,.12); }
+    .modal { box-shadow:0 24px 60px rgba(15,23,42,.22); }
+    .mask { background:rgba(15,23,42,.35); }
+    #tip.toast { box-shadow:0 10px 30px rgba(15,23,42,.18); }
+    .alert-banner { background:rgba(217,45,32,.07); color:#8A1F16; }
+    .lvl.INFO { background:var(--accent-soft); }
+    @media (prefers-reduced-transparency: reduce) { .topbar { background:var(--chrome); } }
+  }
 </style>
 </head>
 <body>
@@ -236,15 +304,138 @@
     </div>
 
     <div class="wrap">
-      <div id="adminPanel">
+      <nav class="tabs hidden" id="adminTabs" role="tablist" aria-label="后台功能">
+        <button class="tab active" data-tab="overview">概览</button>
+        <button class="tab" data-tab="accounts">账号与课程</button>
+        <button class="tab" data-tab="running">运行状态</button>
+        <button class="tab" data-tab="users">用户管理</button>
+        <button class="tab" data-tab="logs">日志与审计</button>
+        <button class="tab" data-tab="visits">访问记录</button>
+        <button class="tab" data-tab="service">服务设置</button>
+      </nav>
+      <div id="alertBanner" class="alert-banner hidden" role="alert"></div>
+
+      <div id="overviewPanel" class="pane hidden">
+        <div class="stat-grid" id="bankStats"></div>
+        <section class="panel card">
+          <h3>服务概览</h3>
+          <div class="kv-grid" id="overviewGrid"></div>
+        </section>
+        <section class="panel card">
+          <h3>最近备份</h3>
+          <div id="overviewBackups" class="muted small">加载中…</div>
+        </section>
+      </div>
+
+      <div id="accountsPanel" class="pane hidden">
+        <section class="panel card">
+          <div class="panel-head"><h3>学习通账号</h3>
+            <button class="primary" id="btnAddAccount" style="margin-left:auto" type="button">添加账号</button>
+            <button class="sm" id="btnReloadAccounts" type="button">刷新</button></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>姓名</th><th>学号 / uid</th><th>状态</th><th>登录方式</th><th>最后登录</th><th>有效期（最后同步）</th><th>操作</th></tr></thead>
+              <tbody id="accountRows"></tbody>
+            </table>
+          </div>
+          <div id="accountEmpty" class="empty hidden">还没有学习通账号。点右上角「添加账号」，用学习通手机号 / 账号 + 密码登录并自动同步课程列表。</div>
+          <div class="hint">点一行账号查看它的课程进度；「同步」重新拉取该账号的课程列表（只更新课程清单，快）；「删除」会同时清理本地会话、课程进度与浏览器配置。Cookie 失效的账号状态会显示为「需重登」，可到桌面端「账号管理 → 添加账号 → 内置浏览器」扫码重登。添加账号、同步、删除仅管理员可用。</div>
+        </section>
+        <section class="panel card" id="coursePanel" style="display:none">
+          <div class="panel-head"><h3 id="coursePanelTitle">课程进度</h3>
+            <button class="sm" id="btnSyncAllCourses" style="margin-left:auto" type="button" title="依次同步该账号全部课程的章节、任务点与学习通服务端进度（课程多时需要较长时间）">同步全部进度</button>
+            <button class="sm" id="btnReloadCourses" type="button">刷新课程</button></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>课程</th><th>进度</th><th>任务点</th><th>状态</th><th>操作</th></tr></thead>
+              <tbody id="courseRows"></tbody>
+            </table>
+          </div>
+          <div id="courseEmpty" class="empty hidden">这个账号下还没有同步到课程。请先点上方账号行的「同步列表」拉取课程清单。</div>
+          <div class="hint">「同步」= 从学习通拉取该课程的章节、任务点，并以学习通服务端任务点数覆盖本地进度（未同步的课程点它即可变成真实进度）；「重刷」= 真实请求学习通重新执行任务点。课程多时可点右上角「同步全部进度」依次同步。</div>
+        </section>
+      </div>
+
+      <div id="runningPanel" class="pane hidden">
+        <section class="panel card">
+          <div class="panel-head"><h3>网页重刷 · 运行状态</h3>
+            <button class="sm" id="btnReloadRunning" style="margin-left:auto">刷新</button></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>账号</th><th>课程</th><th>来源</th><th>进度</th><th>已运行</th></tr></thead>
+              <tbody id="runningRows"></tbody>
+            </table>
+          </div>
+          <div id="runningEmpty" class="empty hidden">当前没有正在重刷的课程。</div>
+          <div class="hint">运行中列表每 10 秒自动刷新一次：同时展示「网页端重刷」与「桌面端调度器」正在执行的课程（桌面端显示引擎已汇报的任务点进度）。</div>
+        </section>
+      </div>
+
+      <div id="logsPanel" class="pane hidden">
+        <section class="panel card">
+          <div class="panel-head"><h3>日志与操作审计</h3>
+            <div class="inline-actions" style="margin-left:auto">
+              <button class="sm" id="btnReloadLogs">查询</button>
+              <button class="sm" id="btnExportLogs">导出 CSV</button>
+            </div></div>
+          <div class="grid log-filters">
+            <select id="logAccount" aria-label="账号"><option value="">全部账号</option></select>
+            <select id="logModule" aria-label="模块"><option value="">全部模块</option></select>
+            <select id="logLevel" aria-label="级别">
+              <option value="">全部级别</option><option>INFO</option><option>WARN</option><option>ERROR</option><option>DEBUG</option>
+            </select>
+            <div class="field" style="flex:1 1 200px"><input id="logQuery" placeholder="关键词（内容 / 模块 / 时间）…" autocomplete="off"></div>
+            <label class="switch"><input type="checkbox" id="logAuditOnly"><span class="track"></span><span>只看操作审计</span></label>
+          </div>
+          <div class="table-wrap">
+            <table class="log-table">
+              <thead><tr><th>时间</th><th>级别</th><th>账号</th><th>模块</th><th>内容</th></tr></thead>
+              <tbody id="logRows"></tbody>
+            </table>
+          </div>
+          <div id="logEmpty" class="empty hidden">没有符合条件的日志。</div>
+          <div class="hint">「账号」列显示每条日志属于哪个学习通账号（未关联账号的显示 —），可按账号筛选；「只看操作审计」= 后台写操作记录（登录成败、改权限、删用户、重置密码、改端口、备份、踢下线等，模块 web.audit）。</div>
+        </section>
+      </div>
+
+      <div id="visitsPanel" class="pane hidden">
+        <section class="panel card">
+          <div class="panel-head"><h3>查课页访问记录（按 IP）</h3>
+            <div class="inline-actions" style="margin-left:auto">
+              <input id="visitIp" placeholder="按 IP 筛选…" style="width:160px;padding:6px 10px;font-size:.8125rem" autocomplete="off">
+              <button class="sm" id="btnReloadVisits">刷新</button>
+            </div></div>
+          <div class="table-wrap">
+            <table class="log-table">
+              <thead><tr><th>时间</th><th>IP</th><th>行为</th><th>学号 / 账号</th><th>状态</th><th>UA</th></tr></thead>
+              <tbody id="visitRows"></tbody>
+            </table>
+          </div>
+          <div id="visitEmpty" class="empty hidden">还没有访问记录。</div>
+          <div class="hint">查课端口无需口令，访问时记录来源 IP：打开查课页（page）、按学号查询（lookup）、手动回源刷新（refresh）；同一 IP 同类请求 60 秒内合并为一条。只记录 IP、行为、学号与 UA，不保存任何口令。<span id="visitDistinct"></span></div>
+        </section>
+      </div>
+
+      <div id="adminPanel" class="pane hidden">
         <section class="panel card">
           <div class="panel-head">
             <h3>用户列表</h3>
             <input id="q" class="search" placeholder="搜索账号…" autocomplete="off">
           </div>
+          <div class="batch-bar" id="batchBar">
+            <span class="muted">已选 <b id="selCount">0</b> 个</span>
+            <button class="sm" data-batch="enable">启用</button>
+            <button class="sm" data-batch="disable">停用</button>
+            <button class="sm" data-batch="grant_view">授予查看</button>
+            <button class="sm" data-batch="revoke_view">取消查看</button>
+            <button class="sm" data-batch="grant_rebuild">授予重刷</button>
+            <button class="sm" data-batch="revoke_rebuild">取消重刷</button>
+            <button class="sm" id="btnBatchResetPwd">重置密码</button>
+            <button class="sm danger" data-batch="delete">删除</button>
+          </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>账号</th><th>角色</th><th>状态</th><th>权限</th><th>锁定</th><th>操作</th></tr></thead>
+              <thead><tr><th class="chkcol"><input type="checkbox" id="chkAll" title="全选可操作的用户（不含管理员）"></th><th>账号</th><th>角色</th><th>状态</th><th>权限</th><th>锁定</th><th>操作</th></tr></thead>
               <tbody id="userRows"></tbody>
             </table>
           </div>
@@ -255,7 +446,7 @@
           <h3>新建用户</h3>
           <div class="grid">
             <div class="field"><label for="nu">账号</label><input id="nu" placeholder="至少 2 个字符" autocomplete="off"></div>
-            <div class="field"><label for="np">密码</label><input id="np" type="password" placeholder="至少 6 位" autocomplete="new-password"></div>
+            <div class="field"><label for="np">密码</label><input id="np" type="password" placeholder="至少 8 位，含字母和数字" autocomplete="new-password"></div>
             <div class="field grow-0"><label for="nr">角色</label>
               <select id="nr"><option value="user">普通用户</option><option value="admin">管理员</option></select></div>
             <div class="field grow-0"><label>权限</label>
@@ -265,17 +456,55 @@
               </div></div>
             <button class="primary" id="btnCreate">创建用户</button>
           </div>
-          <div class="hint">普通用户的权限按上面的开关授予；管理员固定拥有全部权限，不可停用或删除。</div>
+          <div class="hint">普通用户的权限按上面的开关授予；管理员固定拥有全部权限，不可停用或删除。新建用户与被重置密码的用户首次登录时必须修改密码。</div>
         </section>
 
         <section class="panel card">
-          <h3>服务设置</h3>
+          <div class="panel-head"><h3>在线会话</h3>
+            <button class="sm" id="btnReloadSessions" style="margin-left:auto">刷新</button></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>用户</th><th>角色</th><th>IP</th><th>登录时间</th><th>最近活跃</th><th>过期时间</th><th>操作</th></tr></thead>
+              <tbody id="sessionRows"></tbody>
+            </table>
+          </div>
+          <div id="sessionEmpty" class="empty hidden">当前没有在线会话。</div>
+          <div class="hint">只显示令牌哈希，不显示令牌本身；「改密码」会立刻吊销该账号的旧会话，也可以在这里逐个踢下线。</div>
+        </section>
+
+
+      </div>
+
+      <div id="servicePanel" class="pane hidden">
+        <section class="panel card">
+          <h3>服务信息</h3>
+          <div class="kv-grid" id="serviceInfoGrid"></div>
+        </section>
+        <section class="panel card">
+          <h3>后台访问控制</h3>
+          <div class="switch-row"><span>仅允许本机访问 /admin<br><span class="muted small">开启后，非 127.0.0.1 来源访问后台页面与后台接口一律 403（仍可用学员查课页）</span></span>
+            <label class="switch"><input type="checkbox" id="setLocalOnly"><span class="track"></span></label></div>
+          <div class="switch-row"><span>口令开启时 /admin 也要求口令<br><span class="muted small">访问后台需要 /admin?token=…（或请求头 X-Token）；与账号密码登录叠加，纵深防御</span></span>
+            <label class="switch"><input type="checkbox" id="setRequireToken"><span class="track"></span></label></div>
+        </section>
+        <section class="panel card">
+          <h3>端口设置（查课 / 后台分开）</h3>
           <div class="grid">
-            <div class="field grow-0"><label for="port">监听端口</label>
+            <div class="field grow-0"><label for="port">查课端口（学员端，无需口令）</label>
               <input id="port" type="number" min="1024" max="65535" style="width:150px"></div>
+            <div class="field grow-0"><label for="adminPort">后台端口（只提供 /admin）</label>
+              <input id="adminPort" type="number" min="1024" max="65535" style="width:150px"></div>
             <button class="primary" id="btnPort">应用（重启服务）</button>
           </div>
-          <div class="hint">改端口后当前地址立即失效，请用新端口访问；登录会话有效期 12 小时。</div>
+          <div class="hint">两端口必须不同。改端口后当前后台地址立即失效，请用新的后台端口访问 /admin；登录会话有效期 12 小时。监听地址、后台口令与防火墙在桌面端「查询系统设置」里修改。</div>
+        </section>
+        <section class="panel card">
+          <h3>数据备份</h3>
+          <div class="inline-actions">
+            <button class="primary" id="btnBackupNow">立即备份数据库</button>
+            <span class="muted small">使用 SQLite 在线备份 API 生成一致性快照到 data/backup/，并自动开始下载。</span>
+          </div>
+          <div class="hint">账号、课程进度、日志、题库、后台账号都在同一个数据库里；建议在批量操作或改端口前先备份一份。</div>
         </section>
       </div>
 
@@ -307,15 +536,25 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let ME = null;
+// 口令开启时 /admin 也要带 ?token=（与 index 查课页同一约定）；所有后台 API 自动携带当前 URL 里的 token
+const _token = new URLSearchParams(location.search).get('token') || '';
+function withToken(u) {
+  if (!_token) return u;
+  return u + (u.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(_token);
+}
 
 /* ------------------------------------------------------------ 接口 */
 async function api(path, opts) {
-  const r = await fetch(path, Object.assign({ credentials: 'same-origin' }, opts || {}));
+  const r = await fetch(withToken(path), Object.assign({ credentials: 'same-origin' }, opts || {}));
   let data = null;
   try { data = await r.json(); } catch (e) { data = {}; }
-  if (!r.ok) throw Object.assign(new Error((data && data.error) || ('HTTP ' + r.status)), { data });
+  if (!r.ok) {
+    const msg = (data && (data.message || data.error)) || ('HTTP ' + r.status);
+    throw Object.assign(new Error(msg), { data, status: r.status });
+  }
   return data;
 }
+async function jget(path) { return api(path); }
 function post(path, body) {
   return api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
                      body: JSON.stringify(body || {}) });
@@ -349,11 +588,15 @@ function esc(s) {
 let _modalOk = null;
 let _modalCancel = null;
 let _closeTimer = null;
+let _modalMandatory = false;      // 强制首次改密：期间遮罩/Esc/取消都无效
 // 记住最近一次按下的位置：模态框从触发它的那个点放大出现，空间上对得上「是谁打开的」
 let _lastPointer = { x: null, y: null };
 document.addEventListener('pointerdown', (e) => { _lastPointer = { x: e.clientX, y: e.clientY }; }, true);
 
-function closeModal() {
+function closeModal(force) {
+  if (_modalMandatory && !force) return;
+  _modalMandatory = false;
+  $('mCancel').classList.remove('hidden');
   const mask = $('mask');
   _modalOk = null;
   _modalCancel = null;
@@ -366,8 +609,9 @@ function closeModal() {
     $('mBody').innerHTML = '';
   }, 140);
 }
-$('mask').addEventListener('mousedown', (e) => { if (e.target === $('mask')) $('mCancel').click(); });
+$('mask').addEventListener('mousedown', (e) => { if (_modalMandatory) return; if (e.target === $('mask')) $('mCancel').click(); });
 $('mCancel').addEventListener('click', () => {
+  if (_modalMandatory) return;
   const f = _modalCancel;
   closeModal();
   if (f) f();
@@ -381,6 +625,7 @@ $('mOk').addEventListener('click', async () => {
   btn.disabled = false;
 });
 document.addEventListener('keydown', (e) => {
+  if (_modalMandatory) return;
   const mask = $('mask');
   if (e.key === 'Escape' && !mask.classList.contains('hidden') && !mask.classList.contains('closing')) $('mCancel').click();
 });
@@ -402,6 +647,8 @@ function openModal(title, sub, bodyHtml, okText, onOk, danger, onCancel) {
   $('mOk').disabled = false;
   _modalOk = onOk;
   _modalCancel = onCancel || null;
+  _modalMandatory = false;
+  $('mCancel').classList.remove('hidden');
   const modalEl = mask.querySelector('.modal');
   if (modalEl) {
     if (_lastPointer.x != null) {
@@ -436,6 +683,7 @@ function render() {
   if (!ME) {
     $('loginView').classList.remove('hidden');
     $('appView').classList.add('hidden');
+    closeModal(true);
     return;
   }
   $('loginView').classList.add('hidden');
@@ -444,12 +692,24 @@ function render() {
   const roleTag = $('whoRole');
   roleTag.textContent = ME.role === 'admin' ? '管理员' : '普通用户';
   roleTag.className = 'tag ' + (ME.role === 'admin' ? 'admin' : 'user');
-  if (ME.role === 'admin') {
-    $('adminPanel').classList.remove('hidden');
+  if (ME.must_change) {
+    // 首次登录（或密码被管理员重置）：先改密，服务端同样拒绝其它后台接口
+    $('adminTabs').classList.add('hidden');
+    $('alertBanner').classList.add('hidden');
+    PANES.forEach((id) => $(id).classList.add('hidden'));
     $('userPanel').classList.add('hidden');
-    loadUsers();
+    openForceChange();
+    return;
+  }
+  if (ME.role === 'admin') {
+    $('userPanel').classList.add('hidden');
+    $('adminTabs').classList.remove('hidden');
+    showTab(_activeTab);
+    refreshAlerts();
   } else {
-    $('adminPanel').classList.add('hidden');
+    $('adminTabs').classList.add('hidden');
+    $('alertBanner').classList.add('hidden');
+    PANES.forEach((id) => $(id).classList.add('hidden'));
     $('userPanel').classList.remove('hidden');
     const p = ME.perms || {};
     $('myPerms').innerHTML =
@@ -477,6 +737,8 @@ async function doLogin() {
 async function doLogout() {
   try { await post('/api/admin/logout', {}); } catch (e) { /* 忽略 */ }
   ME = null;
+  _forceOpen = false;
+  _modalMandatory = false;
   $('userRows').innerHTML = '';
   $('p').value = '';
   render();
@@ -502,6 +764,7 @@ async function loadUsers() {
            '<span class="chip ' + (perms.rebuild ? 'yes' : 'no') + '">' + (perms.rebuild ? '✓' : '✗') + ' 重刷</span>');
       const tr = document.createElement('tr');
       tr.innerHTML =
+        '<td class="chkcol">' + (u.role === 'admin' ? '' : '<input type="checkbox" class="rowchk" value="' + u.id + '" aria-label="选择 ' + esc(u.username) + '">') + '</td>' +
         '<td class="name">' + esc(u.username) + '</td>' +
         '<td><span class="tag ' + (u.role === 'admin' ? 'admin' : 'user') + '">' + ROLE_LABEL[u.role] + '</span></td>' +
         '<td><span class="tag ' + (u.state === 'active' ? 'on' : 'off') + '">' +
@@ -524,6 +787,9 @@ async function loadUsers() {
     }
     $('userEmpty').textContent = kw ? ('没有匹配「' + kw + '」的账号') : '还没有其他用户，用下面的表单新建一个。';
     $('userEmpty').classList.toggle('hidden', users.length > 0);
+    const all = $('chkAll'); if (all) all.checked = false;
+    updateSelCount();
+    loadSessions();
   } catch (e) { tip('加载用户失败：' + e.message, true); }
 }
 function addBtn(box, text, fn, cls) {
@@ -564,18 +830,27 @@ function editPerms(u) {
   });
 }
 
+// 与后端 auth.validate_password 一致：≥8 位且同时含字母与数字
+function pwProblem(pw) {
+  if (!pw || pw.length < 8) return '密码至少 8 位';
+  if (!/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) return '密码需同时包含字母和数字';
+  return '';
+}
+
 /* 重置密码：模态框 + 显示/隐藏 */
 function resetPwd(u) {
   const body =
-    '<div class="field"><label>新密码（至少 6 位）</label>' +
+    '<div class="field"><label>新密码（至少 8 位，含字母和数字；对方首次登录需再改）</label>' +
     '<div class="pw-wrap"><input id="pmPwd" type="password" autocomplete="new-password" placeholder="输入新密码">' +
     '<button type="button" class="pw-eye" id="pmEye" tabindex="-1">显示</button></div></div>';
   openModal('重置密码', '给「' + u.username + '」设置新密码', body, '保存', async () => {
     const np = $('pmPwd').value;
-    if ((np || '').length < 6) throw new Error('密码至少 6 位');
+    const prob = pwProblem(np);
+    if (prob) throw new Error(prob);
     await postOk('/api/admin/users/update', { id: u.id, password: np });
     closeModal();
-    tip('「' + u.username + '」的密码已重置', false, true);
+    tip('「' + u.username + '」的密码已重置，旧会话已全部失效，对方下次登录须改密', false, true);
+    loadUsers();
   });
   const eye = $('pmEye');
   if (eye) eye.addEventListener('click', () => {
@@ -609,7 +884,8 @@ async function createUser() {
   const name = $('nu').value.trim();
   const pwd = $('np').value;
   if (name.length < 2) { tip('账号至少 2 个字符', true); $('nu').focus(); return; }
-  if (pwd.length < 6) { tip('密码至少 6 位', true); $('np').focus(); return; }
+  const prob = pwProblem(pwd);
+  if (prob) { tip(prob, true); $('np').focus(); return; }
   $('btnCreate').disabled = true;
   try {
     await postOk('/api/admin/users', {
@@ -622,6 +898,73 @@ async function createUser() {
   } catch (e) { tip('创建失败：' + ((e.data && e.data.error) || e.message), true); }
   $('btnCreate').disabled = false;
 }
+
+/* ---------- 在线会话（谁在线 / 从哪来 / 一键踢下线） ---------- */
+function fmtTs(sec) {
+  if (!sec) return '—';
+  const d = new Date(Number(sec) * 1000);
+  if (isNaN(d.getTime())) return '—';
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+async function loadSessions() {
+  try {
+    const r = await jget('/api/admin/sessions');
+    const tb = $('sessionRows');
+    if (!tb) return;
+    tb.innerHTML = '';
+    for (const s of (r.sessions || [])) {
+      const cur = s.token_hash === r.current;
+      const tr = document.createElement('tr');
+      tr.innerHTML = '<td class="name">' + esc(s.username) + (cur ? ' <span class="tag on">当前</span>' : '') + '</td>' +
+        '<td><span class="tag ' + (s.role === 'admin' ? 'admin' : 'user') + '">' + (ROLE_LABEL[s.role] || esc(s.role || '')) + '</span></td>' +
+        '<td class="small">' + esc(s.ip || '—') + '</td>' +
+        '<td class="small dim" title="' + esc(s.ua || '') + '">' + fmtTs(s.created_at) + '</td>' +
+        '<td class="small dim">' + fmtTs(s.last_seen) + '</td>' +
+        '<td class="small dim">' + fmtTs(s.expires) + '</td>' +
+        '<td><button class="sm ghost">' + (cur ? '退出该会话' : '踢下线') + '</button></td>';
+      tb.appendChild(tr);
+      tr.querySelector('button').addEventListener('click', async () => {
+        const ok = await askConfirm('结束会话', cur ? '这是你当前的会话，结束后需要重新登录。确定退出？'
+          : '确定把「' + s.username + '」的这个会话踢下线？', '确定', cur);
+        if (!ok) return;
+        try {
+          await postOk('/api/admin/sessions/revoke', { id: s.token_hash });
+          tip('会话已结束', false, true);
+          if (cur) { ME = null; render(); } else loadSessions();
+        } catch (e) { tip('操作失败：' + e.message, true); }
+      });
+    }
+    $('sessionEmpty').classList.toggle('hidden', (r.sessions || []).length > 0);
+  } catch (e) { tip('加载在线会话失败：' + e.message, true); }
+}
+if ($('btnReloadSessions')) $('btnReloadSessions').addEventListener('click', loadSessions);
+
+/* ---------- 查课页访问记录（按 IP 记录） ---------- */
+const VISIT_KIND = { page: '打开查课页', lookup: '学号查询', refresh: '手动回源刷新', ban: '封禁 10 分钟（高强度访问）', manual_ban: '手动封禁 IP', manual_unban: '手动解禁 IP' };
+async function loadVisits() {
+  try {
+    const ipf = ($('visitIp').value || '').trim();
+    const r = await jget('/api/admin/visits?limit=300' + (ipf ? '&ip=' + encodeURIComponent(ipf) : ''));
+    const tb = $('visitRows');
+    tb.innerHTML = '';
+    for (const v of (r.visits || [])) {
+      const tr = document.createElement('tr');
+      const ua = String(v.ua || '');
+      tr.innerHTML = '<td class="dim" style="white-space:nowrap">' + esc(v.created_at || '') + '</td>' +
+        '<td class="name">' + esc(v.ip || '—') + '</td>' +
+        '<td>' + esc(VISIT_KIND[v.kind] || v.kind || '') + '</td>' +
+        '<td class="small">' + esc(v.query_key || '—') + '</td>' +
+        '<td class="small">' + esc(String(v.status || '')) + '</td>' +
+        '<td class="small dim" title="' + esc(ua) + '" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(ua || '—') + '</td>';
+      tb.appendChild(tr);
+    }
+    $('visitEmpty').classList.toggle('hidden', (r.visits || []).length > 0);
+    $('visitDistinct').textContent = ' 累计独立 IP：' + (r.distinct_ips || 0) + ' 个。';
+  } catch (e) { tip('加载访问记录失败：' + e.message, true); }
+}
+if ($('btnReloadVisits')) $('btnReloadVisits').addEventListener('click', loadVisits);
+if ($('visitIp')) $('visitIp').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadVisits(); });
 
 /* ------------------------------------------------------------ 登录页交互 */
 $('btnLogin').addEventListener('click', doLogin);
@@ -642,19 +985,519 @@ $('nu').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('np').focu
 /* ------------------------------------------------------------ 服务设置：端口仅管理员可见 */
 async function applyPort() {
   const p = parseInt($('port').value, 10);
-  if (!(p >= 1024 && p <= 65535)) { tip('端口需在 1024–65535 之间', true); return; }
-  const ok = await askConfirm('修改监听端口', '把服务端口改为 ' + p + '？改完当前地址会失效，需要用新端口访问。', '应用', false);
+  const ap = parseInt(($('adminPort') || {}).value, 10);
+  if (!(p >= 1024 && p <= 65535)) { tip('查课端口需在 1024–65535 之间', true); return; }
+  if (!(ap >= 1024 && ap <= 65535)) { tip('后台端口需在 1024–65535 之间', true); return; }
+  if (p === ap) { tip('查课端口与后台端口不能相同', true); return; }
+  const ok = await askConfirm('修改端口', '查课端口改为 ' + p + '，后台端口改为 ' + ap + '？改完当前后台地址会失效，查课页请用新端口访问。', '应用', false);
   if (!ok) return;
   try {
-    const r = await postOk('/api/admin/port', { port: p });
+    const r = await postOk('/api/admin/port', { port: p, admin_port: ap });
     if (!r.ok) { tip('改端口失败：' + (r.error || '未知'), true); return; }
-    tip('端口已改为 ' + p + '，稍候请访问 http://' + location.hostname + ':' + p + '/', false, true);
+    tip('已保存：查课端口 ' + p + '，后台端口 ' + ap + '。请稍候用 http://' + location.hostname + ':' + ap + '/admin 访问后台', false, true);
   } catch (e) {
     tip('改端口失败：' + e.message, true);
   }
 }
 $('btnPort').addEventListener('click', applyPort);
-$('port').value = location.port || '8600';
+if ($('port') && !$('port').value) $('port').value = '8600';
+if ($('adminPort') && !$('adminPort').value) $('adminPort').value = '8601';
+
+/* ============================================================ 控制台（概览 / 账号与课程 / 运行状态 / 日志与审计 / 服务） */
+const PANES = ['overviewPanel', 'accountsPanel', 'runningPanel', 'adminPanel', 'logsPanel', 'visitsPanel', 'servicePanel'];
+let _activeTab = 'overview';
+const TAB_LOADERS = { overview: loadOverview, accounts: loadAccounts, running: loadConsoleRunning, users: loadUsers, logs: loadLogs, visits: loadVisits, service: loadOverview };
+let _forceOpen = false;
+
+function showTab(name) {
+  if (!TAB_LOADERS[name]) name = 'overview';
+  _activeTab = name;
+  document.querySelectorAll('#adminTabs .tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+  PANES.forEach((id) => $(id).classList.toggle('hidden', id !== name + 'Panel'));
+  $('userPanel').classList.add('hidden');
+  try { TAB_LOADERS[name](); } catch (e) { tip('加载失败：' + e.message, true); }
+}
+document.querySelectorAll('#adminTabs .tab').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+
+/* ---------- 强制首次改密（不可关闭） ---------- */
+function openForceChange() {
+  if (_forceOpen) return;
+  _forceOpen = true;
+  openModal('修改初始密码', '首次登录或密码被管理员重置后，必须先设置自己的新密码：至少 8 位，同时包含字母和数字。',
+    '<div class="field"><label for="fcOld">当前密码</label><input id="fcOld" type="password" autocomplete="current-password"></div>' +
+    '<div class="field"><label for="fcNew">新密码</label><input id="fcNew" type="password" autocomplete="new-password" placeholder="至少 8 位，含字母和数字"></div>' +
+    '<div class="field"><label for="fcNew2">确认新密码</label><input id="fcNew2" type="password" autocomplete="new-password"></div>',
+    '修改并进入', async () => {
+      const oldp = $('fcOld').value, np = $('fcNew').value, np2 = $('fcNew2').value;
+      if (!oldp) throw new Error('请输入当前密码');
+      const prob = pwProblem(np);
+      if (prob) throw new Error(prob);
+      if (np !== np2) throw new Error('两次输入的新密码不一致');
+      if (np === oldp) throw new Error('新密码不能与原密码相同');
+      const r = await postOk('/api/admin/password', { old_password: oldp, new_password: np });
+      if (r && r.ok) {
+        _modalMandatory = false; _forceOpen = false;
+        ME.must_change = false;
+        closeModal(true);
+        tip('密码已修改，其它设备的旧会话已下线', false, true);
+        render();
+      } else {
+        throw new Error((r && r.error) || '修改失败');
+      }
+    });
+  _modalMandatory = true;
+  $('mCancel').classList.add('hidden');   // 强制改密期间不提供取消
+}
+
+/* ---------- 概览：题库统计 / 服务信息 / 失败告警 ---------- */
+function fmtDuration(sec) {
+  sec = Math.max(0, Math.round(Number(sec) || 0));
+  const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  if (d) return d + ' 天 ' + h + ' 小时';
+  if (h) return h + ' 小时 ' + m + ' 分';
+  if (m) return m + ' 分 ' + s + ' 秒';
+  return s + ' 秒';
+}
+function kv(k, v, cls) { return '<div class="kv"><span class="k">' + k + '</span><span class="v ' + (cls || '') + '">' + v + '</span></div>'; }
+function flag(on, yes, no) { return '<span class="' + (on ? 'ok-dot' : 'warn-dot') + '">' + (on ? yes : no) + '</span>'; }
+
+async function loadOverview() {
+  try {
+    const [ov, bank] = await Promise.all([jget('/api/admin/overview'), jget('/api/admin/bank-stats')]);
+    const rate = bank.local_hit_rate_today;
+    $('bankStats').innerHTML =
+      '<div class="stat-card"><div class="num">' + Number(bank.bank_count || 0).toLocaleString() + '</div><div class="lbl">题库存量</div><div class="sub">本地题库可命中的题目总数</div></div>' +
+      '<div class="stat-card"><div class="num">' + (rate == null ? '—' : rate + '%') + '</div><div class="lbl">今日本地命中率</div><div class="sub">本地命中 ' + bank.local_hits_today + ' / 今日全部命中 ' + bank.hits_today + '</div></div>' +
+      '<div class="stat-card"><div class="num">' + Number(bank.wrongbook_count || 0).toLocaleString() + '</div><div class="lbl">错题数</div><div class="sub">错题本累计记录</div></div>';
+    const scopeTxt = ov.loopback_only ? '（仅本机）' : '（局域网）';
+    const listen = esc(ov.host) + ':' + ov.port + scopeTxt;
+    const adminListen = esc(ov.host) + ':' + (ov.admin_port || ov.port) + scopeTxt + (ov.split_ports ? ' · 独立后台端口' : ' · 与查课同端口');
+    $('overviewGrid').innerHTML =
+      kv('版本', 'v' + esc(ov.version)) +
+      kv('总学习进度（全部课程）', '<b>' + Number(ov.study_percent || 0).toFixed(0) + '%</b> · ' + (ov.study_done || 0) + ' / ' + (ov.study_total || 0) + ' 任务点 · ' + (ov.study_courses || 0) + ' 门课程') +
+      kv('查课端口（无需口令）', listen) +
+      kv('后台端口（账号登录）', adminListen) +
+      kv('访问口令', flag(ov.token_enabled, '已开启', '未开启（仅本机监听时允许）')) +
+      kv('运行时长', fmtDuration(ov.uptime_seconds)) +
+      kv('网页后台 /admin', flag(ov.admin_enabled, '已启用', '已关闭')) +
+      kv('已同步账号', ov.accounts + ' 个') +
+      kv('课程总数', ov.courses + ' 门') +
+      kv('后台用户', ov.users + ' 个') +
+      kv('在线会话', ov.sessions + ' 个') +
+      kv('正在重刷', ov.running + ' 门') +
+      kv('查课访客 IP（去重）', (ov.visitor_ips || 0) + ' 个 · 今日 ' + (ov.visits_today || 0) + ' 条访问记录' + ((ov.banned_ips || 0) > 0 ? ' · 当前封禁 ' + ov.banned_ips + ' 个 IP' : '')) +
+      kv('服务器时间', esc(ov.server_time));
+    const bks = ov.backups || [];
+    $('overviewBackups').innerHTML = bks.length
+      ? bks.map((b) => '<div class="kv"><span class="k">' + esc(b.name) + '</span><span class="v"><span class="muted small">' + (b.size / 1024).toFixed(1) + ' KB · ' + esc(b.mtime) + '</span> <a class="ghost-link" style="padding:2px 8px" href="' + esc(withToken('/api/admin/backup/download?name=' + encodeURIComponent(b.name))) + '">下载</a></span></div>').join('')
+      : '<span class="muted small">还没有备份。到「服务设置」里点「立即备份数据库」。</span>';
+    renderServiceInfo(ov);
+  } catch (e) { tip('加载概览失败：' + e.message, true); }
+}
+function renderServiceInfo(ov) {
+  const grid = $('serviceInfoGrid');
+  if (grid) {
+    grid.innerHTML =
+      kv('版本', 'v' + esc(ov.version)) +
+      kv('查课端口（学员端，无需口令，记录 IP）', esc(ov.host) + ' : ' + ov.port + (ov.loopback_only ? '（仅本机）' : '（局域网可访问）')) +
+      kv('后台端口（只提供 /admin，账号登录）', esc(ov.host) + ' : ' + (ov.admin_port || ov.port) + (ov.split_ports ? '（独立端口）' : '（与查课同端口）')) +
+      kv('后台访问口令', flag(ov.token_enabled, '已开启（仅保护后台端口）', '未设置')) +
+      kv('运行时长', fmtDuration(ov.uptime_seconds)) +
+      kv('网页后台', flag(ov.admin_enabled, '已启用', '已关闭')) +
+      kv('后台访问口令门槛', flag(ov.admin_require_token, '口令开启时要求', '不要求（仅账号登录）')) +
+      kv('后台仅本机访问', flag(ov.admin_local_only, '是', '否（内网可登录后台）')) +
+      kv('服务器时间', esc(ov.server_time));
+  }
+  const a = $('setLocalOnly'), b = $('setRequireToken');
+  if (a) a.checked = !!ov.admin_local_only;
+  if (b) b.checked = !!ov.admin_require_token;
+  const ap = $('adminPort'), pt = $('port');
+  if (ap && ov.admin_port) ap.value = ov.admin_port;
+  if (pt && ov.port) pt.value = ov.port;      // 后台页运行在后台端口上，查课端口要以概览数据为准
+}
+async function refreshAlerts() {
+  try {
+    const r = await jget('/api/admin/alerts');
+    const list = r.accounts || [];
+    const el = $('alertBanner');
+    if (!list.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+    el.innerHTML = '<b>⚠ 失败任务告警</b><span>' + list.map((x) => esc(x.account_name) + ' 近 ' + r.window_minutes + ' 分钟失败 <b>' + x.failed_count + '</b> 个任务').join('；') + '（阈值 ' + r.threshold + ' 个）。建议到「运行监控 / 历史日志」排查。</span>';
+    el.classList.remove('hidden');
+  } catch (e) { /* 告警是锦上添花，静默失败 */ }
+}
+setInterval(() => { if (ME && ME.role === 'admin' && !ME.must_change) refreshAlerts(); }, 30000);
+
+/* ---------- 账号与课程 ---------- */
+const ACCOUNT_STATE = { ok: '正常', need_login: '需重登', expired: '已过期', disabled: '已停用' };
+let _selectedAccount = null;
+async function loadAccounts() {
+  const isAdmin = !!(ME && ME.role === 'admin');
+  const addBtn = $('btnAddAccount');
+  if (addBtn) addBtn.classList.toggle('hidden', !isAdmin);
+  try {
+    const accts = await jget('/api/admin/accounts');
+    const tb = $('accountRows');
+    tb.innerHTML = '';
+    for (const a of accts) {
+      const st = a.state || '';
+      const ok = st === 'ok';
+      const tr = document.createElement('tr');
+      tr.className = 'clickable' + (_selectedAccount && _selectedAccount.id === a.id ? ' active-row' : '');
+      tr.dataset.id = a.id;
+      const ops = isAdmin
+        ? '<td><div class="inline-actions"><button class="sm ghost a-sync" type="button" title="只重新拉取该账号的课程清单（快）；课程的真实进度请在下方课程进度表点「同步」">同步列表</button><button class="sm ghost a-del" type="button">删除</button></div></td>'
+        : '<td class="dim small">—</td>';
+      tr.innerHTML =
+        '<td class="name">' + esc(a.name || '（未命名）') + '</td>' +
+        '<td>' + esc(a.uname || a.uid || '—') + '</td>' +
+        '<td><span class="tag ' + (ok ? 'on' : 'off') + '">' + esc(ACCOUNT_STATE[st] || st || '未知') + '</span></td>' +
+        '<td>' + esc(a.login || '—') + '</td>' +
+        '<td class="dim small">' + esc(a.last_login_at || '—') + '</td>' +
+        '<td class="dim small">' + esc(a.valid_until || '—') + '</td>' + ops;
+      tr.addEventListener('click', () => selectAccount(a));
+      const sb = tr.querySelector('.a-sync');
+      if (sb) sb.addEventListener('click', (e) => { e.stopPropagation(); syncAccount(a, sb); });
+      const delBtn = tr.querySelector('.a-del');
+      if (delBtn) delBtn.addEventListener('click', (e) => { e.stopPropagation(); deleteAccount(a); });
+      tb.appendChild(tr);
+    }
+    $('accountEmpty').classList.toggle('hidden', accts.length > 0);
+    if (_selectedAccount) {
+      const fresh = accts.find((x) => x.id === _selectedAccount.id);
+      if (fresh) { _selectedAccount = fresh; loadAccountCourses(fresh); }
+      else { _selectedAccount = null; $('coursePanel').style.display = 'none'; }
+    }
+  } catch (e) { tip('加载账号失败：' + e.message, true); }
+}
+/* ---------- 学习通账号管理：添加账号（账号密码登录 + 自动同步）/ 同步 / 删除 ---------- */
+async function waitAccountJob(jobId, timeoutMs) {
+  const t0 = Date.now();
+  while (true) {
+    let r;
+    try { r = await jget('/api/admin/accounts/job?id=' + encodeURIComponent(jobId)); }
+    catch (e) { return { state: 'error', message: e.message || '查询任务失败' }; }
+    if (!r || r.state !== 'running') return r || { state: 'error', message: '任务状态未知' };
+    if (Date.now() - t0 > timeoutMs) return { state: 'error', message: '等待超时，任务可能仍在后台运行，请稍后点「刷新」查看' };
+    await new Promise((res) => setTimeout(res, 800));
+  }
+}
+async function syncAccount(a, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = '同步中…'; }
+  try {
+    const r = await post('/api/admin/accounts/sync', { account_id: a.id });
+    if (!r || r.ok === false) throw new Error((r && (r.message || r.error)) || '同步启动失败');
+    tip('正在后台同步「' + (a.name || a.uname || ('#' + a.id)) + '」的课程列表…');
+    const job = await waitAccountJob(r.job, 180000);
+    if (job.state === 'done') { tip(job.message || '同步完成', false, true); loadAccounts(); }
+    else { tip('同步失败：' + (job.message || '未知错误'), true); loadAccounts(); }
+  } catch (e) {
+    tip('同步失败：' + e.message, true);
+    if (btn) { btn.disabled = false; btn.textContent = '同步'; }
+  }
+}
+async function deleteAccount(a) {
+  const name = a.name || a.uname || a.uid || ('#' + a.id);
+  const ok = await askConfirm('删除学习通账号', '确定删除学习通账号「' + name + '」？将同时删除该账号的本地会话、课程进度、任务数据与浏览器配置，且不可恢复。', '删除', true);
+  if (!ok) return;
+  try {
+    const r = await post('/api/admin/accounts/delete', { account_id: a.id });
+    if (!r || r.ok === false) throw new Error((r && (r.message || r.error)) || '删除失败');
+    tip('账号「' + name + '」已删除', false, true);
+    if (_selectedAccount && _selectedAccount.id === a.id) { _selectedAccount = null; $('coursePanel').style.display = 'none'; }
+    loadAccounts();
+  } catch (e) { tip('删除失败：' + e.message, true); }
+}
+function openAddAccount() {
+  openModal('添加账号',
+    '用学习通「手机号 / 账号 + 密码」登录，成功后自动入库并同步课程列表（只拉课程清单，快）。需要图形验证码或滑块验证的账号，请到桌面端「账号管理 → 添加账号 → 内置浏览器」扫码登录。',
+    '<div class="field"><label for="naPhone">手机号 / 账号</label><input id="naPhone" autocomplete="off" placeholder="学习通登录手机号或账号"></div>' +
+    '<div class="field"><label for="naPwd">学习通密码</label><input id="naPwd" type="password" autocomplete="new-password" placeholder="学习通登录密码"></div>' +
+    '<div class="field"><label for="naRemark">备注（可选）</label><input id="naRemark" maxlength="40" autocomplete="off" placeholder="如：2025级 张三（不填则用姓名/手机号）"></div>',
+    '添加并同步', async () => {
+      const phone = $('naPhone').value.trim();
+      const pwd = $('naPwd').value;
+      const remark = $('naRemark').value.trim();
+      if (!phone) throw new Error('请输入学习通手机号或账号');
+      if (!pwd) throw new Error('请输入学习通密码');
+      const r = await post('/api/admin/accounts/add', { phone: phone, password: pwd, remark: remark });
+      if (!r || r.ok === false) throw new Error((r && (r.message || r.error)) || '添加账号失败');
+      closeModal();
+      tip('正在登录学习通并同步课程列表，请稍候…');
+      const job = await waitAccountJob(r.job, 240000);
+      if (job.state === 'done') { tip(job.message || '账号已添加', job.severity === 'warn', job.severity !== 'warn'); }
+      else { tip('添加失败：' + (job.message || '未知错误'), true); }
+      loadAccounts();
+    });
+}
+if ($('btnAddAccount')) $('btnAddAccount').addEventListener('click', openAddAccount);
+
+function selectAccount(a) {
+  _selectedAccount = a;
+  document.querySelectorAll('#accountRows tr').forEach((tr) => tr.classList.toggle('active-row', Number(tr.dataset.id) === a.id));
+  loadAccountCourses(a);
+}
+async function loadAccountCourses(a) {
+  _selectedAccount = a;
+  $('coursePanel').style.display = '';
+  $('coursePanelTitle').textContent = '课程进度 — ' + (a.name || a.uname || ('#' + a.id));
+  const syncAllBtn = $('btnSyncAllCourses');
+  if (syncAllBtn) syncAllBtn.classList.toggle('hidden', !(ME && ME.role === 'admin'));
+  try {
+    const [courses, running] = await Promise.all([jget('/api/admin/courses?account_id=' + a.id), jget('/api/admin/running')]);
+    const runningRefs = new Set((running || []).map((r) => r.course_ref));
+    const isAdmin = !!(ME && ME.role === 'admin');
+    const tb = $('courseRows');
+    tb.innerHTML = '';
+    for (const c of courses || []) {
+      const unsynced = c.status === 'unsynced';
+      const pct = unsynced ? 0 : Math.max(0, Math.min(100, Number(c.progress) || 0));
+      const stTxt = c.status === 'brushing' ? '刷课中' : ({ finished: '已完成', running: '进行中', not_started: '未开始', unsynced: '未同步' }[c.status] || c.status || '—');
+      const cls = (c.status === 'brushing' || c.status === 'finished') ? 'on' : ((c.status === 'not_started' || c.status === 'unsynced') ? 'off' : 'user');
+      const busy = runningRefs.has(c.id);
+      const syncBtn = isAdmin
+        ? '<button class="sm sync-course" data-ref="' + c.id + '" type="button" title="从学习通同步该课程的章节、任务点与服务端进度">同步</button>'
+        : '';
+      const tr = document.createElement('tr');
+      tr.innerHTML =
+        '<td class="name">' + esc(c.name || '（未命名）') + '</td>' +
+        '<td><div class="mini-progress"><div class="mini-bar' + (!unsynced && pct >= 100 ? ' done' : '') + '"><i style="width:' + pct + '%"></i></div><span class="small">' + (unsynced ? '—' : pct + '%') + '</span></div></td>' +
+        '<td class="small">' + (Number(c.done) || 0) + ' / ' + (Number(c.total) || 0) + '</td>' +
+        '<td><span class="tag ' + cls + '">' + esc(stTxt) + '</span></td>' +
+        '<td><div class="inline-actions">' + syncBtn + '<button class="sm rebuild" data-ref="' + c.id + '"' + (busy ? ' disabled' : '') + '>' + (busy ? '刷课中…' : '重刷') + '</button></div></td>';
+      tb.appendChild(tr);
+      const sb = tr.querySelector('button.sync-course');
+      if (sb) sb.addEventListener('click', () => syncCourse(c, sb));
+      tr.querySelector('button.rebuild').addEventListener('click', (e) => adminRebuild(c, e.currentTarget));
+    }
+    $('courseEmpty').classList.toggle('hidden', (courses || []).length > 0);
+  } catch (e) { tip('加载课程失败：' + e.message, true); }
+}
+/* ---------- 课程进度同步：从学习通拉章节/任务点 + 以服务端任务点数覆盖本地进度 ---------- */
+async function syncCourse(c, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = '同步中…'; }
+  tip('正在从学习通同步「' + (c.name || '') + '」的章节、任务点与服务端进度，请稍候…');
+  try {
+    const r = await post('/api/admin/courses/sync', { course_ref: c.id });
+    if (!r || r.ok === false) throw new Error((r && (r.message || r.error)) || '同步启动失败');
+    const job = await waitAccountJob(r.job, 600000);
+    if (job.state === 'done') tip(job.message || '同步完成', job.severity === 'warn', job.severity !== 'warn');
+    else tip('同步失败：' + (job.message || '未知错误'), true);
+  } catch (e) {
+    tip('同步失败：' + e.message, true);
+    if (btn) { btn.disabled = false; btn.textContent = '同步'; }
+  }
+  loadAccounts();
+}
+async function syncAllCourses(btn) {
+  if (!_selectedAccount) { tip('请先选择一个学习通账号', true); return; }
+  const a = _selectedAccount;
+  if (btn) { btn.disabled = true; btn.textContent = '同步中…'; }
+  tip('正在从学习通同步「' + (a.name || a.uname || ('#' + a.id)) + '」全部课程的章节、任务点与服务端进度，课程多时需要较长时间…');
+  try {
+    const r = await post('/api/admin/courses/sync-all', { account_id: a.id });
+    if (!r || r.ok === false) throw new Error((r && (r.message || r.error)) || '同步启动失败');
+    const t0 = Date.now();
+    let job = null;
+    while (true) {
+      job = await jget('/api/admin/accounts/job?id=' + encodeURIComponent(r.job));
+      if (!job || job.state !== 'running') break;
+      if (job.total) {
+        btn.textContent = '同步中 ' + (job.current || 0) + '/' + job.total;
+        btn.title = job.current_name ? ('正在同步：' + job.current_name) : '正在同步课程进度';
+      }
+      if (Date.now() - t0 > 3600000) { job = { state: 'error', message: '等待超时，任务可能仍在后台运行，请稍后点「刷新课程」查看进度' }; break; }
+      await new Promise((res) => setTimeout(res, 900));
+    }
+    if (job && job.state === 'done') tip(job.message || '全部同步完成', job.severity === 'warn', job.severity !== 'warn');
+    else tip('同步失败：' + ((job && job.message) || '未知错误'), true);
+  } catch (e) {
+    tip('同步失败：' + e.message, true);
+  }
+  if (btn) { btn.disabled = false; btn.textContent = '同步全部进度'; btn.title = '依次同步该账号全部课程的章节、任务点与学习通服务端进度（课程多时需要较长时间）'; }
+  loadAccounts();
+}
+async function adminRebuild(c, btn) {
+  const ok = await askConfirm('开始重刷', '确定重刷「' + (c.name || '') + '」？会真实请求学习通并重新跑任务点，期间进度会自动更新。', '开始重刷', false);
+  if (!ok) return;
+  btn.disabled = true; btn.textContent = '启动中…';
+  try {
+    const r = await postOk('/api/rebuild?course_ref=' + encodeURIComponent(c.id), {});
+    if (!r || r.ok === false) throw new Error((r && r.error) || '启动失败');
+    tip('重刷已启动，可在「运行状态」查看', false, true);
+    loadAccountCourses(_selectedAccount);
+    refreshAlerts();
+  } catch (e) {
+    tip('重刷失败：' + e.message, true);
+    btn.disabled = false; btn.textContent = '重刷';
+  }
+}
+$('btnReloadAccounts').addEventListener('click', loadAccounts);
+$('btnReloadCourses').addEventListener('click', () => { if (_selectedAccount) loadAccountCourses(_selectedAccount); });
+if ($('btnSyncAllCourses')) $('btnSyncAllCourses').addEventListener('click', (e) => syncAllCourses(e.currentTarget));
+
+/* ---------- 运行状态 ---------- */
+async function loadConsoleRunning() {
+  try {
+    const list = await jget('/api/admin/running');
+    const tb = $('runningRows');
+    tb.innerHTML = '';
+    for (const r of list || []) {
+      const tr = document.createElement('tr');
+      const srcTxt = r.source === 'desktop' ? '桌面端调度器' : '网页端重刷';
+      const stateTxt = r.state === 'paused' ? '（已暂停）' : '';
+      const prog = (r.source === 'desktop') ? ((Number(r.total) || 0) > 0 ? (Number(r.done) || 0) + ' / ' + r.total + ' 任务点' : '已处理 ' + (Number(r.done) || 0) + ' 个') : '—';
+      tr.innerHTML = '<td>' + esc(r.account_name || ('账号#' + r.account_id)) + '</td><td>' + esc(r.course_name || ('课程#' + r.course_ref)) + '</td>' +
+        '<td><span class="tag ' + (r.source === 'desktop' ? 'user' : 'admin') + '">' + srcTxt + '</span> <span class="small muted">' + stateTxt + '</span></td>' +
+        '<td class="small">' + prog + '</td>' +
+        '<td class="small">' + fmtDuration(r.elapsed) + '</td>';
+      tb.appendChild(tr);
+    }
+    $('runningEmpty').classList.toggle('hidden', (list || []).length > 0);
+  } catch (e) { tip('加载运行状态失败：' + e.message, true); }
+}
+$('btnReloadRunning').addEventListener('click', loadConsoleRunning);
+setInterval(() => { if (ME && ME.role === 'admin' && !ME.must_change && _activeTab === 'running') loadConsoleRunning(); }, 10000);
+
+/* ---------- 日志与操作审计 ---------- */
+let _logs = [];
+async function loadLogs() {
+  try {
+    const params = new URLSearchParams();
+    const mod = $('logAuditOnly').checked ? 'web.audit' : $('logModule').value;
+    if (mod) params.set('module', mod);
+    const accSel = $('logAccount');
+    if (accSel && accSel.value) params.set('account_id', accSel.value);
+    if ($('logLevel').value) params.set('level', $('logLevel').value);
+    const q = $('logQuery').value.trim();
+    if (q) params.set('q', q);
+    params.set('limit', '300');
+    const r = await jget('/api/admin/logs?' + params.toString());
+    _logs = r.logs || [];
+    const sel = $('logModule');
+    const known = new Set([...sel.options].map((o) => o.value));
+    for (const m of (r.modules || [])) {
+      if (!known.has(m)) { const o = document.createElement('option'); o.value = m; o.textContent = m; sel.appendChild(o); known.add(m); }
+    }
+    if (!known.has('web.audit')) { const o = document.createElement('option'); o.value = 'web.audit'; o.textContent = 'web.audit'; sel.appendChild(o); }
+    $('logModule').disabled = $('logAuditOnly').checked;
+    if (accSel && Array.isArray(r.accounts)) {
+      const curAcc = accSel.value;
+      const knownAcc = new Set([...accSel.options].map((o) => o.value));
+      for (const a of r.accounts) {
+        const v = String(a.id);
+        if (!knownAcc.has(v)) { const o = document.createElement('option'); o.value = v; o.textContent = a.name || ('账号#' + a.id); accSel.appendChild(o); knownAcc.add(v); }
+      }
+      if (curAcc && knownAcc.has(curAcc)) accSel.value = curAcc;
+    }
+    const tb = $('logRows');
+    tb.innerHTML = '';
+    for (const row of _logs) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = '<td class="dim" style="white-space:nowrap">' + esc(row.created_at || '') + '</td>' +
+        '<td><span class="lvl ' + esc(row.level || 'INFO') + '">' + esc(row.level || '') + '</span></td>' +
+        '<td class="small">' + esc(row.account_name || '—') + '</td>' +
+        '<td class="small">' + esc(row.module || '') + '</td>' +
+        '<td class="msg">' + esc(row.message || '') + '</td>';
+      tb.appendChild(tr);
+    }
+    $('logEmpty').classList.toggle('hidden', _logs.length > 0);
+  } catch (e) { tip('加载日志失败：' + e.message, true); }
+}
+function csvCell(v) { const s = String(v == null ? '' : v); return '"' + s.replace(/"/g, '""') + '"'; }
+function exportLogsCsv() {
+  if (!_logs.length) { tip('当前没有可导出的日志', true); return; }
+  const lines = ['时间,级别,账号,模块,内容'];
+  for (const r of _logs) lines.push([r.created_at, r.level, r.account_name || '', r.module, r.message].map(csvCell).join(','));
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const d = new Date(); const p = (n) => String(n).padStart(2, '0');
+  const name = 'cxstudy-logs-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + '.csv';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  tip('已导出 ' + _logs.length + ' 条日志：' + name, false, true);
+}
+$('btnReloadLogs').addEventListener('click', loadLogs);
+$('btnExportLogs').addEventListener('click', exportLogsCsv);
+$('logAuditOnly').addEventListener('change', loadLogs);
+$('logModule').addEventListener('change', loadLogs);
+$('logLevel').addEventListener('change', loadLogs);
+if ($('logAccount')) $('logAccount').addEventListener('change', loadLogs);
+$('logQuery').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadLogs(); });
+
+/* ---------- 服务设置：访问控制开关 + 数据库备份 ---------- */
+async function adminSetSetting(key, value, el) {
+  try {
+    const r = await postOk('/api/admin/settings', { key, value: !!value });
+    if (!r || r.ok === false) throw new Error((r && r.error) || '保存失败');
+    tip('设置已保存', false, true);
+  } catch (e) {
+    if (el) el.checked = !value;
+    tip('保存失败：' + e.message, true);
+  }
+  loadOverview();
+}
+$('setLocalOnly').addEventListener('change', (e) => adminSetSetting('admin_local_only', e.target.checked, e.target));
+$('setRequireToken').addEventListener('change', (e) => adminSetSetting('admin_require_token', e.target.checked, e.target));
+
+async function adminBackup() {
+  const btn = $('btnBackupNow');
+  btn.disabled = true; const old = btn.textContent; btn.textContent = '备份中…';
+  try {
+    const r = await postOk('/api/admin/backup', {});
+    if (!r || r.ok === false) throw new Error((r && r.error) || '备份失败');
+    tip('已备份：' + r.name + '（' + (r.size / 1024).toFixed(1) + ' KB）', false, true);
+    const a = document.createElement('a');
+    a.href = withToken(r.download); a.download = r.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    loadOverview();
+  } catch (e) { tip('备份失败：' + e.message, true); }
+  btn.disabled = false; btn.textContent = old;
+}
+if ($('btnBackupNow')) $('btnBackupNow').addEventListener('click', adminBackup);
+
+/* ---------- 用户管理：批量操作 ---------- */
+function selectedIds() {
+  return [...document.querySelectorAll('#userRows .rowchk:checked')].map((c) => Number(c.value)).filter(Boolean);
+}
+function updateSelCount() {
+  const ids = selectedIds();
+  if ($('selCount')) $('selCount').textContent = String(ids.length);
+  document.querySelectorAll('#userRows .rowchk').forEach((c) => { const tr = c.closest('tr'); if (tr) tr.classList.toggle('selected', c.checked); });
+}
+if ($('userRows')) $('userRows').addEventListener('change', (e) => { if (e.target.classList && e.target.classList.contains('rowchk')) updateSelCount(); });
+if ($('chkAll')) $('chkAll').addEventListener('change', (e) => {
+  document.querySelectorAll('#userRows .rowchk').forEach((c) => { c.checked = e.target.checked; });
+  updateSelCount();
+});
+async function batchAction(action) {
+  const ids = selectedIds();
+  if (!ids.length) { tip('请先勾选要操作的用户', true); return; }
+  if (action === 'delete') {
+    const ok = await askConfirm('批量删除', '确定删除选中的 ' + ids.length + ' 个用户？此操作不可撤销。', '删除', true);
+    if (!ok) return;
+  }
+  if (action === 'reset_password') {
+    openModal('批量重置密码', '将选中的 ' + ids.length + ' 个用户的密码统一重置为下面的新密码（至少 8 位，含字母和数字）；他们下次登录须改密，旧会话全部失效。',
+      '<div class="field"><label>新密码</label><input id="bpPwd" type="password" autocomplete="new-password" placeholder="至少 8 位，含字母和数字"></div>', '重置密码',
+      async () => {
+        const pw = $('bpPwd').value;
+        const prob = pwProblem(pw); if (prob) throw new Error(prob);
+        const r = await postOk('/api/admin/users/batch', { action: 'reset_password', ids: ids, password: pw });
+        closeModal(); tip('重置完成：成功 ' + r.succeeded + ' 个' + (r.failed ? ('，失败 ' + r.failed + ' 个') : ''), !!r.failed, !r.failed);
+        loadUsers();
+      });
+    return;
+  }
+  try {
+    const r = await postOk('/api/admin/users/batch', { action: action, ids: ids });
+    tip('操作完成：成功 ' + r.succeeded + ' 个' + (r.failed ? ('，失败 ' + r.failed + ' 个（' + (r.results.find((x) => !x.ok) || {}).error + '）') : ''), !!r.failed, !r.failed);
+    loadUsers();
+  } catch (e) { tip('批量操作失败：' + e.message, true); }
+}
+document.querySelectorAll('#batchBar [data-batch]').forEach((b) => b.addEventListener('click', () => batchAction(b.dataset.batch)));
+if ($('btnBatchResetPwd')) $('btnBatchResetPwd').addEventListener('click', () => batchAction('reset_password'));
+
 boot();
 </script>
 </body>

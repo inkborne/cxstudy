@@ -73,8 +73,10 @@ QPushButton#addAccount {
     border: 1px solid $accentBorder;
     border-radius: 9px;
     color: $accent;
-    font-size: 20px;
-    font-weight: 500;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 12px;
+    min-height: 20px;
 }
 QPushButton#addAccount:hover { background: $accent; border-color: $accent; color: $accentText; }
 
@@ -365,6 +367,50 @@ QScrollBar::handle:horizontal {
     background: $scroll; border-radius: 5px; min-width: 28px;
 }
 QScrollBar::handle:horizontal:hover { background: $scrollHover; }
+
+/* ------------------------------------------------ 内网查课 · 运营面板 */
+QFrame#statTile {
+    background: $surfaceAlt;
+    border: 1px solid $border;
+    border-radius: 10px;
+}
+QLabel#statTileLabel { color: $textSecondary; font-size: 12px; }
+QLabel#statTileValue { color: $text; font-size: 24px; font-weight: 700; }
+QLabel#statTileValueWarn { color: $warning; font-size: 24px; font-weight: 700; }
+QLabel#statTileHint { color: $textTertiary; font-size: 11px; }
+QLabel#svcPillOn {
+    color: $success; background: $surfaceAlt; border: 1px solid $border;
+    border-radius: 13px; padding: 5px 14px; font-weight: 600;
+}
+QLabel#svcPillOff {
+    color: $textSecondary; background: $surfaceAlt; border: 1px solid $border;
+    border-radius: 13px; padding: 5px 14px;
+}
+QFrame#endpointRow {
+    background: $surfaceAlt; border: 1px solid $border; border-radius: 10px;
+}
+QLabel#endpointTag { color: $textSecondary; font-size: 11px; font-weight: 600; }
+QLabel#endpointUrl { color: $text; font-size: 13px; font-weight: 600; }
+QLabel#endpointUrlMuted { color: $textTertiary; font-size: 13px; }
+QLabel#endpointHint { color: $textTertiary; font-size: 11px; }
+QFrame#qrFrame {
+    background: #FFFFFF; border: 1px solid $border; border-radius: 10px;
+}
+QLabel#qrCaption { color: $textTertiary; font-size: 11px; }
+QPushButton#tokenEye {
+    border: none; background: transparent; color: $textSecondary;
+    padding: 4px 6px; min-height: 14px; font-size: 11px;
+}
+QPushButton#tokenEye:hover { color: $accent; background: transparent; }
+QPushButton#rowAction {
+    color: $accent; padding: 2px 10px; min-height: 14px; font-size: 11px; border-radius: 6px;
+}
+QPushButton#rowActionDanger {
+    color: $danger; padding: 2px 10px; min-height: 14px; font-size: 11px; border-radius: 6px;
+}
+QLabel#dashHint { color: $textTertiary; font-size: 11px; }
+QLabel#emptyHint { color: $textTertiary; font-size: 12px; padding: 14px 0px; }
+QTabWidget#visitTabs::pane { border: none; background: transparent; top: 4px; }
 """
 
 _CHECK_IMG_PATH = ""

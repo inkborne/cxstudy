@@ -100,7 +100,7 @@ class WebAdminPage(QWidget):
         self.in_name.setPlaceholderText("新账号名…")
         self.in_name.setMinimumWidth(140)
         self.in_pwd = QLineEdit()
-        self.in_pwd.setPlaceholderText("密码（≥6 位）")
+        self.in_pwd.setPlaceholderText("密码（≥8 位，含字母和数字）")
         self.in_pwd.setEchoMode(QLineEdit.Password)
         self.in_pwd.setMinimumWidth(150)
         self.in_role = CenteredComboBox()
@@ -275,14 +275,14 @@ class WebAdminPage(QWidget):
 
     def _reset_pwd(self, uid: int) -> None:
         pwd, ok = QInputDialog.getText(
-            self, "重置密码", "新密码（至少 6 位）：", QLineEdit.Password)
+            self, "重置密码", "新密码（至少 8 位，含字母和数字）：", QLineEdit.Password)
         if not ok or not pwd:
             return
         res = auth.update_user(uid, password=pwd)
         if not res.get("ok"):
             QMessageBox.warning(self, "失败", res.get("error") or "未知错误")
             return
-        QMessageBox.information(self, "完成", "密码已重置")
+        QMessageBox.information(self, "完成", "密码已重置：对方旧会话已全部失效，首次登录须改密")
 
     def _toggle_state(self, uid: int, user: dict) -> None:
         new_state = "disabled" if user.get("state") == "active" else "active"

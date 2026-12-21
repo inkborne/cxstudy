@@ -21,7 +21,7 @@ def test_web_admin_page_lists_and_columns(tmp_path):
     from app.server import auth  # noqa: PLC0415
 
     auth.ensure_schema()
-    auth.create_user("ptest", "123456", role="user",
+    auth.create_user("ptest", "Abc12345", role="user",
                      perms={"view": 1, "rebuild": 0})
 
     from app.ui.pages.web_admin_page import WebAdminPage  # noqa: PLC0415

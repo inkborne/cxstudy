@@ -388,3 +388,36 @@ class Scheduler(QObject if HAS_QT else object):  # type: ignore[misc]
             self._running_accounts.clear()
         for u in leftovers:
             u.mark(UnitState.STOPPED, "程序退出时仍未结束")
+
+
+# ============================================================ 实时运行快照（供内网 Web 只读展示）
+_live_scheduler = None
+
+
+def set_live_scheduler(scheduler) -> None:
+    """主窗口创建 Scheduler 后登记；http_server 通过 live_scheduler_units() 只读查询。"""
+    global _live_scheduler
+    _live_scheduler = scheduler
+
+
+def live_scheduler_units() -> list[dict]:
+    """桌面端调度器当前正在执行的单元（running/paused）快照；没有桌面实例时返回 []。"""
+    s = _live_scheduler
+    if s is None:
+        return []
+    try:
+        now = time.time()
+        with s._lock:
+            units = list(s._running.values())
+            return [{
+                "course_ref": int(u.course_ref),
+                "account_id": int(u.account_id),
+                "state": str(u.state),
+                "elapsed": round(float(u.elapsed_seconds(now)), 1),
+                "done": int((u.stat or {}).get("done") or 0),
+                "total": int((u.stat or {}).get("total") or 0),
+                "failed": int((u.stat or {}).get("failed") or 0),
+                "skipped": int((u.stat or {}).get("skipped") or 0),
+            } for u in units]
+    except Exception:  # noqa: BLE001
+        return []

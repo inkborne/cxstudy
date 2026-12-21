@@ -127,6 +127,12 @@ class MainWindow(QMainWindow):
             config=self.config,
             page_executor_factory=mixed_executor_factory,
         )
+        try:  # 内网查课页/后台「运行状态」只读读取桌面端正在跑的单元
+            from ..scheduler.scheduler import set_live_scheduler
+
+            set_live_scheduler(self.scheduler)
+        except Exception:  # noqa: BLE001
+            pass
 
         self._build()
         self._wire()
@@ -239,10 +245,12 @@ class MainWindow(QMainWindow):
         heading.addWidget(label)
         row.addLayout(heading, 1)
 
-        self.btn_new = MotionButton("＋")
+        self.btn_new = MotionButton("添加账号")
         self.btn_new.setObjectName("addAccount")
-        self.btn_new.setFixedSize(36, 36)
-        self.btn_new.setToolTip("添加账号")
+        self.btn_new.setMinimumWidth(86)
+        self.btn_new.setFixedHeight(34)
+        self.btn_new.setCursor(Qt.PointingHandCursor)
+        self.btn_new.setToolTip("添加学习通账号（账号密码登录或内置浏览器扫码登录）")
         row.addWidget(self.btn_new, 0, Qt.AlignTop)
         layout.addLayout(row)
 
@@ -558,6 +566,13 @@ class MainWindow(QMainWindow):
             self.status_label.setText("就绪（当前账号已删除）")
         if accounts and self.current_account_id is None:
             self.account_list.setCurrentRow(0)
+        # 账号新增 / 删除 / 改名后同步运行监控的日志账号下拉与显示名称
+        monitor = getattr(self, "monitor_page", None)
+        if monitor is not None:
+            try:
+                monitor.refresh_accounts()
+            except Exception:  # noqa: BLE001
+                pass
 
     def _on_account_item(self, current: QListWidgetItem, _prev) -> None:
         if current is None:

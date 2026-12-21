@@ -68,7 +68,8 @@ def test_query_shows_all_courses_not_just_running(tmp_path):
     CourseRepo.set_counts(mid, 10, 5, "running")
     did = CourseRepo.upsert(aid, "c3", "cl3", "已完成")
     CourseRepo.set_counts(did, 10, 10, "finished")
-    CourseRepo.upsert(aid, "c4", "cl4", "未开始")
+    sid = CourseRepo.upsert(aid, "c4", "cl4", "未开始")
+    CourseRepo.set_counts(sid, 10, 0, "running")   # 有任务点、0 进度 → 真正的「未开始」
 
     from app.server.http_server import _filtered_courses  # noqa: PLC0415
 
@@ -78,5 +79,6 @@ def test_query_shows_all_courses_not_just_running(tmp_path):
     status = {r["name"]: r["status"] for r in rows}
     assert status["已完成"] == "finished"
     assert status["进行中"] == "running"
-    assert status["空课"] == "not_started"
+    assert status["未开始"] == "not_started"
+    assert status["空课"] == "unsynced"        # 0/0 且本地无任务 → 未同步，不再冒充 0% 的「未开始」
     db.close_current()

@@ -54,12 +54,17 @@ def _mk_page():
     return MonitorPage()
 
 
-def test_global_only_counts_monitor_courses(tmpdb):
-    """全局只统计运行监控里的科目，不含不在监控里的历史完成课。"""
+def test_global_matches_canonical_all_courses(tmpdb):
+    """运行监控「全局」= 全应用唯一口径：全部已同步课程（含不在监控队列里的历史完成课）。
+
+    以前监控只统计当前队列里的课程，导致顶部「总学习进度」与监控「全局」对不上；
+    现在两处都调用 engines.progress.global_progress()，数字与总任务点完全一致。
+    """
     _qapp()
     from app.core.repo import CourseRepo
+    from app.engines.progress import global_progress
 
-    # 账号1 的「毛泽东」早已刷完（不在监控）；账号2/3 的「形势」在监控
+    # 账号1 的「毛泽东」早已刷完（不在监控）；另外两门在监控
     hi = CourseRepo.upsert(tmpdb["aid"], "c_hi", "cl_hi", "毛泽东")
     CourseRepo.set_counts(hi, 93, 93)          # 历史完成课，93/93
     a = CourseRepo.upsert(tmpdb["aid"], "c_a", "cl_a", "形势A")
@@ -68,14 +73,20 @@ def test_global_only_counts_monitor_courses(tmpdb):
     CourseRepo.set_counts(b, 23, 5)
 
     page = _mk_page()
-    # 监控里只有 a、b 两门（没有毛泽东）
+    # 监控里只有 a、b 两门（没有毛泽东）；全局仍按全部课程统计
     want = {
         "u1": _mk_unit("u1", tmpdb["aid"], a, "形势A"),
         "u2": _mk_unit("u2", tmpdb["aid"], b, "形势B"),
     }
     page._refresh_global(want)
-    # 应为 (10+5) / (23+23) = 15/46，而非把毛泽东 93 加进来
-    assert page.global_text.text() == "全局 33%  15 / 46"
+    g = global_progress()
+    assert (g["done"], g["total"], g["courses"]) == (108, 139, 3)
+    assert g["percent"] == 77.7
+    assert page.global_text.text() == "全局 78%  108 / 139"
+    assert page.global_bar.value() == 77
+    # 不传 want / 传空 dict 也得到同一组数字（不再依赖监控队列）
+    page._refresh_global({})
+    assert page.global_text.text() == "全局 78%  108 / 139"
     page.close()
     db.close_current()
 
@@ -158,5 +169,73 @@ def test_dismiss_removes_row(tmpdb):
     assert page.table.rowCount() == 0
     assert "u1" in page._dismissed
     # 再来一个同 uid 的快照，也不该进表（在 _on_queue 里被过滤）
+    page.close()
+    db.close_current()
+
+
+def test_log_account_filter_lists_new_accounts_and_renames(tmpdb):
+    """日志筛选下拉必须包含所有账号（含 MonitorPage 创建之后新增的），并显示正确姓名。"""
+    _qapp()
+    from app.core.repo import AccountRepo
+
+    page = _mk_page()
+    # 初始：只有临时库 fixture 的一个账号
+    initial_ids = [page.account_box.itemData(i) for i in range(page.account_box.count())]
+    assert initial_ids == [None, tmpdb["aid"]]
+    # 运行中新增两个账号（模拟扫码/密码添加）
+    a2 = AccountRepo.upsert(uid="u2", cookies={}, extra={"name": "示例同学B", "uname": "2025000002"})
+    a3 = AccountRepo.upsert(uid="u3", cookies={}, extra={"name": "示例同学C", "uname": "2025000003"})
+    page.refresh_accounts()
+    ids = [page.account_box.itemData(i) for i in range(page.account_box.count())]
+    names = [page.account_box.itemText(i) for i in range(page.account_box.count())]
+    assert ids == [None, tmpdb["aid"], a2, a3]
+    assert "示例同学B" in names and "示例同学C" in names
+    # 选中「示例同学B」：只显示她的日志，并带上名字前缀
+    page.account_box.setCurrentIndex(ids.index(a2))
+    assert page._log_account == a2
+    page._on_log({"level": "INFO", "module": "study", "message": "示例同学B的日志", "account_id": a2})
+    page._on_log({"level": "INFO", "module": "study", "message": "示例同学C的日志", "account_id": a3})
+    txt = page.log_view.toPlainText()
+    assert "[示例同学B] 示例同学B的日志" in txt and "示例同学C的日志" not in txt
+    # 改名后下拉文字同步更新（备注优先，与主窗口左侧账号列表一致）
+    AccountRepo.set_remark(a3, "示例同学C（改名）")
+    page.refresh_accounts()
+    names = [page.account_box.itemText(i) for i in range(page.account_box.count())]
+    assert "示例同学C（改名）" in names
+    # 删除当前聚焦的账号 → 下拉移除该项并回落到「全部账号」
+    AccountRepo.delete(a2)
+    page.refresh_accounts()
+    ids = [page.account_box.itemData(i) for i in range(page.account_box.count())]
+    assert a2 not in ids and page._log_account is None
+    assert "示例同学B的日志" in page.log_view.toPlainText()     # 回落全部后重渲染能看到所有账号日志
+    page.close()
+    db.close_current()
+
+
+def test_log_view_preloads_recent_history_with_account_names(tmpdb):
+    """重新打开程序/监控页时载入最近历史日志（带账号名），不会只有空白或只有部分人的日志。"""
+    _qapp()
+    from app.core.repo import AccountRepo, LogRepo
+
+    a2 = AccountRepo.upsert(uid="u2", cookies={}, extra={"name": "示例同学B"})
+    a3 = AccountRepo.upsert(uid="u3", cookies={}, extra={"name": "示例同学C"})
+    LogRepo.add("INFO", "study", "示例同学B：任务点完成 A", a2)
+    LogRepo.add("INFO", "study", "示例同学C：任务点完成 B", a3)
+    LogRepo.add("WARN", "study", "示例同学C：章节还差 5 个任务点", a3)
+    LogRepo.add("INFO", "cdp", "无账号归属的系统日志")
+    page = _mk_page()
+    txt = page.log_view.toPlainText()
+    assert "[示例同学B] 李诗雨" not in txt
+    assert "[示例同学B] 示例同学B：任务点完成 A" in txt
+    assert "[示例同学C] 示例同学C：任务点完成 B" in txt
+    assert "[示例同学C] 示例同学C：章节还差 5 个任务点" in txt
+    assert "无账号归属的系统日志" in txt
+    # 历史日志进入缓冲区后，切换账号筛选也能过滤到「示例同学C」的两条
+    idx = page.account_box.findData(a3)
+    assert idx >= 0
+    page.account_box.setCurrentIndex(idx)
+    txt = page.log_view.toPlainText()
+    assert "示例同学C：任务点完成 B" in txt and "示例同学C：章节还差 5 个任务点" in txt
+    assert "示例同学B：任务点完成 A" not in txt
     page.close()
     db.close_current()

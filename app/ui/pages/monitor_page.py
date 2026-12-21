@@ -213,6 +213,9 @@ class MonitorPage(QWidget):
         self.log_view.setObjectName("logView")
         self.log_view.setReadOnly(True)
         ll.addWidget(self.log_view)
+        # 打开程序时先把最近 300 条历史日志载入（含各账号名称），实时日志继续追加；
+        # 这样重启后或刚打开监控页时也能看到最近在刷的账号的日志，而不是从空白开始。
+        self._preload_recent_logs()
         splitter.addWidget(log_box)
         splitter.setSizes([320, 300])
         root.addWidget(splitter, 1)
@@ -405,15 +408,58 @@ class MonitorPage(QWidget):
 
     # ---------------------------------------------------------- 事件
     def _refresh_account_labels(self) -> None:
+        # 名称优先级与主窗口左侧账号列表一致：备注（用户可自定义）→ 学习通姓名 → uid
+        # 这样把账号改名后，日志里的 [姓名] 前缀与筛选下拉也同步显示新名字。
         self._account_labels = {
             int(account["id"]): (
-                (account.get("extra") or {}).get("name")
-                or account.get("remark")
+                account.get("remark")
+                or (account.get("extra") or {}).get("name")
                 or account.get("uid")
                 or f"账号{account['id']}"
             )
             for account in AccountRepo.list_all()
         }
+        # 账号新增/删除/改名后，日志筛选下拉必须同步重建（以前只在 _build 里填一次，
+        # 后添加的账号不在下拉里，点任务行也无法聚焦它的日志）。
+        if hasattr(self, "account_box"):
+            self._rebuild_account_box()
+
+    def refresh_accounts(self) -> None:
+        """外部（主窗口 reload_accounts / 账号增删改）调用：刷新日志账号下拉与显示名称。"""
+        self._refresh_account_labels()
+
+    def _rebuild_account_box(self) -> None:
+        box = self.account_box
+        cur = self._log_account
+        box.blockSignals(True)
+        box.clear()
+        box.addItem("全部账号", None)
+        for aid in sorted(self._account_labels):
+            box.addItem(self._account_labels[aid], aid)
+        idx = box.findData(cur) if cur is not None else 0
+        box.setCurrentIndex(idx if idx >= 0 else 0)
+        box.blockSignals(False)
+        new_sel = box.currentData()
+        if new_sel != self._log_account:
+            # 之前聚焦的账号被删除 → 回到「全部账号」并重渲染
+            self._log_account = new_sel
+            self._rerender_logs()
+
+    def _preload_recent_logs(self) -> None:
+        """载入最近的历史运行日志（最多 300 条，按时间正序追加到缓冲区）。"""
+        try:
+            from ...core.repo import LogRepo  # noqa: PLC0415
+
+            rows = LogRepo.tail(300) or []
+        except Exception:  # noqa: BLE001
+            return
+        for row in reversed(rows):
+            self._on_log({
+                "level": row.get("level") or "INFO",
+                "module": row.get("module") or "",
+                "message": row.get("message") or "",
+                "account_id": row.get("account_id"),
+            })
 
     def _on_log(self, payload: dict) -> None:
         self._log_buffer.append(dict(payload))
@@ -465,26 +511,21 @@ class MonitorPage(QWidget):
             cursor.movePosition(QTextCursor.Down, QTextCursor.KeepAnchor, 500)
             cursor.removeSelectedText()
 
-    def _refresh_global(self, want: dict[str, dict]) -> None:
-        """全局进度 = 运行监控里这些科目（去重 course_ref）的总进度。
+    def _refresh_global(self, want: dict[str, dict] | None = None) -> None:
+        """全局进度 = 与桌面顶部「总学习进度」、网页端/后台完全相同的全应用口径。
 
-        只统计当前监控内的课程，不含早已刷完、不在监控里的课（否则全局被
-        历史完成课拉高，看着和正在跑的 1/11 对不上）。用课程的
-        total_points/done_points（服务端任务点口径），done 钳到 ≤ total。
+        统一调用 ``engines.progress.global_progress()``：统计本地已同步的全部课程
+        （所有账号，不论是否勾选参与刷课/已完成），done/total 取课程服务端任务点并
+        done 钳到 ≤ total。以前这里只累加「运行监控里的课程」，导致顶部 31% 与
+        监控 18% 对不上、总任务点也不一致；现在所有端是同一组数字。
+        ``want`` 参数保留仅为兼容旧调用。
         """
-        seen: set[int] = set()
-        total = done = 0
-        for u in want.values():
-            ref = u.get("course_ref")
-            if ref is None or ref in seen:
-                continue
-            seen.add(ref)
-            course = CourseRepo.get(ref) or {}
-            t = int(course.get("total_points") or 0)
-            d = int(course.get("done_points") or 0)
-            total += t
-            done += min(d, t)
-        pct = round(done / total * 100, 0) if total else 0
+        from ...engines.progress import global_progress  # noqa: PLC0415
+
+        g = global_progress()
+        total = int(g.get("total") or 0)
+        done = int(g.get("done") or 0)
+        pct = float(g.get("percent") or 0.0)
         self.global_bar.setValue(int(pct))
         self.global_text.setText(f"全局 {pct:.0f}%  {done} / {total}")
 
