@@ -40,6 +40,7 @@ def test_web_settings_page_start_stop_and_config(tmp_path):
     page.host.setText("127.0.0.1")
     page.port.setValue(18622)
     page.admin_port.setValue(18623)
+    page.notice_port.setValue(18624)
     page.token.setText("t1")
     # 后台口令默认隐藏，点「显示 / 隐藏」切换
     assert page.token.echoMode() == QLineEdit.Password and page.btn_token_eye.text() == "显示"
@@ -72,11 +73,13 @@ def test_web_settings_page_start_stop_and_config(tmp_path):
         # 两个端口都真的监听着
         assert http_server.get_port() == 18622
         assert http_server.get_admin_port() == 18623
+        assert http_server.get_notice_port() == 18624
         assert http_server.is_split() is True
         # 配置已落库
         assert ConfigRepo.get("web.host") == "127.0.0.1"
         assert ConfigRepo.get("web.port") == "18622"
         assert ConfigRepo.get("web.admin_port") == "18623"
+        assert ConfigRepo.get("web.notice_port") == "18624"
         assert ConfigRepo.get("web.token") == "t1"
         # 二次启动是幂等的（不会重复 bind）
         page._start()
@@ -165,14 +168,14 @@ def test_web_settings_dashboard_access_statistics(tmp_path):
         page._refresh_visits()
         assert page.stat_ban_value.text() == "1"
         assert page.stat_ban_value.objectName() == "statTileValueWarn"
-        assert "含手动封禁与自动封禁" in page.stat_ban_hint.text()
+        assert "含永久封禁与自动封禁" in page.stat_ban_hint.text()
         ip_map = {page.ip_table.item(r, 0).text(): [page.ip_table.item(r, c).text() for c in range(6)] for r in range(page.ip_table.rowCount())}
         assert ip_map["10.0.0.9"][5].startswith("封禁中 · 剩余 ")
         assert ip_map["10.0.0.5"][5] == "正常"
         # 自动封禁行的操作按钮显示「解禁」
         idx9 = [page.ip_table.item(r, 0).text() for r in range(page.ip_table.rowCount())].index("10.0.0.9")
         assert page.ip_table.item(idx9, 6).text() == "解禁"
-        assert page.stat_ban_hint.text() == "含手动封禁与自动封禁 · 可在下方解禁"
+        assert page.stat_ban_hint.text() == "含永久封禁与自动封禁 · 可在下方解禁"
         # 行内「解禁」：清掉自动封禁，立即恢复
         with mock.patch.object(page, "_ask", return_value=True):
             idx_click = [page.ip_table.item(r, 0).text() for r in range(page.ip_table.rowCount())].index("10.0.0.9")
@@ -180,7 +183,7 @@ def test_web_settings_dashboard_access_statistics(tmp_path):
         assert http_server._ip_ban_info("10.0.0.9")["banned"] is False
         assert page.stat_ban_value.text() == "0" and page.stat_ban_value.objectName() == "statTileValue"
         idx9 = [page.ip_table.item(r, 0).text() for r in range(page.ip_table.rowCount())].index("10.0.0.9")
-        assert page.ip_table.item(idx9, 5).text() == "正常" and page.ip_table.item(idx9, 6).text() == "封禁"
+        assert page.ip_table.item(idx9, 5).text() == "正常" and page.ip_table.item(idx9, 6).text() == "永久封禁"
         assert "已解禁 IP 10.0.0.9" in page.action_hint.text()
         assert page.visit_table.item(0, 2).text() == "手动解禁 IP"
 
@@ -193,17 +196,17 @@ def test_web_settings_dashboard_access_statistics(tmp_path):
             assert ask.called
         info = http_server._ip_ban_info("10.0.0.9")
         assert info["banned"] and info["manual"] and info["indefinite"]
-        assert "已封禁 IP 10.0.0.9" in page.action_hint.text()
+        assert "已永久封禁 IP 10.0.0.9" in page.action_hint.text() and "跳转" in page.action_hint.text()
         idx9 = [page.ip_table.item(r, 0).text() for r in range(page.ip_table.rowCount())].index("10.0.0.9")
-        assert page.ip_table.item(idx9, 5).text() == "手动封禁 · 待解禁"
+        assert page.ip_table.item(idx9, 5).text() == "永久封禁"
         assert page.ip_table.item(idx9, 6).text() == "解禁"
         assert page.stat_ban_value.text() == "1" and page.stat_ban_value.objectName() == "statTileValueWarn"
         row0 = [page.visit_table.item(0, c).text() for c in range(6)]
-        assert row0[1] == "10.0.0.9" and row0[2] == "手动封禁 IP" and row0[3] == "永久（直到手动解禁）"
+        assert row0[1] == "10.0.0.9" and row0[2] == "永久封禁 IP" and row0[3] == "永久（直到手动解禁）"
         assert db.query_one("SELECT ip FROM portal_ban WHERE ip='10.0.0.9'") is not None
-        # 已正常 IP 的按钮仍为「封禁」
+        # 已正常 IP 的操作列仍为「永久封禁」
         idx5 = [page.ip_table.item(r, 0).text() for r in range(page.ip_table.rowCount())].index("10.0.0.5")
-        assert page.ip_table.item(idx5, 6).text() == "封禁"
+        assert page.ip_table.item(idx5, 6).text() == "永久封禁"
         # 再点行内按钮 → 确认解禁
         with mock.patch.object(page, "_ask", return_value=True):
             idx_click = [page.ip_table.item(r, 0).text() for r in range(page.ip_table.rowCount())].index("10.0.0.9")
@@ -211,7 +214,7 @@ def test_web_settings_dashboard_access_statistics(tmp_path):
         assert not http_server._ip_ban_info("10.0.0.9")["banned"]
         assert "已解禁 IP 10.0.0.9" in page.action_hint.text()
         idx9 = [page.ip_table.item(r, 0).text() for r in range(page.ip_table.rowCount())].index("10.0.0.9")
-        assert page.ip_table.item(idx9, 5).text() == "正常" and page.ip_table.item(idx9, 6).text() == "封禁"
+        assert page.ip_table.item(idx9, 5).text() == "正常" and page.ip_table.item(idx9, 6).text() == "永久封禁"
         assert page.visit_table.item(0, 2).text() == "手动解禁 IP"
 
         # ---- 输入框封禁不在访问记录里的 IP（任意合法 IP 都可封）----

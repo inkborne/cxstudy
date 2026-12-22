@@ -8,6 +8,47 @@
 > → UI 细节修复（下拉/菜单/账号操作列）+ 按 Qt 官方 `qt-ui-design` 技能优化（0.0.194）。
 > 0.0.184 的「液态玻璃」尝试实测有重影且无磨砂，已在 0.0.185 撤回。
 
+## 2026-12-22 — CxStudy 0.1.0 正式版：永久封禁 IP 独立提示端口 + 定时刷课（首个正式版本）
+
+> **0.1.0 正式版**：这是 CxStudy 的首个正式版本。版本号由 0.0.206 直接升至 **0.1.0**；界面版本标识由「测试版 x」改为「**正式版 0.1.0**」，Windows 文件属性同步为 `0.1.0.0`。本地未发布的 0.0.207 迭代已并入本正式版（不再单独发布 0.0.207）。本版在已发布的 v0.0.206 基础上新增以下两项功能（默认配置向后兼容）：
+
+### 正式版累计能力（含 v0.0.206 已发布内容）
+- 内网查课系统：**查课端口（默认 8600，免口令，记录访问 IP）**、**后台端口（默认 8601，仅 /admin，账号登录 + 可选口令）**、**封禁提示端口（默认 8602，被永久封禁的 IP 跳转到此）** 三端口分离；访问日志/审计、按 IP 限速与 10 分钟自动封禁、手动永久封禁/解禁、在线会话踢下线、强制首次改密与密码策略（≥8 位含字母数字）、数据库在线备份。
+- 查课页（学生进度面板）：姓名脱敏、数据新鲜度与手动回源刷新冷却、桌面端刷课可见、「未同步」区分、下一章高亮、与上次变化对比、记住学号、摘要复制、二维码、浅色主题。
+- 网页后台运营控制台：概览（总学习进度/题库统计/服务信息/告警）、账号与课程管理（添加账号：学习通账号密码登录 + 自动同步课程列表；同步列表/删除；单门课程「同步」学习通服务端进度与「同步全部进度」；课程重刷）、运行状态（网页端 + 桌面端调度器）、用户管理与批量操作、日志与审计（账号列/账号筛选/CSV）、访问记录（IP）、服务设置。
+- 桌面端：查询系统设置为运营面板（访问统计卡、最近访问记录、IP 统计/永久封禁/解禁、每日访问量）；总学习进度多端统一口径（全部已同步课程）；运行日志账号筛选/姓名/历史预加载修复；左侧「添加账号」文字按钮。
+- 本正式版新增：**永久封禁 IP 跳转独立提示端口** + **定时刷课（默认关闭，07:00–23:30 可调，支持跨夜）**（详见下文）。
+
+### 一、永久封禁 IP 与独立封禁提示端口
+- **永久封禁**：`http_server.permanent_ban_ip(ip, actor="desktop")`（封装 `manual_ban_ip(ip, minutes=None)`），持久化在 `portal_ban`（`banned_until=0`），服务重启仍生效，直到管理员解禁；`_ip_ban_info()` 新增 `permanent` 字段（手动永久=True；自动限速封禁与 `minutes>0` 的定时手动封禁=False）；`manual_ban_ip` 返回新增 `permanent`。
+- **第三个监听：封禁提示端口**（`web.notice_port`，桌面端/CLI 默认 **8602**；`start(..., admin_port=…, notice_port=…)` 在 split 模式下自动启动，未指定时随机分配空闲端口；`get_notice_port()` 读取）。角色 `notice` 只提供提示页：只读 `app/server/blocked.html`（模板 `{{ip}}` 填入来源 IP，深/浅色自适应），页面主要文案 **「您的IP已被永久封禁，如有问题请联系管理员」**；非永久封禁访问者访问提示端口会 302 回查课页；POST → 405；`/favicon.ico` 204。
+- **查课端口对永久封禁 IP 的行为**：`_portal_rate_guard()` 在识别到 `permanent=True` 且提示端口已启动时，对该 IP 在查课端口的**任何路径**（页面、lookup、summary、qr.png、running、refresh…）返回 **302**，`Location: http://<请求主机名>:<notice_port>/`（`Cache-Control: no-store`）；浏览器自动落到另一端口页面看到封禁文案。后台端口完全不受影响。提示端口未启动的旧单端口兼容模式回退为 429 `ip_banned`。**自动限速封禁（10 分钟）与定时手动封禁（minutes>0）仍是 429 JSON**，不跳转。
+- **配置与界面**：桌面端「查询系统设置 → 服务配置」新增「封禁提示端口」QSpinBox（默认 8602，读取/保存 `web.notice_port`），启动时校验查课/后台/提示三端口互不相同并对三个端口都请求防火墙放行；「开放防火墙端口」按钮也覆盖三个端口。后台「服务设置」新增「封禁提示端口」输入框（默认 8602，`/api/admin/port` 接受 `notice_port` 并校验互不相同，错误 `bad_notice_port`）；概览/服务信息显示提示端口；`_change_port(new_port, new_admin_port, new_notice_port)` 重启/关闭三个监听。CLI 新增 `--notice-port`（默认 8602）。`CxStudy.spec` datas 新增 `app/server/blocked.html`，打包内置。
+- **桌面端 IP 统计**：正常 IP 操作列显示红色「**永久封禁**」（点击弹确认框说明会跳转到封禁提示页「您的IP已被永久封禁，如有问题请联系管理员」直到解禁）；封禁中显示蓝色「解禁」；状态列：手动永久显示「**永久封禁**」，定时手动显示「手动封禁 · 剩余 N 秒」，自动显示「封禁中 · 剩余 N 秒」；输入栏按钮改为「**永久封禁此 IP**」/「解禁此 IP」；统计卡副标题「含永久封禁与自动封禁 · 可在下方解禁」；访问记录行为 `manual_ban → 永久封禁 IP`。提示文案 `action_hint` 说明已永久封禁及跳转的提示端口。
+- **后台 API**：`/api/admin/ips/ban {ip}`（省略 minutes）即永久封禁，返回 `permanent: true`；`/api/admin/ips/unban {ip}` 解禁（同时清除自动限速封禁）；网页后台访问记录行为显示「永久封禁 IP」。
+
+### 二、定时刷课（默认关闭，07:00 → 23:30，可调）
+- **配置**：`DEFAULT_CONFIG` 新增 `schedule.enabled = "0"`、`schedule.start = "07:00"`、`schedule.end = "23:30"`。
+- **纯逻辑模块 `app/scheduler/schedule.py`**：
+  - `parse_hhmm / parse_hhmm_or_default / format_hhmm / read_schedule_config`（非法时间回退默认值；`enabled` 默认 False）。
+  - `in_schedule_window(now_minutes, start, end)`：含开始不含结束；支持跨夜（start > end 时 `[start,24:00) ∪ [0,end)`）；start == end 视为无效不触发。
+  - `window_key(now, start, end)`：窗口开始日期作为标识；跨夜凌晨仍属前一天窗口；同一窗口内不重复自动启动。
+  - `collect_scheduled_units()`：收集**全部在线账号（state=online）下 enabled=1、status 不是 finished/empty、total_points>0 且 done_points<total_points** 的课程，返回与手动开始一致的 `{account_id, course_ref, course_name, account_label}` 单元列表。
+  - `ScheduleRunner(cfg_get, enqueue_all, stop_all, active_count, on_event)` 状态机：关闭→`disabled`；到开始时间（每个窗口首次）→ 调 `enqueue_all()`，返回数量>0 → `started`（记 INFO 日志「定时刷课：已到开始时间（07:00），自动启动 N 个课程任务（窗口至 23:30）」），0 → `empty` 只提示一次；窗口内自动启动的任务全部结束或被手动停止（active_count==0）→ 本窗口不再重启（`waiting`）；到结束时间且本轮由定时器启动的任务仍活动 → `stop_all()` 并记「已到结束时间（23:30），自动停止定时启动的任务」；关闭开关只重置定时状态，不主动停止用户手动启动的任务；时间配置变化自动重置按新窗口评估。
+- **主窗口接入（`app/ui/main_window.py`）**：`_start_courses` 的提交逻辑抽成 `_submit_units(units, switch_tab=True)`；新增 `_auto_start_scheduled()`（调用 `collect_scheduled_units` + `_submit_units`，状态栏「定时刷课已自动提交 N 个课程任务」）、`_schedule_stop_all()`、`_schedule_active_count()`、`_check_schedule(now=None)`；`_startup()` 创建 `ScheduleRunner`、启动 15 秒周期的 `QTimer` 并在启动 2.5 秒后先检查一次；事件通过 `emit_log(level, "schedule", msg)` 写入运行日志（未关联账号，网页后台显示 —）。
+- **配置页界面（`app/ui/pages/settings_page.py`）**：新增全宽卡片「定时刷课」：开关「启用定时刷课」（QCheckBox，默认不勾选，开关即时落库）、「开始时间」「结束时间」两个 `QTimeEdit`（`HH:mm`，默认 07:00 / 23:30，步进可调）；下方状态行实时显示「当前状态：已关闭（默认）。」/「已开启 · 每天 08:30 → 22:00」/跨夜提示/「时间无效…」。`load()` 增加 QTimeEdit 解析（脏值回退默认并记 WARN）；`save()` 增加 QTimeEdit 输出，并校验开始==结束 → 警告「定时刷课的开始时间与结束时间不能相同。」且不落库；其余参数仍点「保存配置」生效。
+
+### 正式版标识与打包
+- `app/__init__.py`：`__version__ = "0.1.0"`，`VERSION_TAG = f"正式版 {__version__}"`（界面右下角显示「正式版 0.1.0」）；`version_info.txt`：`filevers/prodvers=(0, 1, 0, 0)`、`FileVersion/ProductVersion='0.1.0.0'`。
+- 发布产物：`CxStudy.exe`（单文件）、`CxStudy-v0.1.0-win64.zip` + `.sha256.txt`；`docs/release-notes/v0.0.207.md` 草稿并入 `docs/release-notes/v0.1.0.md`。
+
+### 验证
+- 全量测试 **397 项通过**（新增 `tests/test_schedule.py` 6 项：默认值与窗口/跨夜/无效时间数学；默认关闭不触发、07:00 自动启动、同窗口不重复、23:30 自动停止、次日再次启动；手动停止后不重启、改时间重置、跨夜窗口、无效配置、关闭开关；空课程不刷屏不循环；`collect_scheduled_units` 只选在线账号的已启用未完成且有任务点课程；配置页默认关闭 07:00/23:30、开关即时状态、时间调整保存落库、跨夜提示、开始==结束被拒且不覆盖、`load()` 恢复、默认关闭显示）。
+- `tests/test_manual_ip_ban.py` 更新并扩充：永久封禁 `permanent=True` 字段、定时手动封禁仍 429 不跳转；永久封禁后查课端口 `/`、`/api/lookup`、`/api/summary`、`/api/qr.png`、`/api/running` 全部 302 且 `Location` 精确等于提示端口根地址；跟随跳转落提示页含「您的IP已被永久封禁，如有问题请联系管理员」与来源 IP；非封禁访问提示端口 302 回查课页；**重启服务后仍 302 到新的提示端口**；解禁立即恢复 200；三端口冲突校验 `bad_notice_port` / `bad_admin_port`。
+- `tests/test_web_settings_page.py` 更新：三端口（18622/18623/18624）监听与配置落库、`get_notice_port()`；IP 统计操作列「永久封禁」/「解禁」、状态「永久封禁」、访问记录「永久封禁 IP」、统计卡副标题、跳转提示文案。
+- `tests/test_index_page_ui.py` 后台静态标记新增 `id="noticePort"`、「封禁提示端口」、「永久封禁」等。
+- 离屏 GUI 冒烟自检深/浅双主题通过（主窗口含定时刷课定时器无异常）；截图已更新。
+
 ## 2026-12-21（续 10）— 左侧账号栏「＋」改为文字按钮「添加账号」（0.0.206 追加）
 
 - `app/ui/main_window.py`：`self.btn_new = MotionButton("＋")`（36×36 固定尺寸）改为 `MotionButton("添加账号")`，最小宽度 86、固定高度 34、手型光标，tooltip「添加学习通账号（账号密码登录或内置浏览器扫码登录）」；点击行为不变（仍调用 `account_page.add_account` 打开添加账号对话框）。

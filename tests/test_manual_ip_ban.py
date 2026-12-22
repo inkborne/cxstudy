@@ -28,6 +28,15 @@ def _opener():
     return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _no_redirect():
+    return urllib.request.build_opener(_NoRedirect)
+
+
 def _get(opener, url, token=None):
     req = urllib.request.Request(url, headers=({"X-Token": token} if token else {}))
     try:
@@ -70,7 +79,8 @@ def test_manual_ban_unban_functions(tmp_path):
         r = http_server.manual_ban_ip(ip, actor="tester")
         assert r["ok"] and r["manual"] and r["indefinite"] and r["ip"] == ip
         info = http_server._ip_ban_info(ip)
-        assert info == {"banned": True, "manual": True, "indefinite": True, "remaining": 0}
+        assert info == {"banned": True, "manual": True, "indefinite": True, "permanent": True, "remaining": 0}
+        assert r["permanent"] is True
         # 查课端口判定：封禁（非自动刚封禁），retry 给 3600 让客户端不要狂试
         allowed, retry, strikes, just = http_server._portal_ip_check(ip)
         assert allowed is False and just is False and retry == 3600
@@ -88,10 +98,16 @@ def test_manual_ban_unban_functions(tmp_path):
         # 定时手动封禁（minutes=30）→ manual=True, indefinite=False, remaining≈1800
         r = http_server.manual_ban_ip("198.51.100.79", minutes=30, actor="tester")
         info = http_server._ip_ban_info("198.51.100.79")
-        assert r["ok"] and r["indefinite"] is False and info["banned"] and info["manual"] and not info["indefinite"]
+        assert r["ok"] and r["indefinite"] is False and r["permanent"] is False and info["permanent"] is False
+        assert info["banned"] and info["manual"] and not info["indefinite"]
         assert 1790 <= info["remaining"] <= 1801
         assert "30 分钟" in str(db.query_one("SELECT query_key FROM portal_visit WHERE ip=? AND path='manual_ban' ORDER BY id DESC LIMIT 1", ("198.51.100.79",))["query_key"])
         http_server.manual_unban_ip("198.51.100.79", actor="tester")
+
+        # 端口校验：封禁提示端口不能与查课/后台端口相同
+        assert http_server._change_port(19111, 19112, 19112)["error"] == "bad_notice_port"
+        assert http_server._change_port(19111, 19111, 19113)["error"] == "bad_admin_port"
+        assert http_server._change_port(19111, 19112, 19111)["error"] == "bad_notice_port"
 
         # 解禁：立即恢复、记录删除、manual_unban 留痕
         r = http_server.manual_unban_ip(ip, actor="tester")
@@ -137,7 +153,7 @@ def test_manual_unban_clears_automatic_ban_and_strikes(tmp_path):
         http_server._manual_bans.clear()
 
 
-# ---------------------------------------------------------------- HTTP：手动封禁重启后仍生效；解禁立即恢复
+# ---------------------------------------------------------------- HTTP：永久封禁 → 302 跳转封禁提示端口；重启仍生效；解禁立即恢复
 def test_manual_ban_persists_across_restart_and_blocks_student_port(tmp_path):
     from app.server import http_server  # noqa: PLC0415
 
@@ -147,35 +163,66 @@ def test_manual_ban_persists_across_restart_and_blocks_student_port(tmp_path):
     http_server._manual_bans.clear()
     http_server.start("127.0.0.1", 0, token="T", admin_port=0)
     anon = urllib.request.build_opener()
+    plain = _no_redirect()
     try:
-        sbase, aport = f"http://127.0.0.1:{http_server.get_port()}", f"http://127.0.0.1:{http_server.get_admin_port()}"
+        sport, aport, nport = http_server.get_port(), http_server.get_admin_port(), http_server.get_notice_port()
+        assert sport and aport and nport and len({sport, aport, nport}) == 3
+        sbase, nbase = f"http://127.0.0.1:{sport}", f"http://127.0.0.1:{nport}"
         st, _, _ = _get(anon, sbase + "/api/lookup?account=2025400401")
         assert st == 200
-        # 管理员手动封禁本机 IP（查课端口立刻 429；文案说明是管理员封禁）
-        r = http_server.manual_ban_ip("127.0.0.1", actor="管理员A")
-        assert r["ok"] and r["indefinite"]
-        st, headers, body = _get(anon, sbase + "/")
-        assert st == 429
-        d = json.loads(body.decode("utf-8"))
-        assert d["error"] == "ip_banned" and d["manual"] is True
-        assert "管理员封禁" in d["message"] and "解禁" in d["message"]
-        assert int(headers.get("Retry-After", "0")) == 3600
-        for path in ("/api/lookup?account=2025400401", "/api/summary", "/api/qr.png"):
-            assert _get(anon, sbase + path)[0] == 429
-        # 同一 IP 的后台端口不受影响
-        assert _get(anon, aport + "/api/admin/me?token=T")[0] == 200
+        # 未封禁时访问提示端口：302 回查课页
+        st, headers, _ = _get(plain, nbase + "/")
+        assert st == 302 and headers.get("Location") == sbase + "/"
 
-        # 重启服务（新端口）：手动封禁从 portal_ban 载入，仍然生效
+        # 定时手动封禁（minutes=30）不是永久封禁：仍返回 429 JSON，不跳转提示页
+        rt = http_server.manual_ban_ip("127.0.0.1", minutes=30, actor="管理员A")
+        assert rt["ok"] and rt["permanent"] is False
+        st, headers, body = _get(plain, sbase + "/api/summary")
+        assert st == 429 and "Location" not in headers
+        dj = json.loads(body.decode("utf-8"))
+        assert dj["error"] == "ip_banned" and dj["manual"] is True and dj.get("permanent", False) is False
+        assert http_server.manual_unban_ip("127.0.0.1", actor="管理员A")["was_banned"] is True
+        assert _get(anon, sbase + "/api/summary")[0] == 200
+
+        # 管理员永久封禁本机 IP
+        r = http_server.permanent_ban_ip("127.0.0.1", actor="管理员A")
+        assert r["ok"] and r["permanent"] and r["indefinite"]
+        assert http_server._ip_ban_info("127.0.0.1")["permanent"] is True
+        # 查课端口任何路径都 302 到封禁提示端口页面（不再返回 429 JSON）
+        for path in ("/", "/api/lookup?account=2025400401", "/api/summary", "/api/qr.png", "/api/running"):
+            st, headers, _ = _get(plain, sbase + path)
+            assert st == 302, (path, st)
+            assert headers.get("Location") == nbase + "/", (path, headers.get("Location"))
+        # 跟随跳转后落在提示端口，页面显示要求的文案 + 来源 IP
+        st, headers, body = _get(anon, sbase + "/")
+        assert st == 200
+        html = body.decode("utf-8")
+        assert "您的IP已被永久封禁，如有问题请联系管理员" in html
+        assert "来源 IP" in html and "127.0.0.1" in html
+        # 提示端口是独立端口，直接访问也能看到提示页面（该 IP 处于永久封禁中）
+        st, _, body2 = _get(anon, nbase + "/")
+        assert st == 200 and "您的IP已被永久封禁，如有问题请联系管理员" in body2.decode("utf-8")
+        # 同一 IP 的后台端口不受影响
+        assert _get(anon, f"http://127.0.0.1:{aport}/api/admin/me?token=T")[0] == 200
+
+        # 重启服务（新端口）：永久封禁从 portal_ban 载入，仍然 302 跳到新的提示端口
         http_server.stop_current()
         http_server.start("127.0.0.1", 0, token="T", admin_port=0)
-        sbase = f"http://127.0.0.1:{http_server.get_port()}"
-        st, _, body = _get(anon, sbase + "/api/summary")
-        assert st == 429 and json.loads(body.decode("utf-8"))["manual"] is True
-        # 管理员解禁：立即恢复，且 portal_ban 行删除
+        sport2, nport2 = http_server.get_port(), http_server.get_notice_port()
+        sbase2, nbase2 = f"http://127.0.0.1:{sport2}", f"http://127.0.0.1:{nport2}"
+        assert nport2 and nport2 != nport
+        st, headers, _ = _get(plain, sbase2 + "/api/summary")
+        assert st == 302 and headers.get("Location") == nbase2 + "/"
+        st, _, body = _get(anon, nbase2 + "/")
+        assert st == 200 and "您的IP已被永久封禁，如有问题请联系管理员" in body.decode("utf-8")
+
+        # 管理员解禁：立即恢复，且 portal_ban 行删除；提示端口对非封禁访问者 302 回查课页
         r = http_server.manual_unban_ip("127.0.0.1", actor="管理员A")
         assert r["ok"] and r["was_banned"] is True
-        st, _, body = _get(anon, sbase + "/api/lookup?account=2025400401")
+        st, _, body = _get(anon, sbase2 + "/api/lookup?account=2025400401")
         assert st == 200 and json.loads(body.decode("utf-8"))["found"] is True
+        st, headers, _ = _get(plain, nbase2 + "/")
+        assert st == 302 and headers.get("Location") == sbase2 + "/"
         assert db.query_one("SELECT ip FROM portal_ban WHERE ip='127.0.0.1'") is None
     finally:
         http_server._rate_limit_reset()

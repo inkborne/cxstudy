@@ -57,9 +57,11 @@ _running_lock = threading.Lock()
 # 当前服务实例与监听参数（网页端改端口时要先停旧的再起新的）。
 _httpd: ThreadingHTTPServer | None = None          # 查课端口（或单端口兼容模式）
 _admin_httpd: ThreadingHTTPServer | None = None    # 后台端口（双端口模式）
+_notice_httpd: ThreadingHTTPServer | None = None   # 永久封禁提示页面端口（第三个监听）
 _host = "127.0.0.1"
 _port = 8600
 _admin_port = 8601
+_notice_port = 8602
 _bootstrap_password = ""
 # 学员端 scope：一次 lookup 签发一个，只映射到该账号，2 小时过期
 _SCOPE_TTL = 2 * 3600
@@ -251,14 +253,16 @@ def _ip_ban_info(ip: str, now: float | None = None) -> dict:
         manual = _manual_bans.get(ip)
         if manual is not None:
             if manual == 0.0:
-                return {"banned": True, "manual": True, "indefinite": True, "remaining": 0}
+                # 手动永久封禁：查课端口会直接跳转到独立端口的「永久封禁」提示页面，直到管理员解禁
+                return {"banned": True, "manual": True, "indefinite": True, "permanent": True, "remaining": 0}
             if manual > now:
-                return {"banned": True, "manual": True, "indefinite": False, "remaining": int(manual - now) + 1}
+                return {"banned": True, "manual": True, "indefinite": False, "permanent": False,
+                        "remaining": int(manual - now) + 1}
         st = _rate_state.get(ip)
         if st and st.get("banned_until", 0.0) > now:
-            return {"banned": True, "manual": False, "indefinite": False,
+            return {"banned": True, "manual": False, "indefinite": False, "permanent": False,
                     "remaining": int(st["banned_until"] - now) + 1}
-    return {"banned": False, "manual": False, "indefinite": False, "remaining": 0}
+    return {"banned": False, "manual": False, "indefinite": False, "permanent": False, "remaining": 0}
 
 
 def _banned_ip_count(now: float | None = None) -> int:
@@ -316,7 +320,17 @@ def manual_ban_ip(ip: str, minutes: int | None = None, actor: str = "desktop", r
         logger.exception("record manual ban failed")
     logger.warning("manual ip ban: ip=%s by=%s scope=%s", target, actor, scope)
     return {"ok": True, "ip": target, "manual": True, "indefinite": until == 0.0,
-            "banned_until": until, "scope": scope}
+            "permanent": until == 0.0, "banned_until": until, "scope": scope}
+
+
+def permanent_ban_ip(ip: str, actor: str = "desktop") -> dict:
+    """永久封禁 IP（直到管理员解禁）。
+
+    被永久封禁的 IP 访问查课端口时，服务端返回 302 跳转到独立的封禁提示端口页面
+    （默认 8602），页面显示「您的IP已被永久封禁，如有问题请联系管理员」。
+    与自动限速封禁（10 分钟，429）和定时手动封禁（minutes>0，429）区分；仅作用于查课端口。
+    """
+    return manual_ban_ip(ip, minutes=None, actor=actor, reason="permanent")
 
 
 def manual_unban_ip(ip: str, actor: str = "desktop") -> dict:
@@ -823,6 +837,8 @@ def _overview_payload() -> dict:
         "study_courses": gp.get("courses", 0),
         "host": _host, "port": _port,
         "admin_port": _admin_port,
+        "notice_port": int(_notice_port) if _notice_httpd is not None else 0,
+        "notice_enabled": _notice_httpd is not None,
         "split_ports": _admin_httpd is not None,
         "loopback_only": _is_loopback(_host),
         "token_enabled": bool(_token),
@@ -1870,8 +1886,14 @@ class Handler(BaseHTTPRequestHandler):
                     new_admin_port = int(body.get("admin_port"))
                 except (TypeError, ValueError):
                     return self._json({"ok": False, "error": "bad_admin_port"})
-            res = _change_port(new_port, new_admin_port)
-            detail = f"查课 {new_port}" + (f" / 后台 {new_admin_port}" if new_admin_port is not None else "")
+            new_notice_port = None
+            if "notice_port" in body and body.get("notice_port") not in (None, ""):
+                try:
+                    new_notice_port = int(body.get("notice_port"))
+                except (TypeError, ValueError):
+                    return self._json({"ok": False, "error": "bad_notice_port"})
+            res = _change_port(new_port, new_admin_port, new_notice_port)
+            detail = f"查课 {new_port}" + (f" / 后台 {new_admin_port}" if new_admin_port is not None else "") + (f" / 封禁提示 {new_notice_port}" if new_notice_port is not None else "")
             if res.get("ok"):
                 _audit(actor, "修改端口", detail, ip=ip)
             else:
@@ -1904,6 +1926,17 @@ class Handler(BaseHTTPRequestHandler):
                        {"Retry-After": str(retry)})
             return False
         info = _ip_ban_info(ip)
+        if info["banned"] and info.get("permanent") and _notice_httpd is not None:
+            # 永久封禁：直接 302 到独立的封禁提示端口页面（页面显示「您的IP已被永久封禁，如有问题请联系管理员」）
+            host_hdr = self.headers.get("Host") or f"{_host}:{_port}"
+            hostname = urlparse("//" + host_hdr).hostname or "127.0.0.1"
+            loc = f"http://{hostname}:{_notice_port}/"
+            self.send_response(302)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Location", loc)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return False
         if info["banned"]:
             # 封禁期内：任何路径都直接 429 ip_banned（带上剩余秒数）
             if info["manual"]:
@@ -1961,6 +1994,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._student_get(u)
         if role == "admin":
             return self._admin_port_get(u)
+        if role == "notice":
+            return self._notice_get(u)
         # ---- 单端口兼容模式（旧 start() 调用 / 测试）：同端口提供两类路由 ----
         if self._exchange_gate_cookie(u):
             return
@@ -1972,6 +2007,36 @@ class Handler(BaseHTTPRequestHandler):
         if u.path.startswith("/api/admin/"):
             return self._admin_get(u)
         return self._student_get(u)
+
+    def _notice_get(self, u):
+        """永久封禁提示端口：仅对被永久封禁的 IP 显示提示页；其他访问者 302 回查课页。"""
+        if u.path == "/favicon.ico":
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        client_ip = self.client_address[0] if self.client_address else ""
+        info = _ip_ban_info(client_ip)
+        if info.get("banned") and info.get("permanent"):
+            try:
+                from html import escape as _esc  # noqa: PLC0415
+
+                page = (STATIC_DIR / "blocked.html").read_text(encoding="utf-8")
+                page = page.replace("{{ip}}", _esc(client_ip))
+            except Exception:  # noqa: BLE001
+                logger.exception("load blocked.html failed")
+                page = ("<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\"><title>访问受限</title>"
+                        "<body style=\"font-family:sans-serif;text-align:center;padding:60px\">"
+                        "<h1>您的IP已被永久封禁，如有问题请联系管理员</h1></body></html>")
+            return self._html(page.encode("utf-8"))
+        host_hdr = self.headers.get("Host") or f"{_host}:{_port}"
+        hostname = urlparse("//" + host_hdr).hostname or "127.0.0.1"
+        loc = f"http://{hostname}:{_port}/"
+        self.send_response(302)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Location", loc)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _admin_port_get(self, u):
         """后台端口：/ 重定向到 /admin；只提供 /admin 与 /api/admin/*。"""
@@ -2089,6 +2154,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urlparse(self.path)
         role = self._role()
+        if role == "notice":
+            return self._json({"error": "method_not_allowed"}, 405)
         if role == "student":
             if not self._portal_rate_guard(u):
                 return
@@ -2114,34 +2181,44 @@ class Handler(BaseHTTPRequestHandler):
         return self._student_post(u)
 
 
-def _change_port(new_port: int, new_admin_port: int | None = None) -> dict:
-    """后台改端口：存配置 → 停旧服务（查课端口 + 后台端口）→ 在新端口重启。
+def _change_port(new_port: int, new_admin_port: int | None = None,
+                 new_notice_port: int | None = None) -> dict:
+    """后台改端口：存配置 → 停旧服务（查课 + 后台 + 封禁提示）→ 在新端口重启。
 
     响应先回，重启放到后台线程（否则当前请求会被自己 shutdown 打断）。
-    ``new_admin_port`` 为 None 时保持当前后台端口（单端口兼容模式则继续单端口）。
+    某个新端口为 None 时保持当前对应端口（单端口兼容模式则继续单端口、不启动提示端口）。
     """
-    global _port, _admin_port
+    global _port, _admin_port, _notice_port
     if not (1024 <= int(new_port) <= 65535):
         return {"ok": False, "error": "bad_port"}
     split = _admin_httpd is not None
     ap = int(new_admin_port) if new_admin_port is not None else (_admin_port if split else None)
+    np = int(new_notice_port) if new_notice_port is not None else (
+        _notice_port if _notice_httpd is not None else None)
     if ap is not None:
         if not (1024 <= ap <= 65535) or ap == int(new_port):
             return {"ok": False, "error": "bad_admin_port"}
-    old_student, old_admin = _httpd, _admin_httpd
+    if np is not None:
+        if not (1024 <= np <= 65535) or np == int(new_port) or (ap is not None and np == ap):
+            return {"ok": False, "error": "bad_notice_port"}
+    old_student, old_admin, old_notice = _httpd, _admin_httpd, _notice_httpd
     _port = int(new_port)
     if ap is not None:
         _admin_port = ap
+    if np is not None:
+        _notice_port = np
     try:
         ConfigRepo.set("web.port", str(new_port))
         if ap is not None:
             ConfigRepo.set("web.admin_port", str(ap))
+        if np is not None:
+            ConfigRepo.set("web.notice_port", str(np))
     except Exception:  # noqa: BLE001
         pass
 
     def _do() -> None:
         time.sleep(0.6)
-        for srv in (old_admin, old_student):
+        for srv in (old_notice, old_admin, old_student):
             if srv is None:
                 continue
             try:
@@ -2150,35 +2227,52 @@ def _change_port(new_port: int, new_admin_port: int | None = None) -> dict:
             except Exception:  # noqa: BLE001
                 logger.exception("old web server shutdown failed during port change")
         try:
-            start(_host, int(new_port), _token, admin_port=ap)
+            start(_host, int(new_port), _token, admin_port=ap, notice_port=np)
         except Exception:  # noqa: BLE001
-            logger.exception("web server restart failed on new ports student=%s admin=%s", new_port, ap)
-            _log_event("ERROR", f"网页服务改端口到 查课 {new_port} / 后台 {ap} 后重启失败，请回桌面端重新启动")
+            logger.exception("web server restart failed on new ports student=%s admin=%s notice=%s", new_port, ap, np)
+            _log_event("ERROR", f"网页服务改端口到 查课 {new_port} / 后台 {ap} / 封禁提示 {np} 后重启失败，请回桌面端重新启动")
 
     threading.Thread(target=_do, daemon=True, name="web-port-restart").start()
     out = {"ok": True, "port": int(new_port), "note": "服务将在新端口重启"}
     if ap is not None:
         out["admin_port"] = ap
+    if np is not None:
+        out["notice_port"] = np
     return out
 
 
 def _make_server(host: str, port: int, role: str) -> ThreadingHTTPServer:
     srv = ThreadingHTTPServer((host, int(port)), Handler)
-    srv.portal_role = role  # 供 Handler._role() 区分查课端口 / 后台端口
+    srv.portal_role = role  # 供 Handler._role() 区分查课端口 / 后台端口 / 封禁提示端口
     return srv
 
 
+def _close_quiet(servers: tuple) -> None:
+    for srv in servers:
+        if srv is None:
+            continue
+        try:
+            srv.server_close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def start(host: str = "127.0.0.1", port: int = 8600,
-          token: str = "", admin_port: int | None = None) -> ThreadingHTTPServer:
+          token: str = "", admin_port: int | None = None,
+          notice_port: int | None = None) -> ThreadingHTTPServer:
     """启动网页服务。
 
-    - ``admin_port`` 不为 None：**双端口模式** —— 查课端口（学员页，无口令，记录访问 IP）与
-      后台端口（/admin + /api/admin/*，账号登录 + 可选口令门槛）各监听一个端口；
-      返回查课端口的 httpd，后台端口用 :func:`get_admin_port` 读取。
-    - ``admin_port`` 为 None：单端口兼容模式（旧调用 / 测试），同一端口提供两类路由。
+    - ``admin_port`` 不为 None：**多端口模式**：
+      * 查课端口（学员页，无口令，记录访问 IP）；
+      * 后台端口（/admin + /api/admin/*，账号登录 + 可选口令门槛）；
+      * 封禁提示端口（第三个监听；``notice_port=None`` 时随机分配一个空闲端口，桌面端/CLI 默认 8602）：
+        被**永久封禁**的 IP 访问查课端口会被 302 到这里，显示「您的IP已被永久封禁，如有问题请联系管理员」。
+      返回查课端口的 httpd；后台/提示端口用 :func:`get_admin_port` / :func:`get_notice_port` 读取。
+    - ``admin_port`` 为 None：单端口兼容模式（旧调用 / 测试），同一端口提供学员/后台路由，不启动提示端口。
     - 默认只监听回环地址；监听非回环地址且未给口令时强制生成随机口令（仅用于保护后台端口）。
     """
-    global _token, _httpd, _admin_httpd, _host, _port, _admin_port, _bootstrap_password, _started_at
+    global _token, _httpd, _admin_httpd, _notice_httpd, _host, _port, _admin_port, _notice_port
+    global _bootstrap_password, _started_at
     host = (host or "").strip() or "127.0.0.1"
     token = (token or "").strip()
     if not token and not _is_loopback(host):
@@ -2194,36 +2288,59 @@ def start(host: str = "127.0.0.1", port: int = 8600,
 
     if admin_port is not None:
         ap_req = int(admin_port)
+        np_req = int(notice_port) if notice_port is not None else 0
         if ap_req == int(port) and port != 0:
             raise ValueError("查课端口与后台端口不能相同")
+        if np_req and (np_req == ap_req or (port != 0 and np_req == int(port))):
+            raise ValueError("封禁提示端口不能与查课/后台端口相同")
         student = _make_server(host, port, "student")
         _httpd = student
         _port = int(student.server_address[1])
+        admin = None
         try:
             admin = _make_server(host, ap_req, "admin")
         except Exception:
-            try:
-                student.server_close()
-            finally:
-                _httpd = None
+            _close_quiet((student,))
+            _httpd = None
             raise
         _admin_httpd = admin
         _admin_port = int(admin.server_address[1])
-        if _admin_port == _port:                          # port=0 且两个随机端口撞车（极低概率）时换一个
-            admin.server_close()
+        if _admin_port == _port:                          # port=0 且随机端口撞车（极低概率）时换一个
+            _close_quiet((admin,))
             admin = _make_server(host, 0, "admin")
             _admin_httpd = admin
             _admin_port = int(admin.server_address[1])
+        if np_req and np_req in (_port, _admin_port):
+            _close_quiet((admin, student))
+            _admin_httpd = None
+            _httpd = None
+            raise ValueError("封禁提示端口不能与查课/后台端口相同")
+        try:
+            notice = _make_server(host, np_req, "notice")
+        except Exception:
+            _close_quiet((admin, student))
+            _admin_httpd = None
+            _httpd = None
+            raise
+        _notice_httpd = notice
+        _notice_port = int(notice.server_address[1])
+        if _notice_port in (_port, _admin_port):          # 随机端口撞车（极低概率）时换一个
+            _close_quiet((notice,))
+            notice = _make_server(host, 0, "notice")
+            _notice_httpd = notice
+            _notice_port = int(notice.server_address[1])
         _started_at = time.time()
         threading.Thread(target=student.serve_forever, daemon=True, name="web-student").start()
         threading.Thread(target=admin.serve_forever, daemon=True, name="web-admin").start()
-        logger.info("web server started (split): student=%s:%s admin=%s:%s token=%s admin_enabled=%s",
-                    host, _port, host, _admin_port, "set" if token else "none", _admin_enabled())
+        threading.Thread(target=notice.serve_forever, daemon=True, name="web-notice").start()
+        logger.info("web server started (multi-port): student=%s:%s admin=%s:%s notice=%s:%s token=%s admin_enabled=%s",
+                    host, _port, host, _admin_port, host, _notice_port, "set" if token else "none", _admin_enabled())
         return student
 
     httpd = _make_server(host, port, "both")
     _httpd = httpd
     _admin_httpd = None
+    _notice_httpd = None
     _port = int(httpd.server_address[1])      # port=0 时记录实际分配的端口
     _started_at = time.time()
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -2242,6 +2359,11 @@ def get_admin_port() -> int:
     return int(_admin_port) if _admin_httpd is not None else int(_port)
 
 
+def get_notice_port() -> int:
+    """永久封禁提示页面端口；单端口兼容模式未启动时返回 0。"""
+    return int(_notice_port) if _notice_httpd is not None else 0
+
+
 def is_split() -> bool:
     return _admin_httpd is not None
 
@@ -2254,14 +2376,15 @@ def get_bootstrap_password() -> str:
 
 
 def is_running() -> bool:
-    return _httpd is not None or _admin_httpd is not None
+    return _httpd is not None or _admin_httpd is not None or _notice_httpd is not None
 
 
 def stop_current() -> None:
-    global _httpd, _admin_httpd
-    servers = (_admin_httpd, _httpd)
+    global _httpd, _admin_httpd, _notice_httpd
+    servers = (_notice_httpd, _admin_httpd, _httpd)
     _httpd = None
     _admin_httpd = None
+    _notice_httpd = None
     for srv in servers:
         if srv is None:
             continue
@@ -2282,6 +2405,8 @@ def main() -> None:
                    help="监听地址（默认 127.0.0.1 仅本机；0.0.0.0 表示内网可访问）")
     p.add_argument("--port", type=int, default=8600, help="查课端口（学员页，无口令，记录访问 IP）")
     p.add_argument("--admin-port", type=int, default=8601, help="后台端口（/admin，账号登录 + 可选口令）")
+    p.add_argument("--notice-port", type=int, default=8602,
+                   help="永久封禁提示页面端口（被永久封禁的 IP 访问查课端口会 302 跳转到此端口）")
     p.add_argument("--token", default="", help="后台访问口令（非回环监听且不填时自动生成；查课端口不需要）")
     p.add_argument("--db", default="", help="cxstudy.db 路径（默认 data/cxstudy.db）")
     args = p.parse_args()
@@ -2292,7 +2417,7 @@ def main() -> None:
         paths.DATA_DIR.mkdir(parents=True, exist_ok=True)
         db.init_db(paths.DB_PATH)
 
-    httpd = start(args.host, args.port, args.token, admin_port=args.admin_port)
+    httpd = start(args.host, args.port, args.token, admin_port=args.admin_port, notice_port=args.notice_port)
     effective_token = get_token()
     bootstrap = get_bootstrap_password()
     show_host = args.host if args.host not in ("0.0.0.0", "") else "本机内网IP"
@@ -2301,6 +2426,7 @@ def main() -> None:
     if effective_token and _admin_require_token():
         admin_url += f"?token={effective_token}"
     print(f"后台管理（账号登录）：{admin_url}")
+    print(f"永久封禁提示页端口：{get_notice_port()}（被永久封禁的 IP 访问查课端口会自动跳转到此端口）")
     if effective_token and effective_token != args.token:
         print("已为非回环监听自动生成后台访问口令（仅保护后台端口，查课页不受影响）。")
     if bootstrap:

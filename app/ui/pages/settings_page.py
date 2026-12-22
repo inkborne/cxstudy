@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import QTime, Qt, QUrl, Signal
 from PySide6.QtCore import QSignalBlocker
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSpinBox,
+    QTimeEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -316,10 +317,37 @@ class SettingsPage(QWidget):
         grid.addWidget(sync, 2, 1)
         grid.addWidget(daxue, 3, 0, 1, 2)
 
+        schedule, schedule_body = self._card(
+            "定时刷课",
+            "默认关闭。开启后每天在开始时间自动启动所有在线账号下已勾选且未完成的课程，到结束时间自动停止；"
+            "支持跨夜（如 23:00 → 07:00）。时间可调，开始与结束不能相同。",
+        )
+        self._add_setting(
+            schedule_body, "启用定时刷课",
+            "默认关闭；开启后到点自动开始，到结束时间自动停止本轮定时启动的任务。",
+            self._check("schedule.enabled", "开启"),
+        )
+        self._add_setting(
+            schedule_body, "开始时间", "默认 07:00（早上 7 点）。",
+            self._time("schedule.start"),
+        )
+        self._add_setting(
+            schedule_body, "结束时间", "默认 23:30（晚上 11 点半）；开始与结束相同会被拒绝保存。",
+            self._time("schedule.end"), last=True,
+        )
+        self.schedule_state_label = QLabel("")
+        self.schedule_state_label.setObjectName("settingDesc")
+        self.schedule_state_label.setWordWrap(True)
+        schedule_body.addSpacing(2)
+        schedule_body.addWidget(self.schedule_state_label)
+        schedule_body.addSpacing(4)
+        self._widgets["schedule.enabled"].toggled.connect(lambda _c: self._refresh_schedule_state())
+        grid.addWidget(schedule, 4, 0, 1, 2)
+
         self.hint = QLabel("当前展示的是本地数据库中的已保存配置。")
         self.hint.setObjectName("infoBanner")
         self.hint.setWordWrap(True)
-        grid.addWidget(self.hint, 4, 0, 1, 2)
+        grid.addWidget(self.hint, 5, 0, 1, 2)
 
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
@@ -442,6 +470,35 @@ class SettingsPage(QWidget):
         self._widgets[key] = widget
         return widget
 
+    def _time(self, key: str) -> QTimeEdit:
+        """定时刷课时间控件（HH:mm）。默认开始 07:00 / 结束 23:30，随「保存配置」写入。"""
+        widget = QTimeEdit()
+        widget.setDisplayFormat("HH:mm")
+        widget.setTime(QTime(7, 0) if key.endswith("start") else QTime(23, 30))
+        widget.setAlignment(Qt.AlignCenter)
+        widget.timeChanged.connect(lambda _t: self._refresh_schedule_state())
+        self._widgets[key] = widget
+        return widget
+
+    def _refresh_schedule_state(self) -> None:
+        if not hasattr(self, "schedule_state_label"):
+            return
+        on_widget = self._widgets.get("schedule.enabled")
+        start_w = self._widgets.get("schedule.start")
+        end_w = self._widgets.get("schedule.end")
+        if on_widget is None or start_w is None or end_w is None:
+            return
+        start = start_w.time().toString("HH:mm")
+        end = end_w.time().toString("HH:mm")
+        if not on_widget.isChecked():
+            text = "当前状态：已关闭（默认）。"
+        elif start == end:
+            text = "当前状态：时间无效（开始时间与结束时间相同），不会触发，请调整时间后保存。"
+        else:
+            overnight = start > end
+            text = f"当前状态：已开启 · 每天 {start} → {end}" + ("（跨夜，次日结束）" if overnight else "") + "；时间修改后点「保存配置」生效。"
+        self.schedule_state_label.setText(text)
+
     def _double(self, key: str, lo: float, hi: float, decimals: int,
                 suffix: str = "") -> QDoubleSpinBox:
         widget = QDoubleSpinBox()
@@ -527,7 +584,16 @@ class SettingsPage(QWidget):
         cfg = ConfigRepo.load_all()
         for key, widget in self._widgets.items():
             value = cfg.get(key, DEFAULT_CONFIG.get(key, ""))
-            if isinstance(widget, QSpinBox):
+            if isinstance(widget, QTimeEdit):
+                parsed_time = QTime.fromString(str(value or "").strip(), "HH:mm")
+                if not parsed_time.isValid():
+                    emit_log("WARN", "config", f"配置 {key}={value!r} 不是有效时间，已回退默认值")
+                    fallback = str(DEFAULT_CONFIG.get(key, "07:00" if key.endswith("start") else "23:30"))
+                    parsed_time = QTime.fromString(fallback, "HH:mm")
+                    if not parsed_time.isValid():
+                        parsed_time = QTime(7, 0) if key.endswith("start") else QTime(23, 30)
+                widget.setTime(parsed_time)
+            elif isinstance(widget, QSpinBox):
                 try:
                     widget.setValue(int(float(value or 0)))
                 except (TypeError, ValueError, OverflowError):
@@ -561,6 +627,7 @@ class SettingsPage(QWidget):
             self.hint.setText("已读取本地配置。开关即时保存，其他参数点击“保存配置”后写入。")
         self._sync_ai_controls(self.use_ai.isChecked())
         self._refresh_daxue_status()
+        self._refresh_schedule_state()
 
     def _sync_ai_controls(self, enabled: bool) -> None:
         self.ai_model_edit.setEnabled(enabled)
@@ -655,7 +722,9 @@ class SettingsPage(QWidget):
     def save(self) -> None:
         values: dict[str, str] = {}
         for key, widget in self._widgets.items():
-            if isinstance(widget, QSpinBox):
+            if isinstance(widget, QTimeEdit):
+                values[key] = widget.time().toString("HH:mm")
+            elif isinstance(widget, QSpinBox):
                 values[key] = str(widget.value())
             elif isinstance(widget, QDoubleSpinBox):
                 values[key] = f"{widget.value():g}"
@@ -668,6 +737,9 @@ class SettingsPage(QWidget):
                 values[key] = widget.text().strip()
         if float(values.get("answer.min_delay", "3")) > float(values.get("answer.max_delay", "10")):
             QMessageBox.warning(self, "参数不合法", "每题最短等待不能大于最长等待。")
+            return
+        if values.get("schedule.start") and values.get("schedule.start") == values.get("schedule.end"):
+            QMessageBox.warning(self, "时间不合法", "定时刷课的开始时间与结束时间不能相同。")
             return
         if not any(values.get(key) == "1" for key in (
                 "answer.use_local", "answer.use_online", "answer.use_ai",
@@ -687,6 +759,7 @@ class SettingsPage(QWidget):
                                  f"配置写入数据库失败：{str(exc)[:120]}")
             return
         self._refresh_daxue_status()
+        self._refresh_schedule_state()
         emit_log("INFO", "config", "配置已保存")
         self.hint.setText("配置已保存。并发数在下次提交任务时生效，其余参数在下一轮任务开始时生效。")
         self.saved.emit()

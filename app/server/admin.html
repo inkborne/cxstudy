@@ -494,6 +494,8 @@
               <input id="port" type="number" min="1024" max="65535" style="width:150px"></div>
             <div class="field grow-0"><label for="adminPort">后台端口（只提供 /admin）</label>
               <input id="adminPort" type="number" min="1024" max="65535" style="width:150px"></div>
+            <div class="field grow-0"><label for="noticePort">封禁提示端口（永久封禁跳转页）</label>
+              <input id="noticePort" type="number" min="1024" max="65535" style="width:150px"></div>
             <button class="primary" id="btnPort">应用（重启服务）</button>
           </div>
           <div class="hint">两端口必须不同。改端口后当前后台地址立即失效，请用新的后台端口访问 /admin；登录会话有效期 12 小时。监听地址、后台口令与防火墙在桌面端「查询系统设置」里修改。</div>
@@ -941,7 +943,7 @@ async function loadSessions() {
 if ($('btnReloadSessions')) $('btnReloadSessions').addEventListener('click', loadSessions);
 
 /* ---------- 查课页访问记录（按 IP 记录） ---------- */
-const VISIT_KIND = { page: '打开查课页', lookup: '学号查询', refresh: '手动回源刷新', ban: '封禁 10 分钟（高强度访问）', manual_ban: '手动封禁 IP', manual_unban: '手动解禁 IP' };
+const VISIT_KIND = { page: '打开查课页', lookup: '学号查询', refresh: '手动回源刷新', ban: '封禁 10 分钟（高强度访问）', manual_ban: '永久封禁 IP', manual_unban: '手动解禁 IP' };
 async function loadVisits() {
   try {
     const ipf = ($('visitIp').value || '').trim();
@@ -986,15 +988,17 @@ $('nu').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('np').focu
 async function applyPort() {
   const p = parseInt($('port').value, 10);
   const ap = parseInt(($('adminPort') || {}).value, 10);
+  const np = parseInt(($('noticePort') || {}).value, 10);
   if (!(p >= 1024 && p <= 65535)) { tip('查课端口需在 1024–65535 之间', true); return; }
   if (!(ap >= 1024 && ap <= 65535)) { tip('后台端口需在 1024–65535 之间', true); return; }
-  if (p === ap) { tip('查课端口与后台端口不能相同', true); return; }
-  const ok = await askConfirm('修改端口', '查课端口改为 ' + p + '，后台端口改为 ' + ap + '？改完当前后台地址会失效，查课页请用新端口访问。', '应用', false);
+  if (!(np >= 1024 && np <= 65535)) { tip('封禁提示端口需在 1024–65535 之间', true); return; }
+  if (p === ap || p === np || ap === np) { tip('查课端口、后台端口与封禁提示端口必须互不相同', true); return; }
+  const ok = await askConfirm('修改端口', '查课端口改为 ' + p + '，后台端口改为 ' + ap + '，封禁提示端口改为 ' + np + '？改完当前后台地址会失效，查课页请用新端口访问。', '应用', false);
   if (!ok) return;
   try {
-    const r = await postOk('/api/admin/port', { port: p, admin_port: ap });
+    const r = await postOk('/api/admin/port', { port: p, admin_port: ap, notice_port: np });
     if (!r.ok) { tip('改端口失败：' + (r.error || '未知'), true); return; }
-    tip('已保存：查课端口 ' + p + '，后台端口 ' + ap + '。请稍候用 http://' + location.hostname + ':' + ap + '/admin 访问后台', false, true);
+    tip('已保存：查课端口 ' + p + '，后台端口 ' + ap + '，封禁提示端口 ' + np + '。请稍候用 http://' + location.hostname + ':' + ap + '/admin 访问后台', false, true);
   } catch (e) {
     tip('改端口失败：' + e.message, true);
   }
@@ -1002,6 +1006,7 @@ async function applyPort() {
 $('btnPort').addEventListener('click', applyPort);
 if ($('port') && !$('port').value) $('port').value = '8600';
 if ($('adminPort') && !$('adminPort').value) $('adminPort').value = '8601';
+if ($('noticePort') && !$('noticePort').value) $('noticePort').value = '8602';
 
 /* ============================================================ 控制台（概览 / 账号与课程 / 运行状态 / 日志与审计 / 服务） */
 const PANES = ['overviewPanel', 'accountsPanel', 'runningPanel', 'adminPanel', 'logsPanel', 'visitsPanel', 'servicePanel'];
@@ -1077,6 +1082,7 @@ async function loadOverview() {
       kv('总学习进度（全部课程）', '<b>' + Number(ov.study_percent || 0).toFixed(0) + '%</b> · ' + (ov.study_done || 0) + ' / ' + (ov.study_total || 0) + ' 任务点 · ' + (ov.study_courses || 0) + ' 门课程') +
       kv('查课端口（无需口令）', listen) +
       kv('后台端口（账号登录）', adminListen) +
+      kv('永久封禁提示端口', esc(ov.host) + ':' + (ov.notice_port || 0) + scopeTxt + ' · 被永久封禁的 IP 访问查课端口会 302 跳转到此端口提示页') +
       kv('访问口令', flag(ov.token_enabled, '已开启', '未开启（仅本机监听时允许）')) +
       kv('运行时长', fmtDuration(ov.uptime_seconds)) +
       kv('网页后台 /admin', flag(ov.admin_enabled, '已启用', '已关闭')) +
@@ -1101,6 +1107,7 @@ function renderServiceInfo(ov) {
       kv('版本', 'v' + esc(ov.version)) +
       kv('查课端口（学员端，无需口令，记录 IP）', esc(ov.host) + ' : ' + ov.port + (ov.loopback_only ? '（仅本机）' : '（局域网可访问）')) +
       kv('后台端口（只提供 /admin，账号登录）', esc(ov.host) + ' : ' + (ov.admin_port || ov.port) + (ov.split_ports ? '（独立端口）' : '（与查课同端口）')) +
+      kv('永久封禁提示端口（被永久封禁的 IP 访问查课端口会跳转到此）', esc(ov.host) + ' : ' + (ov.notice_port || 0) + (ov.notice_enabled ? '（独立端口）' : '（未启用）')) +
       kv('后台访问口令', flag(ov.token_enabled, '已开启（仅保护后台端口）', '未设置')) +
       kv('运行时长', fmtDuration(ov.uptime_seconds)) +
       kv('网页后台', flag(ov.admin_enabled, '已启用', '已关闭')) +
@@ -1111,9 +1118,10 @@ function renderServiceInfo(ov) {
   const a = $('setLocalOnly'), b = $('setRequireToken');
   if (a) a.checked = !!ov.admin_local_only;
   if (b) b.checked = !!ov.admin_require_token;
-  const ap = $('adminPort'), pt = $('port');
+  const ap = $('adminPort'), pt = $('port'), np = $('noticePort');
   if (ap && ov.admin_port) ap.value = ov.admin_port;
   if (pt && ov.port) pt.value = ov.port;      // 后台页运行在后台端口上，查课端口要以概览数据为准
+  if (np && ov.notice_port) np.value = ov.notice_port;
 }
 async function refreshAlerts() {
   try {

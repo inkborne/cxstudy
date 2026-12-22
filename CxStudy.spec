@@ -28,6 +28,7 @@ datas = [
     ("app/browser/js/ocs_bridge.js", "app/browser/js"),
     ("app/server/index.html", "app/server"),
     ("app/server/admin.html", "app/server"),
+    ("app/server/blocked.html", "app/server"),
     ("DISCLAIMER.md", "."),
     ("app_icon_256.png", "."),
     # 自包含 Chrome headless shell：保留 H.264/AAC，无外置窗口，也不要求

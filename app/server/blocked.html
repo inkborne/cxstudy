@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>访问受限 · CxStudy 查课</title>
+<style>
+  :root {
+    --bg:#0E1116; --surface:#161B22; --border:#262E38; --text:#E8EDF4; --text-2:#96A2B3; --text-3:#6B7787;
+    --danger:#FF6B6B; --danger-soft:#2E1A1E; --danger-border:#5A3037; --accent:#0A84FF;
+  }
+  * { box-sizing:border-box; }
+  html, body { height:100%; margin:0; }
+  body {
+    display:flex; align-items:center; justify-content:center; padding:28px 18px;
+    background:var(--bg); color:var(--text);
+    font-family:"Microsoft YaHei UI","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .card {
+    width:100%; max-width:520px; padding:40px 34px 34px; text-align:center;
+    background:var(--surface); border:1px solid var(--border); border-radius:20px;
+    box-shadow:0 24px 70px rgba(0,0,0,.35);
+  }
+  .icon {
+    width:76px; height:76px; margin:0 auto 22px; border-radius:50%;
+    display:flex; align-items:center; justify-content:center;
+    background:var(--danger-soft); border:1px solid var(--danger-border); color:var(--danger);
+  }
+  .icon svg { width:38px; height:38px; }
+  h1 { margin:0 0 6px; font-size:22px; font-weight:700; letter-spacing:.01em; color:var(--text); }
+  .sub { margin:0 0 22px; font-size:13px; color:var(--text-3); letter-spacing:.08em; text-transform:uppercase; }
+  .msg {
+    margin:0; padding:16px 18px; border-radius:12px; font-size:16px; line-height:1.75; font-weight:600;
+    color:var(--danger); background:var(--danger-soft); border:1px solid var(--danger-border);
+  }
+  .meta { margin-top:18px; font-size:12px; color:var(--text-3); line-height:1.7; }
+  .meta code { color:var(--text-2); font-family:Consolas,"Cascadia Mono",monospace; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#F2F3F5; --surface:#FFFFFF; --border:#E1E4E9; --text:#1C1E21; --text-2:#5F6773; --text-3:#8A929E;
+            --danger:#D92D20; --danger-soft:#FDECEA; --danger-border:#F5C2BD; }
+    .card { box-shadow:0 24px 70px rgba(15,23,42,.12); }
+  }
+  @media (max-width:420px) { .card { padding:32px 20px 26px; } .msg { font-size:15px; } }
+</style>
+</head>
+<body>
+  <main class="card" role="alert" aria-live="assertive">
+    <div class="icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="9"></circle>
+        <path d="M5.7 5.7l12.6 12.6"></path>
+      </svg>
+    </div>
+    <h1>访问已被限制</h1>
+    <div class="sub">ACCESS DENIED</div>
+    <p class="msg">您的IP已被永久封禁，如有问题请联系管理员</p>
+    <div class="meta">来源 IP：<code>{{ip}}</code><br>本页面由 CxStudy 查课服务的安全策略生成</div>
+  </main>
+</body>
+</html>

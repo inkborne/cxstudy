@@ -101,7 +101,8 @@ def test_admin_page_console_and_light_theme_markers():
                    'id="btnSyncAllCourses"', "async function syncCourse(", "async function syncAllCourses(",
                    "sync-course", "/api/admin/courses/sync", "/api/admin/courses/sync-all",
                    "同步全部进度", "同步列表",
-                   'id="logAccount"', "总学习进度（全部课程）", "account_name", "row.account_name"):
+                   'id="logAccount"', "总学习进度（全部课程）", "account_name", "row.account_name",
+                   'id="noticePort"', "封禁提示端口", "永久封禁"):
         assert marker in html, marker
     code = html.split("<script>", 1)[1]
     assert "function withToken(" in code and "fetch(withToken(path)" in code

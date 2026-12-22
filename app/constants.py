@@ -127,6 +127,10 @@ DEFAULT_CONFIG: dict[str, str] = {
     "study.retry_times": "3",              # 单任务重试次数
     "study.fuse_failures": "15",           # 单账号连续失败熔断阈值（5 次太容易误伤限流场景）
     "study.confirm_timeout": "15",          # 服务端完成状态异步回写等待
+    # 定时刷课（默认关闭）：每天在 schedule.start ~ schedule.end 之间自动刷所有账号的已启用课程（跨夜也支持）
+    "schedule.enabled": "0",
+    "schedule.start": "07:00",
+    "schedule.end": "23:30",
     # 答题来源的优先级。默认 **local → online → ai**：
     # 先查本地题库（免费，AI 答过的题会自动存进来），再查在线接口（免费），
     # 都没有才花钱问 AI。以前默认 "ai,local,online" 会让每题都先走 AI，

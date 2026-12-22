@@ -39,6 +39,7 @@ from ..core.bus import (
 )
 from ..core.repo import AccountRepo, ConfigRepo, CourseRepo
 from ..engines.account import account_manager
+from ..scheduler.schedule import ScheduleRunner, collect_scheduled_units
 from ..scheduler.scheduler import Scheduler
 from ..scheduler.task import UnitState
 from .pages import (
@@ -172,7 +173,7 @@ class MainWindow(QMainWindow):
         # 版本号不做成顶栏徽标（badge），放状态栏右侧当一行灰字
         version = QLabel(VERSION_TAG)
         version.setObjectName("statusVersion")
-        version.setToolTip("测试版版本号")
+        version.setToolTip("当前版本号")
         self._version_label = version
 
         hl.addWidget(mark)
@@ -475,6 +476,20 @@ class MainWindow(QMainWindow):
         self.keep_timer.timeout.connect(self._keep_alive)
         self._apply_keep_alive()
 
+        # 定时刷课：默认关闭（schedule.enabled=0）；每 15 秒读一次配置判定，启动后延迟检查一次
+        self._schedule_runner = ScheduleRunner(
+            cfg_get=ConfigRepo.load_all,
+            enqueue_all=self._auto_start_scheduled,
+            stop_all=self._schedule_stop_all,
+            active_count=self._schedule_active_count,
+            on_event=lambda level, msg: emit_log(level, "schedule", msg),
+        )
+        self._schedule_timer = QTimer(self)
+        self._schedule_timer.setInterval(15000)
+        self._schedule_timer.timeout.connect(self._check_schedule)
+        self._schedule_timer.start()
+        QTimer.singleShot(2500, self._check_schedule)
+
         self._tray_hint_shown = False
         QTimer.singleShot(300, self._show_tray_icon)
         # 常驻看门狗：窗口可见或已隐藏都保持托盘登记；退出时由 _quit_app 停止。
@@ -680,8 +695,6 @@ class MainWindow(QMainWindow):
         label = ((acc or {}).get("remark")
                  or ((acc or {}).get("extra") or {}).get("name")
                  or (acc or {}).get("uid", ""))
-        from ..core.repo import CourseRepo
-
         units = []
         for ref in course_refs:
             course = CourseRepo.get(int(ref))
@@ -695,6 +708,13 @@ class MainWindow(QMainWindow):
             })
         if not units:
             return
+        accepted = self._submit_units(units)
+        self.status_label.setText(f"已提交 {accepted} 个课程任务")
+
+    def _submit_units(self, units: list[dict], *, switch_tab: bool = True) -> int:
+        """把课程单元提交给调度器（手动开始 / 定时刷课共用）。返回实际提交数量。"""
+        if not units:
+            return 0
         self.scheduler.config = ConfigRepo.load_all()
         try:
             self.scheduler.set_max_concurrency(
@@ -710,8 +730,37 @@ class MainWindow(QMainWindow):
             seen.add(key)
             self.scheduler.submit(**u)
             accepted += 1
-        self.tabs.setCurrentWidget(self.monitor_page)
-        self.status_label.setText(f"已提交 {accepted} 个课程任务")
+        if switch_tab:
+            self.tabs.setCurrentWidget(self.monitor_page)
+        return accepted
+
+    # ============================================================== 定时刷课
+    def _auto_start_scheduled(self) -> int:
+        """定时刷课到点自动启动：提交所有在线账号下已启用的未完成课程，返回提交数量。"""
+        units = collect_scheduled_units()
+        if not units:
+            return 0
+        accepted = self._submit_units(units, switch_tab=True)
+        if accepted:
+            self.status_label.setText(f"定时刷课已自动提交 {accepted} 个课程任务")
+        return accepted
+
+    def _schedule_stop_all(self) -> None:
+        self.scheduler.stop_all()
+
+    def _schedule_active_count(self) -> int:
+        try:
+            return int(self.scheduler.active_count)
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def _check_schedule(self, now=None) -> str:
+        """定时刷课判定（QTimer 每 15 秒调用一次；now 注入仅用于测试）。"""
+        try:
+            return self._schedule_runner.tick(now)
+        except Exception as exc:  # noqa: BLE001
+            emit_log("ERROR", "schedule", f"定时刷课判定异常：{type(exc).__name__}: {exc}")
+            return "error"
 
     def _on_run(self, payload: dict) -> None:
         if payload.get("all_done"):

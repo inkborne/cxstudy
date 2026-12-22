@@ -91,7 +91,7 @@ def firewall_rule_exists(port: int) -> bool:
 
 #: portal_visit.path → 中文行为（与 web 后台「访问记录」一致）
 VISIT_KIND = {"page": "打开查课页", "lookup": "学号查询", "refresh": "手动回源刷新", "ban": "封禁 10 分钟",
-              "manual_ban": "手动封禁 IP", "manual_unban": "手动解禁 IP"}
+              "manual_ban": "永久封禁 IP", "manual_unban": "手动解禁 IP"}
 
 
 class WebSettingsPage(QWidget):
@@ -354,6 +354,10 @@ class WebSettingsPage(QWidget):
         self.admin_port.setRange(1024, 65535)
         self.admin_port.setValue(8601)
         self.admin_port.setAlignment(Qt.AlignCenter)
+        self.notice_port = QSpinBox()
+        self.notice_port.setRange(1024, 65535)
+        self.notice_port.setValue(8602)
+        self.notice_port.setAlignment(Qt.AlignCenter)
 
         tok_wrap = QWidget()
         tl = QHBoxLayout(tok_wrap)
@@ -375,6 +379,7 @@ class WebSettingsPage(QWidget):
         self._row(body, "监听地址", "127.0.0.1 仅本机；0.0.0.0 同网可访问。", self.host)
         self._row(body, "查课端口", "学员端，无需口令，记录访问 IP。", self.port)
         self._row(body, "后台端口", "只提供 /admin 管理后台。", self.admin_port)
+        self._row(body, "封禁提示端口", "被永久封禁的 IP 访问查课端口会跳转到此端口的提示页。", self.notice_port)
         self._row(body, "后台访问口令", "仅保护后台端口；非本机留空自动生成。", tok_wrap, last=True)
         row1.addWidget(svc, 2)
         outer.addLayout(row1)
@@ -494,9 +499,9 @@ class WebSettingsPage(QWidget):
         self.ban_ip_input.setPlaceholderText("输入 IP 地址，如 192.168.1.100")
         self.ban_ip_input.setClearButtonEnabled(True)
         self.ban_ip_input.setFixedWidth(230)
-        self.ban_ip_input.setToolTip("输入要封禁 / 解禁的 IPv4 或 IPv6 地址；回车即封禁")
+        self.ban_ip_input.setToolTip("输入要永久封禁 / 解禁的 IPv4 或 IPv6 地址；回车即永久封禁")
         self.ban_ip_input.returnPressed.connect(self._ban_from_input)
-        self.btn_ban_input = MotionButton("封禁此 IP")
+        self.btn_ban_input = MotionButton("永久封禁此 IP")
         self.btn_ban_input.setObjectName("ghost")
         self.btn_ban_input.clicked.connect(self._ban_from_input)
         self.btn_unban_input = MotionButton("解禁此 IP")
@@ -506,7 +511,7 @@ class WebSettingsPage(QWidget):
         bar.addWidget(self.btn_ban_input)
         bar.addWidget(self.btn_unban_input)
         bar.addSpacing(6)
-        hint = QLabel("手动封禁直到解禁（重启仍生效）· 自动封禁 10 分钟 · 仅限制查课端口")
+        hint = QLabel("永久封禁直到解禁（重启仍生效；被永久封禁访问查课会直接跳转到封禁提示端口）· 自动封禁 10 分钟 · 仅限制查课端口")
         hint.setObjectName("dashHint")
         bar.addWidget(hint, 1)
         lay.addLayout(bar)
@@ -574,6 +579,11 @@ class WebSettingsPage(QWidget):
         except (TypeError, ValueError):
             admin_port = 8601
         self.admin_port.setValue(admin_port)
+        try:
+            notice_port = int(ConfigRepo.get("web.notice_port", "8602") or 8602)
+        except (TypeError, ValueError):
+            notice_port = 8602
+        self.notice_port.setValue(notice_port)
         self.token.setText(ConfigRepo.get("web.token", "") or "")
 
     def _lan_ip(self) -> str:
@@ -657,7 +667,7 @@ class WebSettingsPage(QWidget):
         if self.stat_ban_value.objectName() != want:
             self.stat_ban_value.setObjectName(want)
             self._repolish(self.stat_ban_value)
-        self.stat_ban_hint.setText("含手动封禁与自动封禁 · 可在下方解禁" if banned else "当前没有被封禁的 IP")
+        self.stat_ban_hint.setText("含永久封禁与自动封禁 · 可在下方解禁" if banned else "当前没有被封禁的 IP")
 
         rows = []
         for r in recs:
@@ -673,13 +683,15 @@ class WebSettingsPage(QWidget):
             ip_addr = str(r.get("ip") or "")
             info = self._ban_info(ip_addr)
             if info.get("banned"):
-                if info.get("manual"):
-                    st = "手动封禁 · 待解禁" if info.get("indefinite") else f"手动封禁 · 剩余 {int(info.get('remaining') or 0)} 秒"
+                if info.get("permanent"):
+                    st = "永久封禁"
+                elif info.get("manual"):
+                    st = f"手动封禁 · 剩余 {int(info.get('remaining') or 0)} 秒"
                 else:
                     st = f"封禁中 · 剩余 {int(info.get('remaining') or 0)} 秒"
             else:
                 st = "正常"
-            action_txt = "解禁" if info.get("banned") else "封禁"
+            action_txt = "解禁" if info.get("banned") else "永久封禁"
             ip_rows.append((ip_addr, str(int(r.get("hits") or 0)), str(int(r.get("lookups") or 0)),
                             r.get("first_seen") or "", r.get("last_seen") or "", st, action_txt))
         self._fill_table(self.ip_table, ip_rows, stretch_col=5)
@@ -694,8 +706,8 @@ class WebSettingsPage(QWidget):
                 it.setForeground(QBrush(QColor(theme_color("accent" if txt == "解禁" else "danger"))))
             except Exception:  # noqa: BLE001
                 pass
-            it.setToolTip("点击解除该 IP 的封禁（含自动封禁），立即恢复访问" if txt == "解禁"
-                          else "点击手动封禁该 IP（直到手动解禁），仅限制查课端口")
+            it.setToolTip("点击解除该 IP 的封禁（含永久封禁与自动封禁），立即恢复访问" if txt == "解禁"
+                          else "点击永久封禁该 IP（直到手动解禁；访问查课端口会跳转到封禁提示页面）")
         self.ip_empty.setVisible(not ip_rows)
 
         day_rows = [(str(r.get("day") or ""), str(int(r.get("hits") or 0)), str(int(r.get("ips") or 0)),
@@ -710,21 +722,23 @@ class WebSettingsPage(QWidget):
         host = self.host.text().strip() or "127.0.0.1"
         port = int(self.port.value())
         admin_port = int(self.admin_port.value())
+        notice_port = int(self.notice_port.value())
         token = self.token.text().strip()
-        if port == admin_port:
-            QMessageBox.warning(self, "启动失败", "查课端口与后台端口不能相同，请改成两个不同的端口。")
+        if len({port, admin_port, notice_port}) != 3:
+            QMessageBox.warning(self, "启动失败", "查课端口、后台端口与封禁提示端口必须互不相同，请改成三个不同的端口。")
             return
         try:
             from ...server import http_server  # noqa: PLC0415
 
-            self._httpd = http_server.start(host, port, token, admin_port=admin_port)
+            self._httpd = http_server.start(host, port, token, admin_port=admin_port, notice_port=notice_port)
             # 监听非回环地址且未填口令时，服务端会强制生成随机口令（仅保护后台端口）：取回生效值回填并持久化
             effective = http_server.get_token()
             real_admin_port = http_server.get_admin_port()
+            real_notice_port = http_server.get_notice_port()
         except (OSError, ValueError) as exc:
             QMessageBox.warning(
                 self, "启动失败",
-                f"端口 {port}（查课）/ {admin_port}（后台）可能被占用、地址不可用或两端口相同：\n{exc}")
+                f"端口 {port}（查课）/ {admin_port}（后台）/ {notice_port}（封禁提示）可能被占用、地址不可用或互相冲突：\n{exc}")
             self._httpd = None
             return
         token = effective
@@ -733,12 +747,13 @@ class WebSettingsPage(QWidget):
         ConfigRepo.set("web.host", host)
         ConfigRepo.set("web.port", str(port))
         ConfigRepo.set("web.admin_port", str(real_admin_port))
+        ConfigRepo.set("web.notice_port", str(real_notice_port))
         ConfigRepo.set("web.token", token)
-        # 只有监听非回环地址时才需要入站放行（查课与后台两个端口都要）；仅本机访问不弹 UAC。
+        # 只有监听非回环地址时才需要入站放行（查课、后台与封禁提示三个端口都要）；仅本机访问不弹 UAC。
         from ...server.http_server import _is_loopback  # noqa: PLC0415
 
         if not _is_loopback(host):
-            for p in (port, real_admin_port):
+            for p in (port, real_admin_port, real_notice_port):
                 if not firewall_rule_exists(p):
                     open_firewall(p)
         show_host = host if host not in ("0.0.0.0", "") else self._lan_ip()
@@ -819,14 +834,16 @@ class WebSettingsPage(QWidget):
         try:
             from ...server import http_server  # noqa: PLC0415
 
-            res = http_server.manual_ban_ip(ip, actor="桌面端")
+            res = http_server.permanent_ban_ip(ip, actor="桌面端")
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "封禁失败", f"封禁 IP 时出错：{exc}")
+            QMessageBox.warning(self, "永久封禁失败", f"封禁 IP 时出错：{exc}")
             return False
         if not res.get("ok"):
-            QMessageBox.warning(self, "封禁失败", str(res.get("message") or res.get("error") or "未知错误"))
+            QMessageBox.warning(self, "永久封禁失败", str(res.get("message") or res.get("error") or "未知错误"))
             return False
-        self.action_hint.setText(f"已封禁 IP {res['ip']}（{res.get('scope')}），仅限制查课端口；后台端口不受影响。")
+        port = http_server.get_notice_port()
+        where = f"（提示端口 {port}）" if port else ""
+        self.action_hint.setText(f"已永久封禁 IP {res['ip']}，直到手动解禁；该 IP 访问查课端口会直接跳转到封禁提示页面{where}，后台端口不受影响。")
         self._refresh_visits()
         return True
 
@@ -863,8 +880,8 @@ class WebSettingsPage(QWidget):
                 return
             self._do_unban(ip)
         else:
-            if not self._ask("封禁 IP", f"确定封禁 IP {ip}？\n封禁后该 IP 访问查课端口会被拒绝（HTTP 429），"
-                                       "直到你点击「解禁」为止；后台端口不受影响。"):
+            if not self._ask("永久封禁 IP", f"确定永久封禁 IP {ip}？\n封禁后该 IP 访问查课端口会被直接跳转到封禁提示页面"
+                                           "「您的IP已被永久封禁，如有问题请联系管理员」，直到你点击「解禁」为止；后台端口不受影响。"):
                 return
             self._do_ban(ip)
 
@@ -873,7 +890,7 @@ class WebSettingsPage(QWidget):
 
         ip = self.ban_ip_input.text().strip()
         if not ip:
-            QMessageBox.information(self, "提示", "请输入要封禁的 IP 地址。")
+            QMessageBox.information(self, "提示", "请输入要永久封禁的 IP 地址。")
             return
         if not http_server._valid_ip(ip):
             QMessageBox.warning(self, "IP 地址格式不正确", "请输入合法的 IPv4 或 IPv6 地址，例如 192.168.1.100。")
@@ -882,8 +899,8 @@ class WebSettingsPage(QWidget):
         if info.get("banned"):
             QMessageBox.information(self, "提示", f"IP {ip} 当前已在封禁中，无需重复封禁；如需解除请点「解禁此 IP」。")
             return
-        if not self._ask("封禁 IP", f"确定封禁 IP {ip}？\n封禁后该 IP 访问查课端口会被拒绝（HTTP 429），"
-                                   "直到你点击「解禁」为止；后台端口不受影响。"):
+        if not self._ask("永久封禁 IP", f"确定永久封禁 IP {ip}？\n封禁后该 IP 访问查课端口会被直接跳转到封禁提示页面"
+                                       "「您的IP已被永久封禁，如有问题请联系管理员」，直到你点击「解禁」为止；后台端口不受影响。"):
             return
         if self._do_ban(ip):
             self.ban_ip_input.clear()
@@ -921,21 +938,20 @@ class WebSettingsPage(QWidget):
         QDesktopServices.openUrl(QUrl(self._admin_url))
 
     def _open_firewall(self) -> None:
-        ports = [int(self.port.value()), int(self.admin_port.value())]
+        ports = [int(self.port.value()), int(self.admin_port.value()), int(self.notice_port.value())]
         opened = [open_firewall(p) for p in ports if not firewall_rule_exists(p)]
         if all(opened) or not opened:
             QMessageBox.information(
                 self, "已请求开放",
-                f"已请求以管理员权限开放入站：查课端口 {ports[0]}、后台端口 {ports[1]}。\n"
-                "若弹出 UAC 请点「是」，之后同一网络下的其他设备即可访问查课页。")
+                f"已请求以管理员权限开放入站：查课端口 {ports[0]}、后台端口 {ports[1]}、封禁提示端口 {ports[2]}。\n"
+                "若弹出 UAC 请点「是」，之后同一网络下的其他设备即可访问查课页与封禁提示页。")
         else:
             QMessageBox.warning(
                 self, "开放失败",
                 "未能自动提权。请右键程序「以管理员身份运行」，或手动执行：\n\n"
-                f'netsh advfirewall firewall add rule name="CxStudy Web {ports[0]}" '
-                f"dir=in action=allow protocol=TCP localport={ports[0]}\n"
-                f'netsh advfirewall firewall add rule name="CxStudy Web {ports[1]}" '
-                f"dir=in action=allow protocol=TCP localport={ports[1]}")
+                + "\n".join(
+                    f'netsh advfirewall firewall add rule name="CxStudy Web {p}" '
+                    f"dir=in action=allow protocol=TCP localport={p}" for p in ports))
 
     def _copy(self) -> None:
         if not self._is_running() or not self._running_url:
