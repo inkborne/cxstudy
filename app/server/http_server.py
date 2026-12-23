@@ -183,6 +183,16 @@ def _load_manual_bans() -> None:
         _manual_bans.update(fresh)
 
 
+def _push_security_notify(title: str, desp: str) -> None:
+    """安全事件（IP 封禁等）→ Server酱 推送；未启用推送时自动跳过，任何异常不影响主流程。"""
+    try:
+        from ..core.notify import notify_event  # noqa: PLC0415
+
+        notify_event("security", title, desp)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _valid_ip(ip: str) -> bool:
     try:
         ipaddress.ip_address(str(ip or "").strip())
@@ -316,6 +326,9 @@ def manual_ban_ip(ip: str, minutes: int | None = None, actor: str = "desktop", r
         db.execute("INSERT INTO portal_visit(ip,method,path,query_key,status,ua) VALUES(?,?,?,?,?,?)",
                    (target, "ADMIN", "manual_ban", scope, 200, str(actor or "")[:180]))
         _log_event("WARN", f"管理员 {actor} 手动封禁 IP {target}：{scope}")
+        _push_security_notify(
+            "CxStudy 安全告警：IP 被永久封禁" if until == 0.0 else "CxStudy 安全告警：IP 被封禁",
+            f"**查课端口 IP 封禁**\n\n- IP：{target}\n- 范围：{scope}\n- 操作者：{actor}\n- 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}")
     except Exception:  # noqa: BLE001
         logger.exception("record manual ban failed")
     logger.warning("manual ip ban: ip=%s by=%s scope=%s", target, actor, scope)
@@ -1921,6 +1934,9 @@ class Handler(BaseHTTPRequestHandler):
                 _log_event("WARN", f"查课端口封禁 IP {ip} 10 分钟：连续高强度访问（限速额度耗尽后第 {RATE_STRIKE_LIMIT} 次）")
             except Exception:  # noqa: BLE001
                 logger.exception("record portal ban failed")
+            _push_security_notify(
+                "CxStudy 安全告警：IP 被自动封禁 10 分钟",
+                f"**查课端口自动封禁**\n\n- IP：{ip}\n- 原因：连续高强度访问（限速额度耗尽后第 {RATE_STRIKE_LIMIT} 次）\n- 时长：10 分钟\n- 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}")
             msg = f"访问过于频繁，该 IP 已被封禁 10 分钟，请 {retry} 秒后再试"
             self._json({"error": "ip_banned", "message": msg, "retry_after": retry}, 429,
                        {"Retry-After": str(retry)})

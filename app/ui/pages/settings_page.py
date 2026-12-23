@@ -33,6 +33,7 @@ from ...core.repo import ConfigRepo
 
 
 from ..anim import MotionButton, CenteredComboBox
+from ..workers import run_async
 
 class SettingsPage(QWidget):
     #: 配置保存成功后发出；主窗口据此重启用停保活定时器等。
@@ -344,10 +345,64 @@ class SettingsPage(QWidget):
         self._widgets["schedule.enabled"].toggled.connect(lambda _c: self._refresh_schedule_state())
         grid.addWidget(schedule, 4, 0, 1, 2)
 
+        notify, notify_body = self._card(
+            "消息推送（Server酱）",
+            "默认关闭。在 https://sct.ftqq.com/ 用微信扫码登录后复制专属 SendKey（通常以 SCT 开头）填入下方，"
+            "打开开关即可把刷课结果推送到微信。免费版每天 5 条，以官方为准。",
+        )
+        self._add_setting(
+            notify_body, "启用消息推送",
+            "默认关闭；打开后按下方勾选的事件推送到 Server酱（微信）。",
+            self._check("notify.enabled", "开启"),
+        )
+        self._add_setting(
+            notify_body, "Server酱 SendKey",
+            "在 sct.ftqq.com 获取；只保存在本机配置，不写入日志或打包/发布内容。",
+            self._secret_line("notify.serverchan_key", "粘贴 Server酱 SendKey（SCT 开头）"),
+        )
+        event_wrap = QWidget()
+        ev = QHBoxLayout(event_wrap)
+        ev.setContentsMargins(0, 0, 0, 0)
+        ev.setSpacing(14)
+        for key, label in (
+            ("notify.event_run_done", "任务完成"),
+            ("notify.event_run_failed", "任务失败/异常"),
+            ("notify.event_account_alert", "账号异常"),
+            ("notify.event_schedule", "定时刷课"),
+            ("notify.event_security", "安全告警"),
+        ):
+            ev.addWidget(self._check(key, label))
+        ev.addStretch(1)
+        self._add_wide_setting(
+            notify_body, "推送事件",
+            "勾选需要推送到微信的事件（开关即时生效）。「账号异常」= 需重登/登录过期/风控/人脸验证；"
+            "「安全告警」= IP 自动封禁/永久封禁。",
+            event_wrap,
+        )
+        self.btn_notify_test = MotionButton("发送测试推送")
+        self.btn_notify_test.setObjectName("ghost")
+        self.btn_notify_test.clicked.connect(self._send_notify_test)
+        self._add_setting(
+            notify_body, "测试推送",
+            "先填好 SendKey 并保存配置，再点这里立即向 Server酱发送一条测试消息验证是否可用。",
+            self.btn_notify_test, last=True,
+        )
+        self.notify_state_label = QLabel("")
+        self.notify_state_label.setObjectName("settingDesc")
+        self.notify_state_label.setWordWrap(True)
+        notify_body.addSpacing(2)
+        notify_body.addWidget(self.notify_state_label)
+        notify_body.addSpacing(4)
+        self._widgets["notify.enabled"].toggled.connect(lambda _c: self._refresh_notify_state())
+        key_widget = self._widgets.get("notify.serverchan_key")
+        if isinstance(key_widget, QLineEdit):
+            key_widget.textChanged.connect(lambda _t: self._refresh_notify_state())
+        grid.addWidget(notify, 5, 0, 1, 2)
+
         self.hint = QLabel("当前展示的是本地数据库中的已保存配置。")
         self.hint.setObjectName("infoBanner")
         self.hint.setWordWrap(True)
-        grid.addWidget(self.hint, 5, 0, 1, 2)
+        grid.addWidget(self.hint, 6, 0, 1, 2)
 
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
@@ -499,6 +554,65 @@ class SettingsPage(QWidget):
             text = f"当前状态：已开启 · 每天 {start} → {end}" + ("（跨夜，次日结束）" if overnight else "") + "；时间修改后点「保存配置」生效。"
         self.schedule_state_label.setText(text)
 
+    def _refresh_notify_state(self) -> None:
+        if not hasattr(self, "notify_state_label"):
+            return
+        on_w = self._widgets.get("notify.enabled")
+        key_w = self._widgets.get("notify.serverchan_key")
+        if on_w is None or key_w is None:
+            return
+        cfg_key = str(ConfigRepo.get("notify.serverchan_key", "") or "").strip()
+        cur_key = key_w.text().strip() if isinstance(key_w, QLineEdit) else ""
+        if not on_w.isChecked():
+            text = "当前状态：已关闭（默认）。"
+        elif not (cur_key or cfg_key):
+            text = "当前状态：已开启，但尚未填写 Server酱 SendKey，推送不会发送。"
+        elif cur_key != cfg_key:
+            text = "当前状态：已开启 · 将推送到 Server酱（微信）；SendKey 修改后请点「保存配置」。"
+        else:
+            text = "当前状态：已开启 · 将推送到 Server酱（微信），已保存 SendKey。"
+        self.notify_state_label.setText(text)
+
+    def _send_notify_test(self) -> None:
+        key_w = self._widgets.get("notify.serverchan_key")
+        key = key_w.text().strip() if isinstance(key_w, QLineEdit) else ""
+        if not key:
+            QMessageBox.information(
+                self, "提示",
+                "请先填写 Server酱 SendKey（在 sct.ftqq.com/ 用微信扫码登录后复制，通常以 SCT 开头）。")
+            return
+        btn = self.btn_notify_test
+        btn.setEnabled(False)
+        btn.setText("发送中…")
+        from ...core.notify import notifier  # noqa: PLC0415
+
+        run_async(notifier.send_test_sync, on_done=self._after_notify_test,
+                  on_error=self._notify_test_error, send_key=key)
+
+    def _after_notify_test(self, res) -> None:
+        btn = getattr(self, "btn_notify_test", None)
+        if btn is not None:
+            btn.setEnabled(True)
+            btn.setText("发送测试推送")
+        res = res or {}
+        if res.get("ok"):
+            self.notify_state_label.setText("测试推送已发送：请查看微信「Server酱」消息。")
+            QMessageBox.information(self, "已发送", "Server酱 测试推送已发送成功，请查看微信。")
+        else:
+            err = str(res.get("error") or "未知错误")
+            self.notify_state_label.setText(f"测试推送失败：{err}")
+            QMessageBox.warning(
+                self, "发送失败",
+                f"Server酱 测试推送失败：{err}\n请检查 SendKey 是否正确、网络是否可用。")
+
+    def _notify_test_error(self, msg: str) -> None:
+        btn = getattr(self, "btn_notify_test", None)
+        if btn is not None:
+            btn.setEnabled(True)
+            btn.setText("发送测试推送")
+        self.notify_state_label.setText(f"测试推送失败：{msg}")
+        QMessageBox.warning(self, "发送失败", f"Server酱 测试推送异常：{msg}")
+
     def _double(self, key: str, lo: float, hi: float, decimals: int,
                 suffix: str = "") -> QDoubleSpinBox:
         widget = QDoubleSpinBox()
@@ -552,7 +666,7 @@ class SettingsPage(QWidget):
         self._widgets[key] = widget
         return widget
 
-    def _secret_line(self, key: str) -> QWidget:
+    def _secret_line(self, key: str, placeholder: str = "粘贴 API Key") -> QWidget:
         container = QWidget()
         layout = QHBoxLayout(container)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -560,7 +674,7 @@ class SettingsPage(QWidget):
         line = QLineEdit()
         line.setEchoMode(QLineEdit.Password)
         line.setClearButtonEnabled(True)
-        line.setPlaceholderText("粘贴 API Key")
+        line.setPlaceholderText(placeholder)
         show = QCheckBox("显示")
         show.toggled.connect(
             lambda checked: line.setEchoMode(QLineEdit.Normal if checked else QLineEdit.Password)
@@ -628,6 +742,7 @@ class SettingsPage(QWidget):
         self._sync_ai_controls(self.use_ai.isChecked())
         self._refresh_daxue_status()
         self._refresh_schedule_state()
+        self._refresh_notify_state()
 
     def _sync_ai_controls(self, enabled: bool) -> None:
         self.ai_model_edit.setEnabled(enabled)
@@ -760,6 +875,7 @@ class SettingsPage(QWidget):
             return
         self._refresh_daxue_status()
         self._refresh_schedule_state()
+        self._refresh_notify_state()
         emit_log("INFO", "config", "配置已保存")
         self.hint.setText("配置已保存。并发数在下次提交任务时生效，其余参数在下一轮任务开始时生效。")
         self.saved.emit()

@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 from ..constants import AccountState
 from ..core.bus import (
     EV_ACCOUNT,
+    EV_ERROR,
     EV_FACE_VERIFY,
     EV_PROGRESS,
     EV_QUEUE,
@@ -37,6 +38,7 @@ from ..core.bus import (
     bus,
     emit_log,
 )
+from ..core.notify import notify_event
 from ..core.repo import AccountRepo, ConfigRepo, CourseRepo
 from ..engines.account import account_manager
 from ..scheduler.schedule import ScheduleRunner, collect_scheduled_units
@@ -459,12 +461,13 @@ class MainWindow(QMainWindow):
         self.course_page.start_requested.connect(self._start_courses)
         self.course_page.only_mode_requested.connect(self._set_only_mode)
 
-        bus.on(EV_ACCOUNT, lambda _p: self.reload_accounts())
+        bus.on(EV_ACCOUNT, self._on_account_change)
         bus.on(EV_PROGRESS, self._on_progress)
         bus.on(EV_QUEUE, self._on_queue)
         # 配置保存后重启用停保活定时器（以前保存后不生效直到重启）
         self.settings_page.saved.connect(self._apply_keep_alive)
         bus.on(EV_RUN, self._on_run)
+        bus.on(EV_ERROR, self._on_error_event)
         bus.on(EV_FACE_VERIFY, self._on_face_verify)
 
     # ============================================================== 启动
@@ -482,7 +485,7 @@ class MainWindow(QMainWindow):
             enqueue_all=self._auto_start_scheduled,
             stop_all=self._schedule_stop_all,
             active_count=self._schedule_active_count,
-            on_event=lambda level, msg: emit_log(level, "schedule", msg),
+            on_event=self._on_schedule_event,
         )
         self._schedule_timer = QTimer(self)
         self._schedule_timer.setInterval(15000)
@@ -769,9 +772,130 @@ class MainWindow(QMainWindow):
                                   3000)
             self.bank_page.refresh_bank_tables()
             self.reload_accounts()
+            self._notify_run_done()
+            return
+        unit = payload.get("unit") or {}
+        if isinstance(unit, dict) and str(unit.get("state") or "") == "failed":
+            from ..core.notify import notify_event  # noqa: PLC0415
+
+            label = str(unit.get("label") or unit.get("course_name") or "课程任务")
+            err = str(unit.get("error") or "引擎执行失败")
+            notify_event(
+                "run_failed",
+                f"CxStudy 任务失败：{label}"[:60],
+                "**刷课任务失败**\n\n"
+                f"- 任务：{label}\n"
+                f"- 原因：{err[:300]}\n"
+                f"- 当前剩余队列：{payload.get('remaining', 0)}\n"
+                f"- 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
+            )
+
+    # ============================================================== 消息推送事件
+    def _account_display_name(self, account_id) -> str:
+        try:
+            acc = AccountRepo.get(int(account_id)) if account_id not in (None, "") else None
+        except Exception:  # noqa: BLE001
+            acc = None
+        if not acc:
+            return str(account_id or "未知账号")
+        extra = acc.get("extra") or {}
+        return str(acc.get("remark") or extra.get("name") or acc.get("uid") or f"账号{acc.get('id')}")
+
+    def _notify_run_done(self) -> None:
+        try:
+            from ..core.notify import notify_event  # noqa: PLC0415
+            from ..engines.progress import global_progress  # noqa: PLC0415
+
+            g = global_progress()
+            pct = float(g.get("percent") or 0.0)
+            notify_event(
+                "run_done",
+                "CxStudy 刷课全部完成",
+                "**全部刷课任务已结束**\n\n"
+                f"- 总学习进度：{pct:.0f}%（{g.get('done', 0)} / {g.get('total', 0)} 任务点，共 {g.get('courses', 0)} 门课）\n"
+                f"- 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
+            )
+        except Exception as exc:  # noqa: BLE001
+            emit_log("DEBUG", "notify", f"任务完成推送事件异常：{type(exc).__name__}")
+
+    def _on_schedule_event(self, level: str, msg: str) -> None:
+        emit_log(level, "schedule", msg)
+        try:
+            from ..core.notify import notify_event  # noqa: PLC0415
+
+            notify_event(
+                "schedule",
+                "CxStudy 定时刷课通知",
+                f"**定时刷课**\n\n- {msg}\n- 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _on_account_change(self, payload: dict) -> None:
+        self.reload_accounts()
+        try:
+            data = payload or {}
+            state = str(data.get("state") or "")
+            if state not in ("need_login", "expired", "risk", "disabled"):
+                return
+            from ..core.notify import notify_event  # noqa: PLC0415
+
+            aid = data.get("account_id")
+            name = self._account_display_name(aid)
+            labels = {"need_login": "需要重新登录", "expired": "登录已过期", "risk": "触发风控", "disabled": "已停用"}
+            note = str(data.get("note") or "").strip()
+            notify_event(
+                "account_alert",
+                f"CxStudy 账号异常：{name}"[:60],
+                "**学习通账号状态异常**\n\n"
+                f"- 账号：{name}\n"
+                f"- 状态：{labels.get(state, state)}（{state}）\n"
+                + (f"- 说明：{note[:300]}\n" if note else "")
+                + f"- 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _on_error_event(self, payload: dict) -> None:
+        try:
+            data = payload or {}
+            err = str(data.get("error") or "运行异常")
+            aid = data.get("account_id")
+            name = self._account_display_name(aid) if aid is not None else ""
+            from ..core.notify import notify_event  # noqa: PLC0415
+
+            notify_event(
+                "run_failed",
+                "CxStudy 运行异常",
+                "**运行异常**\n\n"
+                + (f"- 账号：{name}\n" if name else "")
+                + f"- 错误：{err[:300]}\n"
+                + (f"- 任务：{data.get('unit')}\n" if data.get("unit") else "")
+                + f"- 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
     def _on_face_verify(self, payload: dict) -> None:
         from .face_verify_dialog import FaceVerifyDialog
+
+        try:
+            from ..core.notify import notify_event  # noqa: PLC0415
+
+            data = payload or {}
+            aid = data.get("account_id")
+            name = self._account_display_name(aid) if aid is not None else ""
+            notify_event(
+                "account_alert",
+                "CxStudy 需要人脸验证",
+                "**学习通要求人脸信息采集验证**\n\n"
+                + (f"- 账号：{name}\n" if name else "")
+                + (f"- 任务：{str(data.get('task_title') or '')[:120]}\n" if data.get("task_title") else "")
+                + "- 处理：请打开 CxStudy 桌面端，用学习通 App 扫描弹窗二维码完成验证后任务会继续。\n"
+                + f"- 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
         current = getattr(self, "_face_dialog", None)
         if current is not None and current.isVisible():

@@ -131,6 +131,14 @@ DEFAULT_CONFIG: dict[str, str] = {
     "schedule.enabled": "0",
     "schedule.start": "07:00",
     "schedule.end": "23:30",
+    # 消息推送（Server酱·Turbo，https://sct.ftqq.com/）：默认关闭；SendKey 不写日志
+    "notify.enabled": "0",
+    "notify.serverchan_key": "",
+    "notify.event_run_done": "1",
+    "notify.event_run_failed": "1",
+    "notify.event_account_alert": "1",
+    "notify.event_schedule": "1",
+    "notify.event_security": "0",
     # 答题来源的优先级。默认 **local → online → ai**：
     # 先查本地题库（免费，AI 答过的题会自动存进来），再查在线接口（免费），
     # 都没有才花钱问 AI。以前默认 "ai,local,online" 会让每题都先走 AI，

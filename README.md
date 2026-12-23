@@ -2,7 +2,7 @@
 
 <div align="center">
 
-<a href="https://github.com/inkborne/cxstudy/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/inkborne/cxstudy?display_name=tag&label=release&style=flat-square&cache=010"></a>
+<a href="https://github.com/inkborne/cxstudy/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/inkborne/cxstudy?display_name=tag&label=release&style=flat-square&cache=011"></a>
 <a href="https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml"><img alt="Windows CI" src="https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml/badge.svg?branch=main"></a>
 <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/inkborne/cxstudy?style=flat-square&color=16A34A"></a>
 <br>
@@ -141,6 +141,8 @@ pip install -r requirements-dev.txt
 - 口令与学员端无关：查课地址永远是干净的 `http://内网IP:8600/`，二维码也只编码这个地址；后台口令只出现在管理员的后台地址里（首次带 `?token=` 打开后台后服务端写入 `HttpOnly` Cookie `cx_gate` 并 302 到干净地址，之后同一浏览器凭 Cookie 访问）。深/浅色跟随系统 `prefers-color-scheme`（后台 `/admin` 同样支持）。
 - **学员页没有任何后台入口**：顶栏只有「扫码分享」，没有「后台管理」链接；后台只能从桌面端「打开后台」或管理员保存的带口令地址进入。
 - **按 IP 限速与临时封禁**：同一 IP 在查课端口突发额度 20 次请求，令牌按 1 次/秒恢复；额度耗尽后仍继续的请求算「高强度访问」，120 秒内累计 **5 次**即把该 IP **封禁 10 分钟**——封禁期内查课端口所有路径都返回 `429`（JSON 含 `retry_after`，响应头 `Retry-After`，学员页提示条显示剩余秒数），到期自动解封。后台端口不受影响；封禁会记入后台「访问记录」（行为「封禁 10 分钟（高强度访问）」）与运行日志 WARN；重启服务清空计数。正常打开页面、查询、每 10 秒轮询远低于阈值。
+
+**消息推送（Server酱·Turbo，默认关闭）**：桌面端「配置 → 消息推送（Server酱）」用微信扫码登录 [sct.ftqq.com](https://sct.ftqq.com/) 获取专属 `SendKey`（通常以 `SCT` 开头）填入，打开「启用消息推送」并按需勾选事件即可推送到微信。底层为 Server酱 Turbo HTTP API：`POST https://sctapi.ftqq.com/<SendKey>.send`（表单 `title` ≤32 字、`desp` Markdown，`code==0` 成功）。可推送事件：**任务完成**（全部刷课结束，含总进度/完成任务点/课程数）、**任务失败/异常**（单元失败、运行异常）、**账号异常**（需重登/登录过期/风控/停用、人脸验证）、**定时刷课**（自动启动/自动停止/无可执行课程）、**安全告警**（IP 自动封禁/永久封禁，默认不勾选）。后台线程 + 队列发送不阻塞刷课，同类消息 30 秒去重；可点「发送测试推送」验证 SendKey。SendKey 只保存在本机配置、默认掩码，不写入运行日志或发布包。
 
 **定时刷课（默认关闭）**：桌面端「配置 → 定时刷课」可开启开关并调整开始/结束时间，默认 **07:00 → 23:30**（晚上 11 点半），支持跨夜（如 23:00 → 07:00）；开始与结束相同会被拒绝保存。开关立即生效，时间点「保存配置」后生效。开启后每 15 秒判定一次：到开始时间自动把**所有在线账号下已勾选（enabled=1）且未完成、已有任务点（total_points>0）的课程**提交给调度器（与手动「开始刷课」同一队列、同一引擎）；到结束时间自动停止本轮由定时任务启动的任务；窗口内用户手动停止或任务全部完成后同一窗口不再自动重启；重复 tick、空课程、关闭开关都不会误触发。配置键：`schedule.enabled`（默认 `"0"`）、`schedule.start`（默认 `"07:00"`）、`schedule.end`（默认 `"23:30"`）。运行日志模块 `schedule` 记录自动启动/停止/没有可执行课程。
 

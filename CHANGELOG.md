@@ -8,6 +8,43 @@
 > → UI 细节修复（下拉/菜单/账号操作列）+ 按 Qt 官方 `qt-ui-design` 技能优化（0.0.194）。
 > 0.0.184 的「液态玻璃」尝试实测有重影且无磨砂，已在 0.0.185 撤回。
 
+## 2026-12-23 — 消息推送（Server酱·Turbo）（0.1.1）
+
+新增消息推送功能，渠道为 **Server酱·Turbo**（https://sct.ftqq.com/ ，微信扫码获取专属 `SendKey`，HTTP API `POST https://sctapi.ftqq.com/<SendKey>.send`，表单 `title`（≤32 字）/`desp`（Markdown），返回 JSON `code==0` 为成功）。
+
+### 一、推送服务（`app/core/notify.py`）
+- `send_serverchan(send_key, title, desp, timeout=8, api_base=None)`：同步调用 Server酱 Turbo 接口；空 SendKey 直接返回 `empty_key` 不发请求；标题截断 32 字、正文截断 32000 字；网络异常 / 非 200 / `code!=0` 统一转成 `{"ok": False, "status", "error"}`，不抛异常；错误信息里的 SendKey 用 `***` 替换，日志绝不记录 SendKey。
+- `NotificationService`（全局单例 `notifier`）：
+  - 配置读取 `notify.enabled`（默认 `"0"` 关闭）、`notify.serverchan_key`、事件开关 `notify.event_run_done / run_failed / account_alert / schedule / security`（默认前四个开、安全告警关）。
+  - `notify_sync(event,title,desp)` 同步入口：未启用 → `skipped disabled`；无 key → `no_key`；事件未勾选 → `event_disabled`；同一 `(event,title)` 30 秒内去重；通过后发送并把结果写 `run_log`（模块 `notify`：成功 INFO「Server酱推送成功：…」/ 失败 WARN，不含 key）。
+  - `notify()` 非阻塞入口：后台守护线程 + 队列发送，不阻塞刷课主流程；`notify_event()` 便捷封装任何异常都不影响主流程。
+  - `send_test_sync()` 配置页「发送测试推送」：绕过总开关/事件/去重强制发送，但必须有 SendKey；正文包含“收到它说明 Server酱 SendKey 配置正确”等说明。
+- 配置默认值（`constants.DEFAULT_CONFIG`）新增 7 个 `notify.*` 键；旧配置自动回落默认值，**默认关闭**。
+
+### 二、主窗口事件钩子（`app/ui/main_window.py`）
+- **任务完成**：`EV_RUN` 且 `all_done=True` → `run_done`：「CxStudy 刷课全部完成」，正文含总学习进度百分比/完成数/总任务点数/课程数（`global_progress()`）与时间。
+- **任务失败/异常**：`EV_RUN` 中单元 `state=failed` → `run_failed`「CxStudy 任务失败：<标签>」，正文含课程、错误原因、剩余队列；`EV_ERROR` → `run_failed`「CxStudy 运行异常」，含账号名、错误、unit。
+- **账号异常**：`EV_ACCOUNT` 状态为 `need_login / expired / risk / disabled` → `account_alert`「CxStudy 账号异常：<备注/姓名>」，正文含状态中文说明与 note；`EV_FACE_VERIFY`（人脸采集验证遮罩）→ `account_alert`「CxStudy 需要人脸验证」，含账号、任务标题与处理提示（打开桌面端用学习通 App 扫码）。
+- **定时刷课**：`ScheduleRunner.on_event` 改为 `_on_schedule_event`：照常 `emit_log(level,"schedule",msg)`，同时推 `schedule` 事件「CxStudy 定时刷课通知」，正文为自动启动/停止/无课程等消息与时间。
+- **安全告警**：`http_server` 自动限速封禁（10 分钟）与手动/永久封禁 IP 时额外 `notify_event("security", …)`（默认事件开关关闭，开启后微信告警含 IP、原因、时长、操作者、时间）。
+
+### 三、配置页界面（`app/ui/pages/settings_page.py`）
+- 「配置」页新增全宽卡片「**消息推送（Server酱）**」（在定时刷课卡片下方）：
+  - 「启用消息推送」开关（`notify.enabled`，默认不勾选，开关即时落库）；
+  - 「Server酱 SendKey」密码输入框（`_secret_line` 支持自定义 placeholder「粘贴 Server酱 SendKey（SCT 开头）」，带「显示」勾选）；
+  - 「推送事件」宽行 5 个复选框：任务完成、任务失败/异常、账号异常、定时刷课、安全告警（开关即时生效；默认前四个开、安全告警关）；
+  - 「发送测试推送」按钮（异步 `run_async(notifier.send_test_sync, send_key=当前输入框)`，点击变「发送中…」，成功/失败弹窗提示并恢复按钮）；空 SendKey 只提示不发请求；
+  - 状态行实时显示：已关闭（默认）/ 已开启但未填写 SendKey / SendKey 修改后需保存 / 已保存 SendKey 将推送到 Server酱（微信）。`load()`/`save()` 调用 `_refresh_notify_state()`，SendKey 属普通配置随「保存配置」落库；密码框默认掩码，不写日志。
+- 卡片副标题直接给出获取地址 `https://sct.ftqq.com/` 与免费版每天 5 条（以官方为准）提示。
+
+### 验证
+- 新增 `tests/test_notify.py` 4 项（本地 HTTP 桩服务，不访问外网）：
+  1. 协议：POST `/<SendKey>.send`、表单 `title/desp`、标题截断 32 字、成功 `code=0`、业务错误 `code!=0`、HTTP 500、空 key 不发请求、网络错误文本不含 SendKey；
+  2. 过滤/去重/异步：默认关闭 skipped、无 key no_key、事件未勾选 event_disabled、允许事件发送成功且同类 60s 去重、`notify()` 后台线程实际发出、运行日志成功/失败记录且不含 SendKey、`send_test_sync` 强制发送与空 key；
+  3. 配置页：默认关闭/空 key 掩码/事件默认勾选（安全告警关）、开关即时落库、填 key 未保存提示、保存落库、空 key 点测试只提示、有 key 点测试走 `run_async` 并传当前 key、回调恢复按钮与成功/失败状态、`load()` 恢复配置；
+  4. 主窗口事件钩子（monkeypatch `notify_event` 捕获）：run_done 含总进度 25%（5/20）；schedule 事件同时写 `schedule` 模块运行日志（account_id=None）；account_alert 含备注名/需要重新登录/Cookie 已失效、online 状态不推；run_failed 运行异常含账号名与错误。
+- **全量测试 401 项通过**（原 397 + 4）。离屏 GUI 深/浅主题冒烟自检通过；截图已更新。
+
 ## 2026-12-22 — CxStudy 0.1.0 正式版：永久封禁 IP 独立提示端口 + 定时刷课（首个正式版本）
 
 > **0.1.0 正式版**：这是 CxStudy 的首个正式版本。版本号由 0.0.206 直接升至 **0.1.0**；界面版本标识由「测试版 x」改为「**正式版 0.1.0**」，Windows 文件属性同步为 `0.1.0.0`。本地未发布的 0.0.207 迭代已并入本正式版（不再单独发布 0.0.207）。本版在已发布的 v0.0.206 基础上新增以下两项功能（默认配置向后兼容）：
