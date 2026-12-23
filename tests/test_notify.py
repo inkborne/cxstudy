@@ -291,3 +291,44 @@ def test_mainwindow_notify_event_hooks(tmp_path, monkeypatch):
     ev, title, desp = captured[-1]
     assert ev == "run_failed" and "运行异常" in title and "示例同学" in desp and "boom" in desp
     db.close_current()
+
+
+def test_run_done_push_includes_account_and_course_details(tmp_path, monkeypatch):
+    """任务完成推送必须带账号姓名/学号、账号进度、每门科目的进度/本次处理量/耗时/失败原因。"""
+    _fresh(tmp_path, "notify_rich.db")
+    import app.ui.main_window as mw  # noqa: PLC0415
+    from app.core.repo import AccountRepo, CourseRepo  # noqa: PLC0415
+
+    a1 = AccountRepo.upsert(uid="u-rich", phone="1", extra={"name": "示例同学", "uname": "2025000001"})
+    AccountRepo.set_remark(a1, "示例同学")
+    c1 = CourseRepo.upsert(a1, "c1", "cl1", "示例课程")
+    CourseRepo.set_counts(c1, 20, 18, "running")
+    c2 = CourseRepo.upsert(a1, "c2", "cl2", "失败课程")
+    CourseRepo.set_counts(c2, 10, 3, "running")
+    captured = []
+    monkeypatch.setattr("app.core.notify.notify_event", lambda event, title, desp="": captured.append((event, title, desp)) or {"ok": True})
+
+    class DummyWin:
+        _account_display_name = mw.MainWindow._account_display_name
+        _fmt_elapsed = staticmethod(mw.MainWindow._fmt_elapsed)
+        _notify_run_done = mw.MainWindow._notify_run_done
+
+    units = [
+        {"account_id": a1, "account_label": "示例同学", "course_ref": c1, "course_name": "示例课程",
+         "state": "finished", "stat": {"total": 20, "done": 18, "skipped": 2, "failed": 0}, "elapsed": 125.0, "error": ""},
+        {"account_id": a1, "account_label": "示例同学", "course_ref": c2, "course_name": "失败课程",
+         "state": "failed", "stat": {"total": 10, "done": 3, "skipped": 0, "failed": 1}, "elapsed": 65.0, "error": "视频被拒"},
+    ]
+    DummyWin()._notify_run_done(units)
+    ev, title, desp = captured[-1]
+    assert ev == "run_done" and title == "CxStudy 刷课全部完成"
+    assert "总学习进度：70%" in desp and "21 / 30 任务点 · 2 门课程" in desp
+    assert "本次运行：1 个账号 · 2 门科目" in desp and "完成 1 / 失败 1" in desp
+    assert "### 账号：示例同学（学号 2025000001）" in desp
+    assert "账号进度：70%（21 / 30 任务点 · 2 门课程）" in desp
+    assert "✅ **示例课程** — 已完成" in desp
+    assert "课程进度 18 / 20 任务点（90%，进行中）" in desp
+    assert "本次处理 18 / 20 任务点，跳过 2" in desp
+    assert "耗时 2:05" in desp
+    assert "❌ **失败课程** — 失败" in desp and "失败 1" in desp and "耗时 1:05" in desp and "原因：视频被拒" in desp
+    db.close_current()

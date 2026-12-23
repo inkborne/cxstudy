@@ -111,6 +111,8 @@ class Scheduler(QObject if HAS_QT else object):  # type: ignore[misc]
         self._running: dict[str, TaskUnit] = {}
         self._running_accounts: dict[int, int] = {}
         self._finished: list[TaskUnit] = []
+        #: 当前这一批（从有活动任务 → 全部结束）完成的单元，用于「全部完成」推送里的账号/科目明细
+        self._batch_finished: list[TaskUnit] = []
         self.pool = QThreadPool() if HAS_QT else None
         if self.pool:
             self.pool.setMaxThreadCount(self.max_concurrency)
@@ -249,9 +251,15 @@ class Scheduler(QObject if HAS_QT else object):  # type: ignore[misc]
         if not running:
             self._maybe_all_done()
 
+    def _emit_all_done(self) -> None:
+        with self._lock:
+            batch = [u.as_dict() for u in self._batch_finished]
+            self._batch_finished.clear()
+        bus.emit(EV_RUN, {"unit": None, "remaining": 0, "all_done": True, "finished": batch})
+
     def _maybe_all_done(self) -> None:
         if self.active_count == 0:
-            bus.emit(EV_RUN, {"unit": None, "remaining": 0, "all_done": True})
+            self._emit_all_done()
 
     def set_max_concurrency(self, value: int) -> None:
         self.max_concurrency = max(1, min(8, int(value)))
@@ -336,6 +344,8 @@ class Scheduler(QObject if HAS_QT else object):  # type: ignore[misc]
                 self._running_accounts.pop(unit.account_id, None)
             self._finished.append(unit)
             del self._finished[:-50]   # 只保留最近 50 条，防止无界增长
+            self._batch_finished.append(unit)
+            del self._batch_finished[:-100]
         emit_log("INFO", MODULE,
                  f"单元结束：{unit.label} → {unit.state} "
                  f"({unit.stat.get('done', 0)}/{unit.stat.get('total', 0)})",
@@ -344,7 +354,7 @@ class Scheduler(QObject if HAS_QT else object):  # type: ignore[misc]
         self._broadcast_queue()
         self._schedule_pump()
         if self.active_count == 0:
-            bus.emit(EV_RUN, {"unit": None, "remaining": 0, "all_done": True})
+            self._emit_all_done()
 
     def _broadcast_queue(self) -> None:
         bus.emit(EV_QUEUE, self.snapshot())

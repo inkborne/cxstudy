@@ -37,13 +37,24 @@
   - 状态行实时显示：已关闭（默认）/ 已开启但未填写 SendKey / SendKey 修改后需保存 / 已保存 SendKey 将推送到 Server酱（微信）。`load()`/`save()` 调用 `_refresh_notify_state()`，SendKey 属普通配置随「保存配置」落库；密码框默认掩码，不写日志。
 - 卡片副标题直接给出获取地址 `https://sct.ftqq.com/` 与免费版每天 5 条（以官方为准）提示。
 
+### 四、推送内容增强（告别简陋：带姓名、学号、科目详情）
+- **调度器批次明细**：`TaskUnit.as_dict()` 新增 `account_label / course_name`；`Scheduler` 新增 `_batch_finished` 记录本批次（从有活动任务到全部结束）完成单元，`_emit_all_done()` 在 `EV_RUN all_done` 负载里带上 `finished` 列表（含 state/stat/elapsed/error/course_ref/account_id/course_name/account_label）。
+- **任务完成推送（run_done）重写**：`MainWindow._notify_run_done(finished)`：
+  - 顶部：总学习进度百分比、done/total 任务点、课程数；
+  - 汇总：本次运行账号数、科目数、完成/失败/其它门数；
+  - 按账号分组：`### 账号：<备注或姓名>（学号 <uname>）`，账号进度（`account_progress` 的百分比/done/total/课程数）；
+  - 每门科目一行：✅ 已完成 / ❌ 失败 / ⏹ 已停止 + 课程名 + 课程进度 `done / total 任务点（百分比，状态）` + 本次处理量（含跳过/失败数）+ 耗时（`M:SS`/`H:MM:SS`）+ 失败原因（截断 160 字）；
+  - 无批次明细时兜底按账号列出进度与「已完成科目」清单；正文上限 30000 字。
+- **其它事件补齐明细**：任务失败标题改为「CxStudy 任务失败：<账号名> / <科目名>」，正文加账号、科目、课程进度、本次处理量、原因、剩余队列；账号异常加学号/UID；定时刷课自动启动列出本次启动的账号→科目清单（`_last_scheduled_units`）。
+- 测试新增 `test_run_done_push_includes_account_and_course_details`（示例 2 门课：完成 18/20 跳过 2 耗时 2:05、失败 3/10 失败 1 耗时 1:05 原因「视频被拒」，账号示例同学学号 2025000001，账号进度 70% 21/30），全量 **402 项通过**；重新打包 0.1.1（新哈希见发布说明）。
+
 ### 验证
-- 新增 `tests/test_notify.py` 4 项（本地 HTTP 桩服务，不访问外网）：
+- 新增 `tests/test_notify.py` 5 项（本地 HTTP 桩服务，不访问外网）：
   1. 协议：POST `/<SendKey>.send`、表单 `title/desp`、标题截断 32 字、成功 `code=0`、业务错误 `code!=0`、HTTP 500、空 key 不发请求、网络错误文本不含 SendKey；
   2. 过滤/去重/异步：默认关闭 skipped、无 key no_key、事件未勾选 event_disabled、允许事件发送成功且同类 60s 去重、`notify()` 后台线程实际发出、运行日志成功/失败记录且不含 SendKey、`send_test_sync` 强制发送与空 key；
   3. 配置页：默认关闭/空 key 掩码/事件默认勾选（安全告警关）、开关即时落库、填 key 未保存提示、保存落库、空 key 点测试只提示、有 key 点测试走 `run_async` 并传当前 key、回调恢复按钮与成功/失败状态、`load()` 恢复配置；
   4. 主窗口事件钩子（monkeypatch `notify_event` 捕获）：run_done 含总进度 25%（5/20）；schedule 事件同时写 `schedule` 模块运行日志（account_id=None）；account_alert 含备注名/需要重新登录/Cookie 已失效、online 状态不推；run_failed 运行异常含账号名与错误。
-- **全量测试 401 项通过**（原 397 + 4）。离屏 GUI 深/浅主题冒烟自检通过；截图已更新。
+- **全量测试 402 项通过**（原 397 + `tests/test_notify.py` 5 项）。离屏 GUI 深/浅主题冒烟自检通过；截图已更新。
 
 ## 2026-12-22 — CxStudy 0.1.0 正式版：永久封禁 IP 独立提示端口 + 定时刷课（首个正式版本）
 

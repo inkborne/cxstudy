@@ -744,6 +744,7 @@ class MainWindow(QMainWindow):
         if not units:
             return 0
         accepted = self._submit_units(units, switch_tab=True)
+        self._last_scheduled_units = list(units) if accepted else []
         if accepted:
             self.status_label.setText(f"定时刷课已自动提交 {accepted} 个课程任务")
         return accepted
@@ -772,22 +773,35 @@ class MainWindow(QMainWindow):
                                   3000)
             self.bank_page.refresh_bank_tables()
             self.reload_accounts()
-            self._notify_run_done()
+            self._notify_run_done(payload.get("finished") or [])
             return
         unit = payload.get("unit") or {}
         if isinstance(unit, dict) and str(unit.get("state") or "") == "failed":
             from ..core.notify import notify_event  # noqa: PLC0415
 
-            label = str(unit.get("label") or unit.get("course_name") or "课程任务")
             err = str(unit.get("error") or "引擎执行失败")
+            aid = unit.get("account_id")
+            name = self._account_display_name(aid) if aid is not None else str(unit.get("account_label") or "")
+            ref = unit.get("course_ref")
+            course = CourseRepo.get(int(ref)) if ref else None
+            cname = str(unit.get("course_name") or (course or {}).get("name") or unit.get("label") or "课程任务")
+            stat = unit.get("stat") or {}
+            detail = []
+            if course and int(course.get("total_points") or 0) > 0:
+                cdone = int(course.get("done_points") or 0); ctot = int(course.get("total_points") or 0)
+                detail.append(f"课程进度 {cdone}/{ctot}（{cdone / ctot * 100:.0f}%）")
+            if int(stat.get("total") or 0) > 0:
+                detail.append(f"本次处理 {int(stat.get('done') or 0)}/{int(stat.get('total') or 0)}（失败 {int(stat.get('failed') or 0)}）")
             notify_event(
                 "run_failed",
-                f"CxStudy 任务失败：{label}"[:60],
+                f"CxStudy 任务失败：{name} / {cname}"[:60],
                 "**刷课任务失败**\n\n"
-                f"- 任务：{label}\n"
-                f"- 原因：{err[:300]}\n"
-                f"- 当前剩余队列：{payload.get('remaining', 0)}\n"
-                f"- 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
+                + (f"- 账号：{name}\n" if name else "")
+                + f"- 科目：{cname}\n"
+                + ("- " + "；".join(detail) + "\n" if detail else "")
+                + f"- 原因：{err[:300]}\n"
+                + f"- 当前剩余队列：{payload.get('remaining', 0)}\n"
+                + f"- 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
             )
 
     # ============================================================== 消息推送事件
@@ -801,20 +815,129 @@ class MainWindow(QMainWindow):
         extra = acc.get("extra") or {}
         return str(acc.get("remark") or extra.get("name") or acc.get("uid") or f"账号{acc.get('id')}")
 
-    def _notify_run_done(self) -> None:
+    @staticmethod
+    def _fmt_elapsed(seconds) -> str:
+        try:
+            total = max(0, int(round(float(seconds or 0))))
+        except (TypeError, ValueError):
+            total = 0
+        h, rest = divmod(total, 3600)
+        m, s = divmod(rest, 60)
+        return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+    def _notify_run_done(self, finished=None) -> None:
+        """全部刷课任务结束推送：总进度 + 每个账号（姓名/学号）+ 本次科目明细（进度/耗时/失败原因）。"""
         try:
             from ..core.notify import notify_event  # noqa: PLC0415
-            from ..engines.progress import global_progress  # noqa: PLC0415
+            from ..engines.progress import account_progress, global_progress  # noqa: PLC0415
+            from ..scheduler.task import UnitState  # noqa: PLC0415
 
             g = global_progress()
             pct = float(g.get("percent") or 0.0)
-            notify_event(
-                "run_done",
-                "CxStudy 刷课全部完成",
-                "**全部刷课任务已结束**\n\n"
-                f"- 总学习进度：{pct:.0f}%（{g.get('done', 0)} / {g.get('total', 0)} 任务点，共 {g.get('courses', 0)} 门课）\n"
-                f"- 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
-            )
+            units = [u for u in (finished or []) if isinstance(u, dict)]
+            lines = ["**全部刷课任务已结束**", "",
+                     f"**总学习进度：{pct:.0f}%**（{g.get('done', 0)} / {g.get('total', 0)} 任务点 · {g.get('courses', 0)} 门课程）", ""]
+            state_text = {
+                UnitState.FINISHED: "已完成", UnitState.FAILED: "失败",
+                UnitState.STOPPED: "已停止", UnitState.CANCELLED: "已取消",
+                UnitState.PAUSED: "已暂停", UnitState.RUNNING: "运行中",
+            }
+            state_icon = {UnitState.FINISHED: "✅", UnitState.FAILED: "❌", UnitState.STOPPED: "⏹"}
+
+            if units:
+                groups: dict[int, list[dict]] = {}
+                for u in units:
+                    try:
+                        key = int(u.get("account_id") or 0)
+                    except (TypeError, ValueError):
+                        key = 0
+                    groups.setdefault(key, []).append(u)
+                ok_n = sum(1 for u in units if str(u.get("state") or "") == UnitState.FINISHED)
+                fail_n = sum(1 for u in units if str(u.get("state") or "") == UnitState.FAILED)
+                other_n = len(units) - ok_n - fail_n
+                summ = f"**本次运行：{len(groups)} 个账号 · {len(units)} 门科目**（完成 {ok_n}"
+                if fail_n:
+                    summ += f" / 失败 {fail_n}"
+                if other_n:
+                    summ += f" / 其它 {other_n}"
+                lines += [summ + "）", ""]
+
+                def _acc_name(aid: int, fallback: str = "") -> str:
+                    if aid <= 0:
+                        return fallback or "未知账号"
+                    return self._account_display_name(aid)
+
+                for aid in sorted(groups, key=lambda x: _acc_name(x)):
+                    us = groups[aid]
+                    name = _acc_name(aid, str(us[0].get("account_label") or ""))
+                    acc_info = AccountRepo.get(aid) if aid > 0 else None
+                    extra = (acc_info or {}).get("extra") or {}
+                    uname = str(extra.get("uname") or "")
+                    ap = account_progress(aid) if aid > 0 else {"percent": 0.0, "done": 0, "total": 0, "courses": 0}
+                    lines.append(f"### 账号：{name}" + (f"（学号 {uname}）" if uname else ""))
+                    lines.append(f"- 账号进度：{float(ap.get('percent') or 0):.0f}%（{ap.get('done', 0)} / {ap.get('total', 0)} 任务点 · {ap.get('courses', 0)} 门课程）")
+                    for u in us:
+                        state = str(u.get("state") or "")
+                        ref = u.get("course_ref")
+                        try:
+                            course = CourseRepo.get(int(ref)) if ref else None
+                        except (TypeError, ValueError):
+                            course = None
+                        cname = str(u.get("course_name") or (course or {}).get("name") or u.get("label") or f"课程#{ref}")
+                        icon = state_icon.get(state, "▪")
+                        st_txt = state_text.get(state, state or "结束")
+                        bits: list[str] = []
+                        if course and int(course.get("total_points") or 0) > 0:
+                            cdone = int(course.get("done_points") or 0)
+                            ctot = int(course.get("total_points") or 0)
+                            cst = "已完成" if cdone >= ctot else ("进行中" if cdone > 0 else "未开始")
+                            bits.append(f"课程进度 {cdone} / {ctot} 任务点（{cdone / ctot * 100:.0f}%，{cst}）")
+                        elif course:
+                            bits.append("课程进度 0 / 0（暂无任务点）")
+                        stat = u.get("stat") or {}
+                        st_total = int(stat.get("total") or 0)
+                        if st_total > 0:
+                            st_bits = [f"本次处理 {int(stat.get('done') or 0)} / {st_total} 任务点"]
+                            if int(stat.get("skipped") or 0):
+                                st_bits.append(f"跳过 {int(stat.get('skipped') or 0)}")
+                            if int(stat.get("failed") or 0):
+                                st_bits.append(f"失败 {int(stat.get('failed') or 0)}")
+                            bits.append("，".join(st_bits))
+                        try:
+                            elapsed = float(u.get("elapsed") or 0.0)
+                        except (TypeError, ValueError):
+                            elapsed = 0.0
+                        if elapsed > 0:
+                            bits.append(f"耗时 {self._fmt_elapsed(elapsed)}")
+                        if state == UnitState.FAILED and u.get("error"):
+                            bits.append(f"原因：{str(u.get('error'))[:160]}")
+                        lines.append(f"- {icon} **{cname}** — {st_txt}" + ("：" + "；".join(bits) if bits else ""))
+                    lines.append("")
+            else:
+                # 兜底（拿不到本次批次明细时）：按账号列出进度与已完成科目
+                for acc in AccountRepo.list_all():
+                    aid = int(acc["id"])
+                    ap = account_progress(aid)
+                    if not ap["courses"]:
+                        continue
+                    extra = acc.get("extra") or {}
+                    name = str(acc.get("remark") or extra.get("name") or acc.get("uid") or f"账号{aid}")
+                    uname = str(extra.get("uname") or "")
+                    lines.append(f"### 账号：{name}" + (f"（学号 {uname}）" if uname else ""))
+                    lines.append(f"- 账号进度：{float(ap.get('percent') or 0):.0f}%（{ap.get('done', 0)} / {ap.get('total', 0)} 任务点 · {ap.get('courses', 0)} 门课程）")
+                    done_courses = []
+                    for c in CourseRepo.list_for_account(aid):
+                        tot = int(c.get("total_points") or 0)
+                        dn = min(int(c.get("done_points") or 0), tot)
+                        if str(c.get("status") or "") == "finished" or (tot > 0 and dn >= tot):
+                            done_courses.append(f"{c.get('name') or '未命名'}（{dn}/{tot}）")
+                    if done_courses:
+                        shown = "、".join(done_courses[:15]) + (" 等" if len(done_courses) > 15 else "")
+                        lines.append(f"- 已完成科目（{len(done_courses)} 门）：{shown}")
+                    lines.append("")
+            lines.append(f"时间：{time.strftime('%Y-%m-%d %H:%M:%S')}")
+            desp = "\n".join(lines).strip()[:30000]
+            notify_event("run_done", "CxStudy 刷课全部完成", desp)
         except Exception as exc:  # noqa: BLE001
             emit_log("DEBUG", "notify", f"任务完成推送事件异常：{type(exc).__name__}")
 
@@ -823,11 +946,22 @@ class MainWindow(QMainWindow):
         try:
             from ..core.notify import notify_event  # noqa: PLC0415
 
-            notify_event(
-                "schedule",
-                "CxStudy 定时刷课通知",
-                f"**定时刷课**\n\n- {msg}\n- 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
-            )
+            lines = ["**定时刷课**", "", f"- {msg}"]
+            units = list(getattr(self, "_last_scheduled_units", []) or [])
+            if units and ("自动启动" in msg or "自动提交" in msg):
+                groups: dict[str, list[str]] = {}
+                for u in units:
+                    groups.setdefault(str(u.get("account_label") or "未知账号"), []).append(str(u.get("course_name") or f"课程#{u.get('course_ref')}"))
+                lines.append(f"- 本次自动启动：{len(groups)} 个账号 · {len(units)} 门科目")
+                for name in sorted(groups):
+                    names = "、".join(groups[name][:15]) + (" 等" if len(groups[name]) > 15 else "")
+                    lines.append(f"  - {name}：{names}")
+                try:
+                    self._last_scheduled_units = []
+                except Exception:  # noqa: BLE001
+                    pass
+            lines.append(f"- 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}")
+            notify_event("schedule", "CxStudy 定时刷课通知", "\n".join(lines))
         except Exception:  # noqa: BLE001
             pass
 
@@ -844,11 +978,16 @@ class MainWindow(QMainWindow):
             name = self._account_display_name(aid)
             labels = {"need_login": "需要重新登录", "expired": "登录已过期", "risk": "触发风控", "disabled": "已停用"}
             note = str(data.get("note") or "").strip()
+            acc = AccountRepo.get(int(aid)) if aid not in (None, "") else None
+            extra = (acc or {}).get("extra") or {}
+            uname = str(extra.get("uname") or "")
+            uid = str((acc or {}).get("uid") or "")
+            identity = " / ".join(x for x in ((f"学号 {uname}" if uname else ""), (f"UID {uid}" if uid else "")) if x)
             notify_event(
                 "account_alert",
                 f"CxStudy 账号异常：{name}"[:60],
                 "**学习通账号状态异常**\n\n"
-                f"- 账号：{name}\n"
+                f"- 账号：{name}" + (f"（{identity}）" if identity else "") + "\n"
                 f"- 状态：{labels.get(state, state)}（{state}）\n"
                 + (f"- 说明：{note[:300]}\n" if note else "")
                 + f"- 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
