@@ -48,13 +48,19 @@
 - **其它事件补齐明细**：任务失败标题改为「CxStudy 任务失败：<账号名> / <科目名>」，正文加账号、科目、课程进度、本次处理量、原因、剩余队列；账号异常加学号/UID；定时刷课自动启动列出本次启动的账号→科目清单（`_last_scheduled_units`）。
 - 测试新增 `test_run_done_push_includes_account_and_course_details`（示例 2 门课：完成 18/20 跳过 2 耗时 2:05、失败 3/10 失败 1 耗时 1:05 原因「视频被拒」，账号示例同学学号 2025000001，账号进度 70% 21/30），全量 **402 项通过**；重新打包 0.1.1（新哈希见发布说明）。
 
+### 五、刷课引擎：需人工任务跳过 + 媒体断流快速失败 + 每门课结束小结
+- 新增 `study._manual_skip_reason(task)`：识别 **H5 交互动画**、**课程活动/讨论/思考题（unknown）**、**需拍摄/上传视频的作业（video/audio 标题关键词）** → 直接 `skipped` 并在 `last_error` 写明「需人工处理：…」，不再进入 4 次重试/熔断；问卷/表单与普通视频/文档/测验/作业/阅读不误伤。
+- `cdp_runner._play_video`：无视频源时写入 `task["_manual_reason"]`（兜底识别 upload-video 作业）；播放停滞 ≥90 秒时写入 `task["_media_stall"]`（含进度 `cur/dur` 与 `media.error.message`，如 FFmpeg `PIPELINE_ERROR_READ: data source error`）。`StudyEngine.run_task` 将 `_manual_reason` 按 skipped、`_media_stall` 按 `nonretry:` 快速 FAILED，本轮不再重复 4 次撞同一断点。
+- **每门课结束日志小结**：`StudyEngine._emit_course_summary` 在「课程结束」后输出「课程小结《…》：待办/完成/失败/跳过」+ 跳过清单（标题——原因）+ 失败清单（标题——原因）+ 中止未执行数量；有失败/中止用 WARN，仅跳过用 INFO，全部完成输出 INFO「无跳过/失败任务点」。桌面运行监控、历史日志、网页后台日志/CSV 均可读。
+- 新增 `tests/test_study_manual_summary.py` 4 项（分类、run_task 跳过不重试、媒体停滞快速失败、课程小结明细）；全量 **406 项通过**；重新打包 0.1.1（新哈希见发布说明）。
+
 ### 验证
 - 新增 `tests/test_notify.py` 5 项（本地 HTTP 桩服务，不访问外网）：
   1. 协议：POST `/<SendKey>.send`、表单 `title/desp`、标题截断 32 字、成功 `code=0`、业务错误 `code!=0`、HTTP 500、空 key 不发请求、网络错误文本不含 SendKey；
   2. 过滤/去重/异步：默认关闭 skipped、无 key no_key、事件未勾选 event_disabled、允许事件发送成功且同类 60s 去重、`notify()` 后台线程实际发出、运行日志成功/失败记录且不含 SendKey、`send_test_sync` 强制发送与空 key；
   3. 配置页：默认关闭/空 key 掩码/事件默认勾选（安全告警关）、开关即时落库、填 key 未保存提示、保存落库、空 key 点测试只提示、有 key 点测试走 `run_async` 并传当前 key、回调恢复按钮与成功/失败状态、`load()` 恢复配置；
   4. 主窗口事件钩子（monkeypatch `notify_event` 捕获）：run_done 含总进度 25%（5/20）；schedule 事件同时写 `schedule` 模块运行日志（account_id=None）；account_alert 含备注名/需要重新登录/Cookie 已失效、online 状态不推；run_failed 运行异常含账号名与错误。
-- **全量测试 402 项通过**（原 397 + `tests/test_notify.py` 5 项）。离屏 GUI 深/浅主题冒烟自检通过；截图已更新。
+- **全量测试 406 项通过**（原 397 + `tests/test_notify.py` 5 项 + `tests/test_study_manual_summary.py` 4 项）。离屏 GUI 深/浅主题冒烟自检通过；截图已更新。
 
 ## 2026-12-22 — CxStudy 0.1.0 正式版：永久封禁 IP 独立提示端口 + 定时刷课（首个正式版本）
 

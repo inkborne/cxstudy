@@ -46,6 +46,29 @@ _PERMANENT_ERRORS = ("缺少 workId", "remote_unknown", "remote_not_confirmed",
                      "漏题保护", "未启用任何答题来源", "题目完整性校验失败")
 
 
+def _manual_skip_reason(task: dict) -> str:
+    """判断任务是否属于「自动重试也无法完成、必须人工处理」的类型。
+
+    命中返回原因（由 _dispatch 以 ``skipped:<原因>`` 抛出，直接标记 skipped、不重试、不计失败）；
+    不命中返回空串。问卷/投票（insertvote）仍由 _do_survey 自动处理，不在此列。
+    """
+    ttype = str(task.get("task_type") or TaskType.UNKNOWN.value)
+    title = str(task.get("title") or "").strip()
+    low = title.lower()
+    extra = task.get("extra") or {}
+    module = str(extra.get("module") or extra.get("raw_type") or "")
+    if module == "insertvote" or any(k in title for k in ("调查问卷", "问卷", "调查表", "表单")):
+        return ""
+    if "交互动画" in title or (low.endswith(".zip") and any(k in low for k in ("h5", "动画", "互动"))):
+        return "需人工处理：H5交互动画（.zip），程序不支持自动操作交互动画，请在学习通页面手动点完"
+    if ttype in (TaskType.VIDEO.value, TaskType.AUDIO.value) and any(
+            k in title for k in ("拍摄成小视频", "拍摄小视频", "拍成小视频", "拍摄视频", "录制视频", "上传视频")):
+        return "需人工处理：需要拍摄/上传视频的作业（页面没有可播放的视频源）"
+    if ttype == TaskType.UNKNOWN.value:
+        return "需人工处理：课程活动/讨论/思考题类任务，程序不支持自动作答/提交，请在学习通页面完成"
+    return ""
+
+
 def _chapter_order(value) -> int:
     """章节序号允许从 0 开始；不能用 ``value or 999`` 把第一章变成末尾。"""
     try:
@@ -642,6 +665,9 @@ class StudyEngine:
             "total": len(tasks), "done": 0, "task_id": 0, "title": "",
         })
         last_chapter = None
+        skipped_items: list[tuple[str, str]] = []
+        failed_items: list[tuple[str, str]] = []
+        processed = 0
         for task in tasks:
             if not self.gate.wait():
                 stat["aborted"] = True
@@ -651,18 +677,25 @@ class StudyEngine:
             if last_chapter is not None and ch_ref != last_chapter:
                 self._verify_chapter(course, last_chapter)
             last_chapter = ch_ref
+            processed += 1
             ok, err = self.run_task(task, course)
+            title = str(task.get("title") or f"任务#{task.get('id')}")
             if ok:
                 stat["done"] += 1
             elif err == "aborted":
                 stat["aborted"] = True
+                processed -= 1            # 当前任务未执行完，不计入已处理
                 break
             elif err == "skipped":
-                # 主动跳过（已交过 / 作业未发布 403 / 非测验 / 作图题）
+                # 主动跳过（已交过 / 作业未发布 403 / 非测验 / 需人工 / H5动画等）
                 # 不是失败，别计入 failed，也别让熔断计数跟着涨
                 stat["skipped"] += 1
+                row = TaskRepo.get(int(task["id"])) or {}
+                skipped_items.append((title, str(row.get("last_error") or "已跳过（无需自动完成）")))
             else:
                 stat["failed"] += 1
+                row = TaskRepo.get(int(task["id"])) or {}
+                failed_items.append((title, str(row.get("last_error") or err or "未知错误")))
             # 每个任务点落库后立刻重算课程计数，再广播，界面进度才是实时的
             self._refresh_course_counts(course_ref)
             bus.emit(EV_PROGRESS, progress_report(self.session.account_id))
@@ -689,7 +722,34 @@ class StudyEngine:
                  f"课程结束：{course['name']} 完成 {stat['done']} / 失败 {stat['failed']} "
                  f"/ 跳过 {stat['skipped']}，耗时 {stat['elapsed']}s",
                  self.session.account_id)
+        self._emit_course_summary(course, stat, skipped_items, failed_items,
+                                  unprocessed=(len(tasks) - processed if stat.get("aborted") else 0))
         return stat
+
+    def _emit_course_summary(self, course: dict, stat: dict,
+                             skipped_items: list[tuple[str, str]],
+                             failed_items: list[tuple[str, str]],
+                             unprocessed: int = 0) -> None:
+        """每门课结束时输出小结：列出被跳过的任务点及原因、失败的任务点及原因、中止未执行数量。"""
+        title = str(course.get("name") or f"课程#{course.get('id')}")
+        lines: list[str] = []
+        if skipped_items:
+            lines.append(f"跳过 {len(skipped_items)} 个任务点（未完成；需人工处理或无需自动完成）：")
+            for i, (t, r) in enumerate(skipped_items, 1):
+                lines.append(f"  {i}. {t} —— {r}")
+        if failed_items:
+            lines.append(f"失败 {len(failed_items)} 个任务点：")
+            for i, (t, r) in enumerate(failed_items, 1):
+                lines.append(f"  {i}. {t} —— {r}")
+        if unprocessed > 0:
+            lines.append(f"本轮中止：剩余 {unprocessed} 个待完成任务点未执行（手动停止/风控熔断等）")
+        head = (f"课程小结《{title}》：待办 {stat.get('total', 0)} / 完成 {stat.get('done', 0)} "
+                f"/ 失败 {stat.get('failed', 0)} / 跳过 {stat.get('skipped', 0)}")
+        if not lines:
+            emit_log("INFO", MODULE, head + "；无跳过/失败任务点", self.session.account_id)
+            return
+        level = "WARN" if (failed_items or unprocessed) else "INFO"
+        emit_log(level, MODULE, head + "\n" + "\n".join(lines), self.session.account_id)
 
     # ============================================================== 任务级
     def _verify_chapter(self, course: dict, chapter_ref: int) -> None:
@@ -907,6 +967,12 @@ class StudyEngine:
                 and extra.get("has_job") is not True):
             raise TaskFailed("skipped:内容展示页，不是任务点")
 
+        # 需人工处理的任务（H5 交互动画 / 课程活动讨论思考题 / 拍摄上传视频作业等）：
+        # 直接标记 skipped 并写明原因，不再浪费 4 次重试（实测 4 次全失败、每门课白烧几十分钟）。
+        manual_reason = _manual_skip_reason(task)
+        if manual_reason:
+            raise TaskFailed("skipped:" + manual_reason)
+
         # ⚠️ 测验/作业必须走 AI 答题，不能落到页面模式。
         # 之前所有任务都先 `_run_page`，而页面对 quiz 只会「打开+滚动」，
         # 题目一道不答、章节永远不完成——这就是「只刷视频和 PPT，下面题不答」的原因。
@@ -941,6 +1007,12 @@ class StudyEngine:
         if self.page_executor is not None and (not api_media or self.mode == RunMode.PAGE):
             if self._run_page(task, course):
                 return
+            manual = str(task.pop("_manual_reason", "") or "")
+            if manual:
+                raise TaskFailed("skipped:" + manual)
+            media_stall = str(task.pop("_media_stall", "") or "")
+            if media_stall:
+                raise TaskFailed("nonretry:" + media_stall)
             self._raise_identity_if_required(task)
             # 页面动作可能已经由学习通前端完成，但脚本没拿到明确返回。
             # 只有服务端字段能证明完成时才放行。

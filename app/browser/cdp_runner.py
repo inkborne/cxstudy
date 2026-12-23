@@ -2154,6 +2154,9 @@ class CdpPlaybackRunner:
         duration = float(state.get("dur") or 0)
         if duration <= 0:
             emit_log("WARN", MODULE, "页面里没有可播放的视频源", self.account_id)
+            # 传给 StudyEngine：这类任务多为「拍摄/上传视频」的作业或视频占位，重试 4 次也不会出现视频源，
+            # 由上层标记为需人工处理（skipped），不再浪费重试时间。
+            task["_manual_reason"] = "需人工处理：页面没有可播放的视频源（疑似需拍摄/上传视频的作业，程序无法自动播放完成）"
             return False
 
         emit_log("INFO", MODULE, f"视频时长 {duration:.0f}s", self.account_id)
@@ -2348,9 +2351,24 @@ class CdpPlaybackRunner:
                 # 按「秒」判停滞：1x 时 tick=5s，原来的 60 次要等 5 分钟，
                 # 用户看到的就是「卡住不动」。90 秒无任何进展就放弃该任务点。
                 if time.time() - stall_since >= 90:
+                    err_msg = ""
+                    try:
+                        raw_err = (media or {}).get("error") if isinstance(media, dict) else None
+                        if isinstance(raw_err, dict):
+                            err_msg = str(raw_err.get("message") or raw_err.get("code") or "")
+                        elif raw_err:
+                            err_msg = str(raw_err)
+                    except Exception:  # noqa: BLE001
+                        err_msg = ""
                     emit_log("WARN", MODULE,
                              f"播放停滞在 {cur:.0f}/{dur:.0f}s 超过 90 秒，"
                              "放弃该任务点（下一轮重试）", self.account_id)
+                    # 记录明确原因：StudyEngine 读到后本轮快速失败并写入课程小结，
+                    # 不再在同一位置重试 4 次（同一分段断流重试无意义，换网络/稍后再试更有效）。
+                    stall_txt = f"视频播放停滞在 {cur:.0f}/{dur:.0f}s 超过 90 秒"
+                    if err_msg:
+                        stall_txt += f"，媒体错误：{err_msg[:160]}"
+                    task["_media_stall"] = stall_txt + "（建议换网络或稍后再试；本轮不再重试）"
                     return False
             else:
                 stall = 0
