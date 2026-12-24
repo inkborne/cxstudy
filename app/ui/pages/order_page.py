@@ -300,7 +300,9 @@ class OrderPage(QWidget):
         except Exception:  # noqa: BLE001
             running, port = False, 0
         if running and port:
-            self._host_text = "127.0.0.1"
+            # 下单系统绑定 0.0.0.0（局域网可访问），桌面展示使用本机内网 IP（与查询系统地址一致），
+            # 不能显示 127.0.0.1（其他设备打不开）。
+            self._host_text = self._lan_ip()
             self._customer_url = f"http://{self._host_text}:{port}/"
             self._review_url = f"http://{self._host_text}:{port}/review"
             self.status.setText("● 运行中")
@@ -338,6 +340,22 @@ class OrderPage(QWidget):
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(self, "启动失败", f"自助下单系统启动失败（端口 {port} 可能被占用）：\n{exc}")
         self._sync_state()
+
+    @staticmethod
+    def _lan_ip() -> str:
+        try:
+            import socket  # noqa: PLC0415
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                sock.connect(("8.8.8.8", 80))
+                ip = sock.getsockname()[0]
+            finally:
+                sock.close()
+            if ip and ip not in ("0.0.0.0", "127.0.0.1"):
+                return ip
+        except OSError:
+            pass
+        return "127.0.0.1"
 
     def _open_firewall(self) -> None:
         """放行自助下单端口的入站 TCP（防火墙规则名 CxStudy Order）。"""

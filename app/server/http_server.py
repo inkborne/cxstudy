@@ -120,6 +120,27 @@ def _is_loopback(host: str) -> bool:
     return h in _LOOPBACK_HOSTS or h.startswith("127.")
 
 
+def _public_host() -> str:
+    """对外可访问的主机名/IP：监听通配地址 0.0.0.0/:: 时取本机内网 IP，避免跳转到 0.0.0.0。"""
+    h = (_host or "").strip()
+    if h and h.lower() not in ("0.0.0.0", "::", "[::]", "localhost"):
+        return h
+    try:
+        import socket  # noqa: PLC0415
+
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.connect(("8.8.8.8", 80))
+            ip = sock.getsockname()[0]
+        finally:
+            sock.close()
+        if ip and ip not in ("0.0.0.0", "127.0.0.1"):
+            return ip
+    except Exception:  # noqa: BLE001
+        pass
+    return "127.0.0.1"
+
+
 def _redact(text: str) -> str:
     """日志里给访问口令 / scope 打码（请求行带 query，绝不能原样落盘）。"""
     return _REDACT_RE.sub(r"\1***", text or "")
@@ -1350,8 +1371,8 @@ class Handler(BaseHTTPRequestHandler):
 
             q = parse_qs(u.query)
             target = (q.get("url") or [""])[0].strip()
-            # 不信任客户端 Host 头：二维码默认只编码本机监听地址，且不带任何口令。
-            host = f"{_host}:{_port}"
+            # 不信任客户端 Host 头：二维码默认编码服务器可路由地址（监听 0.0.0.0 时取本机内网 IP），不带口令。
+            host = f"{_public_host()}:{_port}"
             if not target:
                 target = f"http://{host}/"
             elif not (target.startswith("http://") or target.startswith("https://")):
@@ -2058,7 +2079,7 @@ class Handler(BaseHTTPRequestHandler):
         info = _ip_ban_info(ip)
         if info["banned"] and info.get("permanent") and _notice_httpd is not None:
             # 永久封禁：直接 302 到独立的封禁提示端口页面（页面显示「您的IP已被永久封禁，如有问题请联系管理员」）
-            hostname = _host or "127.0.0.1"
+            hostname = _public_host()
             loc = f"http://{hostname}:{_notice_port}/"
             self.send_response(302)
             self.send_header("Cache-Control", "no-store")
