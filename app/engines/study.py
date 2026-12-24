@@ -710,12 +710,17 @@ class StudyEngine:
                 stat["aborted"] = True
                 break
 
+        # 用户停止后不再继续发回查请求，也不能把 aborted 洗成正常结束。
+        if not stat["aborted"] and not self.gate.wait(0):
+            stat["aborted"] = True
         # 换章时只回查了「上一章」，末章在这里补一次章节级回查
         if last_chapter is not None and not stat["aborted"]:
             self._verify_chapter(course, last_chapter)
         if not stat["aborted"] and self.verify_on_complete:
             self.verify_course(course_ref)
-        self._refresh_course_counts(course_ref)
+        if not stat["aborted"] or True:
+            # 进度数字始终按服务端刷新（只读），但停止后不再跑额外校验流程
+            self._refresh_course_counts(course_ref)
         stat["elapsed"] = round(time.time() - t0, 1)
         bus.emit(EV_PROGRESS, progress_report(self.session.account_id))
         emit_log("INFO", MODULE,
@@ -894,7 +899,10 @@ class StudyEngine:
                     reason = last_err.split(":", 1)[-1].strip() or "已跳过"
                     # 服务端已确认交卷 / 已批阅：这本来就是**已完成**，不该算「跳过」，
                     # 否则课程汇总显示「完成 0 / 跳过 5」，看起来像什么都没做。
-                    if any(k in reason for k in ("已提交", "已批阅", "服务端已完成")):
+                    confirmed_done = any(k in reason for k in ("已提交", "已批阅", "服务端已完成"))
+                    if any(k in reason for k in ("未确认", "需人工核对")):
+                        confirmed_done = False
+                    if confirmed_done:
                         TaskRepo.set_status(task_id, TaskState.DONE.value, reason)
                         self._emit_task(task, course, TaskState.DONE.value)
                         emit_log("INFO", MODULE,
@@ -1487,6 +1495,8 @@ class StudyEngine:
         )
         if not submitted.ok:
             raise TaskFailed(f"提交失败 {submitted.status} {submitted.error}")
+        if not _submit_response_ok(submitted):
+            raise TaskFailed(f"提交未被服务端接受：{(submitted.text or '')[:120]}")
         emit_log("INFO", MODULE, f"测验提交：{task['title']}（{len(answers)} 题）",
                  self.session.account_id)
 
@@ -1704,6 +1714,22 @@ def _media_passed(res) -> bool:
                 return str(data[key]).lower() in ("true", "1", "success")
     text = (res.text or "").strip().lower()
     return res.status == 200 and (text in ("true", "success", "1") or "ispassed" in text)
+
+
+def _submit_response_ok(res) -> bool:
+    """REST 测验提交的业务成功判定：HTTP 2xx 不等于交卷成功。"""
+    data = getattr(res, "json", None)
+    if isinstance(data, dict):
+        for key in ("success", "result", "status"):
+            if key in data:
+                return str(data[key]).strip().lower() in ("true", "1", "success")
+        if data.get("score") or data.get("totalScore"):
+            return True
+        return False
+    text = str(getattr(res, "text", "") or "").strip().lower()
+    if any(neg in text for neg in ("失败", "异常", "错误", "false", "error")):
+        return False
+    return "success" in text or '"status":true' in text.replace(" ", "") or '"status": true' in text
 
 
 def chapter_summary(course_ref: int) -> list[dict]:

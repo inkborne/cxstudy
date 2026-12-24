@@ -117,11 +117,9 @@ class TaskUnit:
     # ---------------------------------------------------------- 状态迁移
     def mark(self, state: str, error: str = "") -> None:
         now = time.time()
-        # 终态不回退：防止重复 mark(RUNNING) 把 PAUSED 洗掉、或终态后
-        # ended_at 被残留的新状态冻结计时
-        if self.ended_at and state not in (
-                UnitState.FINISHED, UnitState.FAILED, UnitState.STOPPED,
-                UnitState.CANCELLED):
+        # 终态不回退也不可二次覆盖：防止重复 mark(RUNNING) 把 PAUSED 洗掉，
+        # 或 shutdown 已标 STOPPED 后迟到的 worker 又把状态改成 FINISHED。
+        if self.ended_at:
             return
         self.state = state
         if error:
@@ -143,3 +141,8 @@ class TaskUnit:
     @property
     def is_active(self) -> bool:
         return self.state in (UnitState.QUEUED, UnitState.RUNNING, UnitState.PAUSED)
+
+    @property
+    def is_terminal(self) -> bool:
+        return self.state in (UnitState.FINISHED, UnitState.FAILED,
+                              UnitState.STOPPED, UnitState.CANCELLED)

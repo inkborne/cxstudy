@@ -112,23 +112,40 @@ def login_and_list(phone: str, password: str, client_ip: str = "") -> dict:
     session = res.get("session")
     if session is None:
         return {"ok": False, "error": "login_failed", "message": "登录状态异常，请稍后再试"}
+    if res.get("verify") is False or str(getattr(session, "state", "online") or "online") != "online":
+        return {"ok": False, "error": "login_failed",
+                "message": "登录成功但会话校验未通过，请稍后再试或联系管理员"}
     aid = int(session.account_id)
 
     # ⚠️ 只同步课程列表；绝不调用 sync_course_detail / sync_all / 服务端进度查询
+    # 用独立工作会话同步课程列表并在结束后关闭；manager 里的会话留给后续调度使用。
+    sync_session = AccountSession(AccountRepo.get(aid) or session.record)
     try:
-        CourseSync(session).sync_courses()
+        CourseSync(sync_session).sync_courses()
     except Exception as exc:  # noqa: BLE001
         emit_log("WARN", MODULE, f"自助下单查询课程失败：{type(exc).__name__}: {str(exc)[:100]}", aid)
         return {"ok": False, "error": "course_sync_failed",
                 "message": "登录成功，但查询课程列表失败，请稍后再试"}
-
-    courses = CourseRepo.list_for_account(aid)
-    # 审核前全部禁用，防止定时刷课/手动“开始刷课”误刷未审核账号的课程
-    for c in courses:
+    finally:
         try:
-            CourseRepo.set_enabled(int(c["id"]), False)
+            sync_session.close()
         except Exception:  # noqa: BLE001
             pass
+
+    courses = CourseRepo.list_for_account(aid)
+    # 仅对从未有过已通过订单的新账号禁用全部课程；已有批准订单的老学员
+    # 再次登录不能把已批准课程静默取消启用。
+    has_approved = False
+    try:
+        has_approved = any(o.get("status") == "approved" for o in OrderRepo.list_for_account(aid, limit=100))
+    except Exception:  # noqa: BLE001
+        has_approved = False
+    if not has_approved:
+        for c in courses:
+            try:
+                CourseRepo.set_enabled(int(c["id"]), False)
+            except Exception:  # noqa: BLE001
+                pass
 
     # 只返回选课所需字段：不包含任何进度/学号密码/Cookie/账号ID
     entries = []
@@ -191,6 +208,16 @@ def submit_order(ticket: str, course_refs, note: str = "", client_ip: str = "") 
     if not isinstance(course_refs, list) or not course_refs:
         return {"ok": False, "error": "no_courses", "message": "请至少选择一门要下单的课程"}
     pending = OrderRepo.has_pending(aid)
+    if not pending:
+        # 审核线程已登记 approving 但尚未写库/回滚的短暂窗口也算待审核
+        try:
+            for oid in list(_order_approving):
+                o = OrderRepo.get(oid)
+                if o and int(o.get("account_id") or 0) == aid:
+                    pending = o
+                    break
+        except Exception:  # noqa: BLE001
+            pass
     if pending:
         return {"ok": False, "error": "pending_exists",
                 "message": f"您已有待审核订单 {pending.get('order_no')}，请等待管理员审核，不要重复提交",
@@ -267,7 +294,16 @@ def _worker_session(aid: int) -> AccountSession:
                 return res["session"]
         except Exception:  # noqa: BLE001
             pass
-    return AccountSession(rec)
+    session = AccountSession(rec)
+    try:
+        if not session.verify():
+            # 旧 Cookie 可能已失效但数据库 state 还是 online；审核前必须真校验。
+            raise RuntimeError("账号会话不可用，需重新登录")
+    except RuntimeError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(f"账号会话校验异常：{type(exc).__name__}") from exc
+    return session
 
 
 def _approve_worker(order_id: int, actor: str, ip: str = "") -> None:
@@ -297,9 +333,9 @@ def _approve_worker(order_id: int, actor: str, ip: str = "") -> None:
             raise RuntimeError("桌面端未运行（或未启动网页服务），无法提交刷课；请先打开 CxStudy 桌面端后再审核")
 
         session = _worker_session(aid)
-        # 只启用本订单选中的课程（防止定时刷课/手动刷课误刷未下单课程）
-        for c in CourseRepo.list_for_account(aid):
-            CourseRepo.set_enabled(int(c["id"]), int(c["id"]) in selected_refs)
+        # 快照原启用状态：审核失败时恢复，不能污染既有课程集合。
+        enabled_before = {int(c["id"]): int(c.get("enabled") or 0)
+                          for c in CourseRepo.list_for_account(aid)}
 
         sync = CourseSync(session)
         units: list[dict] = []
@@ -329,18 +365,33 @@ def _approve_worker(order_id: int, actor: str, ip: str = "") -> None:
         handler = _order_start_handler
         if not callable(handler):
             raise RuntimeError("桌面端未运行（或未启动网页服务），无法提交刷课；请先打开 CxStudy 桌面端后再审核")
-        handler(units)                 # MainWindow 注册的 Qt Signal.emit → 主线程 _submit_units
+        receipt = handler(units)       # 主线程提交回执：None/{ok:True,accepted} 或 {ok:False,error}
+        if isinstance(receipt, dict) and receipt.get("ok") is False:
+            raise RuntimeError("提交刷课失败：" + str(receipt.get("error") or "未知错误")[:180])
+        # 全部同步成功且已确认调度接收后，才启用本订单课程并写 approved。
+        for c in CourseRepo.list_for_account(aid):
+            CourseRepo.set_enabled(int(c["id"]), int(c["id"]) in selected_refs)
         remark = f"审核通过，已提交 {len(units)} 门课程开始刷课"
         if failed:
             remark += "；未提交：" + "；".join(failed)
-        OrderRepo.set_status(order_id, "approved", reviewed_by=actor, remark=remark, started=True)
+        if not OrderRepo.transition(order_id, ("pending",), "approved",
+                                    reviewed_by=actor, remark=remark, started=True):
+            raise RuntimeError("订单状态已变化，无法审核通过")
         emit_log("INFO", MODULE,
                  f"订单 {order_no} 审核通过（{actor}）：{name}，已提交刷课 {len(units)} 门"
                  + (f"，{len(failed)} 门同步失败" if failed else ""), aid)
     except Exception as exc:  # noqa: BLE001
         message = str(exc) or type(exc).__name__
         try:
-            OrderRepo.set_status(order_id, "pending", remark=f"开始刷课失败：{message}")
+            # 只回滚本次仍处于 approving/pending 的订单；绝不复活已拒绝/已终结订单。
+            OrderRepo.transition(order_id, ("pending",), "pending",
+                                 remark=f"开始刷课失败：{message}")
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            if "enabled_before" in locals() and locals()["enabled_before"]:
+                for cid2, en in enabled_before.items():
+                    CourseRepo.set_enabled(cid2, bool(en))
         except Exception:  # noqa: BLE001
             pass
         emit_log("WARN", MODULE, f"订单 {order_no} 审核通过后启动失败（已退回待审核）：{message[:180]}", aid or None)
@@ -365,9 +416,20 @@ def approve_order(order_id: int, actor: str, ip: str = "") -> dict:
     with _order_review_lock:
         if oid in _order_approving:
             return {"ok": False, "error": "processing", "message": "该订单正在审核处理中，请稍候"}
+        # 锁内重新读取状态并占位，消除 approve/reject 的读-检-加锁 TOCTOU。
+        fresh = OrderRepo.get(oid)
+        if not fresh or fresh.get("status") != "pending":
+            return {"ok": False, "error": "bad_status", "message": "订单状态已变化，不能审核通过"}
         _order_approving.add(oid)
-    threading.Thread(target=_approve_worker, args=(oid, str(actor or "admin"), ip),
-                     daemon=True, name=f"order-approve-{oid}").start()
+    try:
+        threading.Thread(target=_approve_worker, args=(oid, str(actor or "admin"), ip),
+                         daemon=True, name=f"order-approve-{oid}").start()
+    except Exception as exc:  # noqa: BLE001
+        with _order_review_lock:
+            _order_approving.discard(oid)
+        OrderRepo.transition(oid, ("pending",), "pending",
+                             remark=f"审核线程启动失败：{type(exc).__name__}")
+        return {"ok": False, "error": "start_failed", "message": "审核线程启动失败，请稍后重试"}
     emit_log("INFO", MODULE, f"管理员 {actor} 通过订单 {order.get('order_no')}，正在同步课程并提交刷课…",
              int(order.get("account_id") or 0))
     return {"ok": True, "order_id": oid, "state": "approving", "message": "已通过，正在同步课程并提交刷课…"}
@@ -386,8 +448,10 @@ def reject_order(order_id: int, actor: str, remark: str = "", ip: str = "") -> d
     with _order_review_lock:
         if oid in _order_approving:
             return {"ok": False, "error": "processing", "message": "该订单正在审核处理中，请稍候"}
-        OrderRepo.set_status(oid, "rejected", reviewed_by=str(actor or "admin"),
-                             remark=str(remark or "审核未通过").strip()[:400])
+        if not OrderRepo.transition(oid, ("pending",), "rejected",
+                                    reviewed_by=str(actor or "admin"),
+                                    remark=str(remark or "审核未通过").strip()[:400]):
+            return {"ok": False, "error": "bad_status", "message": "只能拒绝待审核订单"}
     emit_log("INFO", MODULE, f"管理员 {actor} 拒绝订单 {order.get('order_no')}：{str(remark or '审核未通过')[:120]}",
              int(order.get("account_id") or 0))
     return {"ok": True, "order_id": oid, "state": "rejected", "message": "已拒绝该订单"}

@@ -16,17 +16,24 @@ def _percent(done: float, total: float) -> float:
     return round(max(0.0, min(100.0, done / total * 100.0)), 1)
 
 
-def _clamp_done(done: int, total: int) -> int:
-    """把完成数钳到 ≤ 总数。
+def _normalize_counts(done: int, total: int) -> tuple[int, int]:
+    """统一进度口径：total 不允许负值，done 钳到 [0, total]。"""
+    try:
+        total = int(total or 0)
+    except (TypeError, ValueError):
+        total = 0
+    try:
+        done = int(done or 0)
+    except (TypeError, ValueError):
+        done = 0
+    total = max(0, total)
+    done = max(0, min(done, total))
+    return done, total
 
-    学习通服务端偶发自相矛盾的任务点计数（实测「已完成任务点 96/93」，
-    完成数大于总数——通常是任务点被删改后历史完成记录未同步），原样存库后
-    会让进度显示成「119 / 116」这种不可能的数字。展示/汇总层统一钳制，
-    保证 done ≤ total；get_server_progress 仍保留原始值供日志诊断。
-    """
-    if total >= 0 and done > total:
-        return total
-    return done
+
+def _clamp_done(done: int, total: int) -> int:
+    """把完成数钳到 ≤ 总数。"""
+    return _normalize_counts(done, total)[0]
 
 
 def course_progress(course_ref: int, weighted: bool = True) -> dict:
@@ -34,10 +41,11 @@ def course_progress(course_ref: int, weighted: bool = True) -> dict:
     tasks = TaskRepo.list_for_course(course_ref)
     total = len(tasks)
     done = sum(1 for t in tasks if t["status"] == "done")
-    server_total = int(course.get("total_points") or 0)
-    server_done = int(course.get("done_points") or 0)
-    if server_total > 0:
-        total, done = server_total, _clamp_done(server_done, server_total)
+    raw_total = int(course.get("total_points") or 0)
+    raw_done = int(course.get("done_points") or 0)
+    server_done_n, server_total_n = _normalize_counts(raw_done, raw_total)
+    if raw_total > 0:
+        total, done = server_total_n, server_done_n
         pct = _percent(done, total)
     elif weighted and total:
         w_total = sum(float(t["weight"] or 1.0) for t in tasks)
@@ -83,9 +91,12 @@ def chapter_progress(course_ref: int) -> list[dict]:
 
 def account_progress(account_id: int) -> dict:
     courses = CourseRepo.list_for_account(account_id)
-    total = sum(c["total_points"] or 0 for c in courses)
-    done = sum(_clamp_done(c["done_points"] or 0, c["total_points"] or 0)
-               for c in courses)
+    total = 0
+    done = 0
+    for c in courses:
+        d, t = _normalize_counts(c.get("done_points") or 0, c.get("total_points") or 0)
+        done += d
+        total += t
     return {
         "account_id": account_id,
         "courses": len(courses),
@@ -106,14 +117,15 @@ def global_progress() -> dict:
     """
     from ..core import db
 
-    row = db.query_one(
-        "SELECT COUNT(*) AS n, COALESCE(SUM(total_points),0) AS total, "
-        "COALESCE(SUM(MIN(done_points,total_points)),0) AS done "
-        "FROM course"
-    )
-    total = int(row["total"] or 0)
-    done = int(row["done"] or 0)
-    return {"courses": int(row["n"] or 0), "total": total, "done": done,
+    rows = db.query("SELECT total_points, done_points FROM course")
+    total = 0
+    done = 0
+    for r in rows:
+        d, t = _normalize_counts(r["done_points"] or 0, r["total_points"] or 0)
+        done += d
+        total += t
+    n = len(rows)
+    return {"courses": int(n), "total": total, "done": done,
             "percent": _percent(done, total)}
 
 

@@ -373,6 +373,12 @@ def _remap_bank_answer(record: dict, current_options: Sequence[str],
     multi = stored_type in ("multi", "multiple", "多选", "多选题")
     choice = stored_type in (
         "single", "multi", "multiple", "单选", "多选", "单选题", "多选题")
+    if requested_qtype and stored_type and requested_qtype != stored_type:
+        # 单选/多选/判断/填空/简答的答案形态各不相同。例如只有 A/B 选项的
+        # 单选题收到题库里的论述题答案，或选择题字母被套到判断题上，都会整卷
+        # 拒收。题型不同直接拒绝命中，交给下一条来源。
+        if not ({stored_type, requested_qtype} <= {"single", "multi"}):
+            return ""
     if choice:
         old_options = [str(x) for x in (record.get("options") or [])]
         old_letters = resolve_option_letters(
@@ -482,19 +488,21 @@ class AnswerEngine:
         records = self._bank()
         if not records:
             return None
-        best: tuple[float, dict] | None = None
+        scored: list[tuple[float, dict]] = []
         for rec in records:
             score = similarity(target, rec["stem_clean"])
-            if best is None or score > best[0]:
-                best = (score, rec)
-        if best and best[0] >= self.threshold:
-            rec = best[1]
+            if score >= self.threshold:
+                scored.append((score, rec))
+        # 同题干可能同时存了单选/多选/判断多条；按相似度从高到低找第一条
+        # 能映射成当前题型答案的记录，不能因为最高分那条题型不匹配就放弃。
+        scored.sort(key=lambda item: item[0], reverse=True)
+        for score, rec in scored:
             mapped_answer = _remap_bank_answer(rec, options, qtype)
             if not mapped_answer:
-                return None
+                continue
             BankRepo.bump_hit(rec["id"])
             return AnswerHit(answer=mapped_answer, source=AnswerSource.LOCAL.value,
-                             score=best[0], qtype=rec.get("qtype", qtype or "single"),
+                             score=score, qtype=rec.get("qtype", qtype or "single"),
                              bank_id=rec["id"])
         return None
 

@@ -80,14 +80,18 @@ class CourseSync:
                          f"课程「{course['name']}」拉章节被跳转登录页——会话已过期，请重新登录",
                          self.session.account_id)
                 return {"ok": False, "error": "会话已过期，请重新登录"}
-            # 学习通对空课程返回 "暂无章节内容" 的页面 —— 不是解析失败，是课程本身没内容
+            # 只有页面明确是 HTTP 200 且带空课程提示（"暂无章节内容"）才算真的空课；
+            # 网络超时 / 5xx / 解析失败不能当空课，否则会覆盖已有进度并让审核提交空单元。
+            if not _is_explicit_empty_course(diag):
+                emit_log("WARN", MODULE,
+                         f"课程「{course['name']}」章节树拉取失败（保留原进度）诊断:{diag}",
+                         self.session.account_id)
+                return {"ok": False, "error": "章节树拉取失败（网络或页面结构异常），原进度已保留"}
             emit_log("WARN", MODULE,
                      f"课程「{course['name']}」暂无章节内容（教师未发布或课程已归档）"
                      f" 诊断:{diag}",
                      self.session.account_id)
             CourseRepo.set_counts(course_ref, 0, 0, "empty")
-            # 空课程不是「同步失败」——只是没内容（教师未发布/已归档）。返回 ok=True，
-            # 否则 UI 把 ok:False 当失败弹「部分课程同步失败」，其实是课程本身没内容。
             return {"ok": True, "empty": True, "chapters": 0, "tasks": 0}
 
         target = chapters[:limit_chapters] if limit_chapters else chapters
@@ -370,6 +374,20 @@ class CourseSync:
         from .progress import progress_report
 
         bus.emit(EV_PROGRESS, progress_report(self.session.account_id))
+
+
+def _is_explicit_empty_course(diag: dict) -> bool:
+    """区分「明确的空课程提示」与「网络/状态码/解析失败」。"""
+    if not isinstance(diag, dict):
+        return False
+    if diag.get("explicit_empty"):
+        return True
+    statuses = []
+    for key in ("mooc2_status", "mooc1_status"):
+        val = diag.get(key)
+        if val is not None:
+            statuses.append(str(val))
+    return bool(statuses) and all(s == "200" for s in statuses) and not diag.get("expired")
 
 
 def classify_task_type(name: str, type_field: str) -> str:

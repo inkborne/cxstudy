@@ -149,7 +149,7 @@ class MainWindow(QMainWindow):
 
             self._order_signal = _OrderSubmitSignal(self)
             self._order_signal.units.connect(self._on_order_units_approved)
-            set_order_start_handler(self._order_signal.units.emit)
+            set_order_start_handler(self._order_start_handler)
         except Exception:  # noqa: BLE001
             pass
 
@@ -745,20 +745,54 @@ class MainWindow(QMainWindow):
         except (TypeError, ValueError):
             self.scheduler.set_max_concurrency(3)
         accepted = 0
+        accepted_ids: list[str] = []
         seen: set[str] = set()
         for u in units:
             key = f"{u['account_id']}:{u['course_ref']}"
             if key in seen:
                 continue   # 重复提交会被 scheduler 去重，不计入“已提交 N 个”
             seen.add(key)
-            self.scheduler.submit(**u)
-            accepted += 1
+            snap = self.scheduler.snapshot()
+            before = {x.get("unit_id") for x in snap.get("queued", [])}
+            before |= {x.get("unit_id") for x in snap.get("running", [])}
+            unit = self.scheduler.submit(**u)
+            if getattr(unit, "unit_id", None) and unit.unit_id not in before:
+                accepted += 1
+                accepted_ids.append(unit.unit_id)
+        self._last_submit_ids = accepted_ids
         if switch_tab:
             self.tabs.setCurrentWidget(self.monitor_page)
         return accepted
 
+    def _order_start_handler(self, units) -> dict:
+        """后台审核线程调用：排队到主线程提交，并等待明确回执（成功/失败）。"""
+        from PySide6.QtCore import QMetaObject, Qt
+
+        clean = [u for u in (units or []) if isinstance(u, dict)]
+        if not clean:
+            return {"ok": False, "error": "没有可提交的课程"}
+        result: dict = {}
+
+        def run() -> None:
+            try:
+                self.reload_accounts()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                accepted = self._submit_units(clean, switch_tab=True)
+                result.update({"ok": accepted > 0, "accepted": accepted,
+                               "error": "" if accepted > 0 else "调度器未接收任务（可能已在队列中）"})
+            except Exception as exc:  # noqa: BLE001
+                result.update({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+
+        try:
+            QMetaObject.invokeMethod(self, lambda: run(), Qt.BlockingQueuedConnection)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"主线程不可用：{type(exc).__name__}"}
+        return result
+
     def _on_order_units_approved(self, units) -> None:
-        """后台订单审核通过后，调度器在主线程提交所选课程并开始刷课。"""
+        """兼容旧调用：主线程直接接收 units 提交。"""
         try:
             clean = [u for u in (units or []) if isinstance(u, dict)]
             if not clean:
@@ -781,11 +815,23 @@ class MainWindow(QMainWindow):
             return 0
         accepted = self._submit_units(units, switch_tab=True)
         self._last_scheduled_units = list(units) if accepted else []
+        self._scheduled_unit_ids = list(getattr(self, "_last_submit_ids", []))
         if accepted:
             self.status_label.setText(f"定时刷课已自动提交 {accepted} 个课程任务")
         return accepted
 
     def _schedule_stop_all(self) -> None:
+        # 只停止定时启动的单元，不误杀用户手动启动的任务。
+        try:
+            ids = [u.get("unit_id") for u in self.scheduler.snapshot().get("running", [])]
+        except Exception:  # noqa: BLE001
+            ids = []
+        tracked = getattr(self, "_scheduled_unit_ids", None)
+        if tracked:
+            for uid in list(tracked):
+                self.scheduler.stop(uid)
+            return
+        # 没有跟踪信息时退化为停止全部，保证到点行为可用。
         self.scheduler.stop_all()
 
     def _schedule_active_count(self) -> int:

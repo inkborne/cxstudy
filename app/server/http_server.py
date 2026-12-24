@@ -66,6 +66,10 @@ _notice_port = 8602
 _order_port = 8888
 # 自助下单端口按 IP 的简单滑动窗口限速（防爆破密码/刷单）：(ip, bucket) -> [timestamps]
 _order_rate_lock = threading.Lock()
+_ipadmin_hits: dict[str, list[float]] = {}
+_IPADMIN_WINDOW = 300.0
+_IPADMIN_LIMIT = 30
+_rate_lock = threading.Lock()
 _order_rate_hits: dict[tuple[str, str], list[float]] = {}
 
 
@@ -195,7 +199,8 @@ def _load_manual_bans() -> None:
     try:
         rows = [dict(r) for r in db.query("SELECT ip, banned_until FROM portal_ban")]
     except Exception:  # noqa: BLE001
-        rows = []
+        logger.exception("load manual bans failed; keep in-memory bans")
+        return
     fresh: dict[str, float] = {}
     for r in rows:
         until = float(r.get("banned_until") or 0.0)
@@ -380,6 +385,12 @@ def manual_unban_ip(ip: str, actor: str = "desktop") -> dict:
     if not _valid_ip(target):
         return {"ok": False, "error": "bad_ip", "message": "IP 地址格式不正确"}
     now = time.time()
+    was_banned = False
+    try:
+        db.execute("DELETE FROM portal_ban WHERE ip=?", (target,))
+    except Exception:  # noqa: BLE001
+        logger.exception("manual unban delete failed")
+        return {"ok": False, "error": "db_error", "message": "解禁写入数据库失败"}
     with _rate_lock:
         st = _rate_state.get(target)
         auto_banned = bool(st and st.get("banned_until", 0.0) > now)
@@ -391,11 +402,6 @@ def manual_unban_ip(ip: str, actor: str = "desktop") -> dict:
             st["strikes"] = []
             st["tokens"] = RATE_BUCKET_CAPACITY
             st["ts"] = now
-    try:
-        db.execute("DELETE FROM portal_ban WHERE ip=?", (target,))
-    except Exception:  # noqa: BLE001
-        logger.exception("manual unban delete failed")
-        return {"ok": False, "error": "db_error", "message": "解禁写入数据库失败"}
     was_banned = bool(manual_banned or auto_banned)
     try:
         db.execute("INSERT INTO portal_visit(ip,method,path,query_key,status,ua) VALUES(?,?,?,?,?,?)",
@@ -673,7 +679,7 @@ def _lookup(account: str, *, reveal: bool = False) -> dict:
             "found": True,
             "account_id": int(a["id"]),          # 配合 scope 用于 /api/refresh（单独无意义，越权仍 403）
             "name": name if reveal else _mask_name(name),
-            "uname": extra.get("uname") or "",
+            "uname": (extra.get("uname") or "") if reveal else "",
             "uid": a.get("uid") if reveal else "",
             "courses": _filtered_courses(a["id"]),
             "scope": _issue_scope(a["id"]),
@@ -1343,11 +1349,10 @@ class Handler(BaseHTTPRequestHandler):
 
             q = parse_qs(u.query)
             target = (q.get("url") or [""])[0].strip()
-            host = self.headers.get("Host") or f"{_host}:{_port}"
+            # 不信任客户端 Host 头：二维码默认只编码本机监听地址，且不带任何口令。
+            host = f"{_host}:{_port}"
             if not target:
-                # 查课端口不需要口令：二维码只编码干净地址；后台/兼容模式仍带一次性口令
-                use_tok = bool(_token) and self._role() != "student"
-                target = f"http://{host}/" + (f"?token={_token}" if use_tok else "")
+                target = f"http://{host}/"
             elif not (target.startswith("http://") or target.startswith("https://")):
                 return self._json({"error": "bad_url"}, 400)
             img = qrcode.make(target)
@@ -1743,7 +1748,8 @@ class Handler(BaseHTTPRequestHandler):
                              ip=ip, ua=self.headers.get("User-Agent", ""))
             if res.get("ok"):
                 _audit(res["user"]["username"], "登录成功", f"角色 {res['user']['role']}", ip=ip)
-                return self._json_cookie(res, token=res["token"])
+                public = {k: v for k, v in res.items() if k != "token"}
+                return self._json_cookie(public, token=res["token"])
             _audit(uname or "未知用户", "登录失败", str(res.get("error") or "")[:80], ok=False, ip=ip)
             return self._json(res)
         if path == "/api/admin/logout":
@@ -2004,9 +2010,16 @@ class Handler(BaseHTTPRequestHandler):
                     new_notice_port = int(body.get("notice_port"))
                 except (TypeError, ValueError):
                     return self._json({"ok": False, "error": "bad_notice_port"})
-            res = _change_port(new_port, new_admin_port, new_notice_port)
+            new_order_port = None
+            if "order_port" in body and body.get("order_port") not in (None, ""):
+                try:
+                    new_order_port = int(body.get("order_port"))
+                except (TypeError, ValueError):
+                    return self._json({"ok": False, "error": "bad_order_port"})
+            res = _change_port(new_port, new_admin_port, new_notice_port, new_order_port)
             detail = (f"查课 {new_port}" + (f" / 后台 {new_admin_port}" if new_admin_port is not None else "")
-                      + (f" / 封禁提示 {new_notice_port}" if new_notice_port is not None else ""))
+                      + (f" / 封禁提示 {new_notice_port}" if new_notice_port is not None else "")
+                      + (f" / 自助下单 {new_order_port}" if new_order_port is not None else ""))
             if res.get("ok"):
                 _audit(actor, "修改端口", detail, ip=ip)
             else:
@@ -2019,7 +2032,7 @@ class Handler(BaseHTTPRequestHandler):
 
         只有 student 端口生效（后台端口 / 单端口兼容模式不受影响）；只认 TCP 来源地址，不信任 X-Forwarded-For。
         """
-        if self._role() != "student":
+        if self._role() not in ("student", "both"):
             return True
         ip = self.client_address[0] if self.client_address else ""
         ua = self.headers.get("User-Agent", "") if getattr(self, "headers", None) else ""
@@ -2044,8 +2057,7 @@ class Handler(BaseHTTPRequestHandler):
         info = _ip_ban_info(ip)
         if info["banned"] and info.get("permanent") and _notice_httpd is not None:
             # 永久封禁：直接 302 到独立的封禁提示端口页面（页面显示「您的IP已被永久封禁，如有问题请联系管理员」）
-            host_hdr = self.headers.get("Host") or f"{_host}:{_port}"
-            hostname = urlparse("//" + host_hdr).hostname or "127.0.0.1"
+            hostname = _host or "127.0.0.1"
             loc = f"http://{hostname}:{_notice_port}/"
             self.send_response(302)
             self.send_header("Cache-Control", "no-store")
@@ -2096,12 +2108,12 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         role = self._role()
         if role == "student":
+            if not self._portal_rate_guard(u):
+                return
             if u.path == "/favicon.ico":
                 self.send_response(204)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
-                return
-            if not self._portal_rate_guard(u):
                 return
             # 查课端口：只有学员端接口；后台路由不在这里暴露
             if u.path == "/admin" or u.path.startswith("/api/admin/"):
@@ -2115,6 +2127,8 @@ class Handler(BaseHTTPRequestHandler):
         if role == "order":
             return self._order_get(u)
         # ---- 单端口兼容模式（旧 start() 调用 / 测试）：同端口提供两类路由 ----
+        if not self._portal_rate_guard(u):
+            return
         if self._exchange_gate_cookie(u):
             return
         if u.path == "/admin" or u.path.startswith("/api/admin/"):
@@ -2128,6 +2142,20 @@ class Handler(BaseHTTPRequestHandler):
 
     def _ip_admin_user(self) -> dict | None:
         return auth.session(self._cookie("cx_ip_sid"))
+
+    def _ipadmin_rate_guard(self, ip: str) -> bool:
+        """IP 管理端口登录/操作按 IP 限速，防止匿名爆破与账号锁定 DoS。"""
+        now = time.time()
+        with _rate_lock:
+            st = _ipadmin_hits.setdefault(ip, [])
+            st[:] = [t for t in st if now - t < _IPADMIN_WINDOW]
+            if len(st) >= _IPADMIN_LIMIT:
+                return False
+            st.append(now)
+            if len(_ipadmin_hits) > 5000:
+                for k in [k for k, v in _ipadmin_hits.items() if not v or now - v[-1] > _IPADMIN_WINDOW]:
+                    _ipadmin_hits.pop(k, None)
+        return True
 
     def _notice_get(self, u):
         """独立 IP 访问管理系统（默认 8602）：封禁提示页 + 独立管理后台 /admin + /api/ipadmin/*。"""
@@ -2181,6 +2209,8 @@ class Handler(BaseHTTPRequestHandler):
         cur = self._ip_admin_user()
         if not cur:
             return self._json({"ok": False, "error": "login_required", "message": "请先登录 IP 访问管理后台"}, 401)
+        if cur.get("must_change"):
+            return self._json({"ok": False, "error": "must_change_password", "message": "首次登录需先修改初始密码"}, 403)
         try:
             q = parse_qs(u.query)
             ipf = (q.get("ip") or [""])[0].strip()
@@ -2221,6 +2251,10 @@ class Handler(BaseHTTPRequestHandler):
     def _ipadmin_post(self, u):
         path = u.path
         ip = self.client_address[0] if self.client_address else ""
+        if not self._ipadmin_rate_guard(ip):
+            return
+        if not self._admin_gate():
+            return
         body = self._body_json()
         if path == "/api/ipadmin/login":
             uname = str(body.get("username") or "").strip()
@@ -2240,6 +2274,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": "login_required", "message": "请先登录 IP 访问管理后台"}, 401)
         if cur.get("role") != "admin":
             return self._json({"ok": False, "error": "forbidden", "message": "仅管理员可以封禁/解禁 IP"}, 403)
+        if cur.get("must_change"):
+            return self._json({"ok": False, "error": "must_change_password", "message": "首次登录需先修改初始密码"}, 403)
         actor = str(cur.get("username") or "admin")
         target = str(body.get("ip") or "").strip()
         if path == "/api/ipadmin/ban":
@@ -2284,7 +2320,7 @@ class Handler(BaseHTTPRequestHandler):
             # 带 view 权限的后台会话看完整信息；匿名学员端姓名脱敏、不回 uid，并签发 scope。
             q = parse_qs(u.query)
             cur = self._user()
-            reveal = bool(cur and auth.check_perm(cur, "view"))
+            reveal = bool(cur and not cur.get("must_change") and auth.check_perm(cur, "view"))
             return self._json(_lookup((q.get("account") or [""])[0], reveal=reveal))
         if u.path == "/api/courses":
             kind, who = self._viewer()
@@ -2384,12 +2420,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "not_found"}, 404)
             return self._student_post(u)
         if role == "admin":
-            if u.path == "/api/rebuild":
-                return self._post_rebuild(u)
-            if not u.path.startswith("/api/admin/"):
+            if u.path != "/api/rebuild" and not u.path.startswith("/api/admin/"):
                 return self._json({"error": "not_found", "message": "后台端口只提供 /api/admin/* 与 /api/rebuild"}, 404)
             if not self._admin_gate():
                 return
+            if u.path == "/api/rebuild":
+                return self._post_rebuild(u)
             return self._admin_post(u)
         # ---- 单端口兼容模式 ----
         if u.path.startswith("/api/admin/"):
@@ -2397,6 +2433,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             return self._admin_post(u)
         if u.path == "/api/rebuild":
+            if not self._admin_gate():
+                return
             return self._post_rebuild(u)
         return self._student_post(u)
 
@@ -2429,6 +2467,42 @@ def _change_port(new_port: int, new_admin_port: int | None = None,
                 or (ap is not None and op == ap) or (np is not None and op == np)):
             return {"ok": False, "error": "bad_order_port"}
     old_student, old_admin, old_notice, old_order = _httpd, _admin_httpd, _notice_httpd, _order_httpd
+    old_ports = (int(_port), int(_admin_port), int(_notice_port), int(_order_port))
+
+    def _do() -> None:
+        global _port, _admin_port, _notice_port, _order_port
+        time.sleep(0.6)
+        for srv in (old_order, old_notice, old_admin, old_student):
+            if srv is None:
+                continue
+            try:
+                srv.shutdown()
+                srv.server_close()   # shutdown 只停循环，server_close 才释放监听端口
+            except Exception:  # noqa: BLE001
+                logger.exception("old web server shutdown failed during port change")
+        try:
+            start(_host, int(new_port), _token, admin_port=ap, notice_port=np, order_port=op)
+        except Exception:  # noqa: BLE001
+            logger.exception("web server restart failed on new ports student=%s admin=%s notice=%s order=%s", new_port, ap, np, op)
+            _log_event("ERROR", f"网页服务改端口失败，正在恢复旧端口 查课 {old_ports[0]} / 后台 {old_ports[1]}")
+            # 回滚全局端口与配置，并按旧端口重启，避免“服务全下线但配置指向新端口”。
+            _port, _admin_port, _notice_port, _order_port = old_ports
+            try:
+                ConfigRepo.set("web.port", str(old_ports[0]))
+                ConfigRepo.set("web.admin_port", str(old_ports[1]))
+                ConfigRepo.set("web.notice_port", str(old_ports[2]))
+                ConfigRepo.set("web.order_port", str(old_ports[3]))
+            except Exception:  # noqa: BLE001
+                logger.exception("restore old port config failed")
+            try:
+                start(_host, old_ports[0], _token,
+                      admin_port=old_ports[1] if old_admin is not None else None,
+                      notice_port=old_ports[2] if old_notice is not None else None,
+                      order_port=old_ports[3] if old_order is not None else None)
+            except Exception:  # noqa: BLE001
+                logger.exception("restore old web ports failed")
+
+    # 先记录新端口到配置/全局变量，短暂 0.6s 内服务仍可用；_do 中失败会回滚。
     _port = new_port
     if ap is not None:
         _admin_port = ap
@@ -2446,23 +2520,6 @@ def _change_port(new_port: int, new_admin_port: int | None = None,
             ConfigRepo.set("web.order_port", str(op))
     except Exception:  # noqa: BLE001
         pass
-
-    def _do() -> None:
-        time.sleep(0.6)
-        for srv in (old_order, old_notice, old_admin, old_student):
-            if srv is None:
-                continue
-            try:
-                srv.shutdown()
-                srv.server_close()   # shutdown 只停循环，server_close 才释放监听端口
-            except Exception:  # noqa: BLE001
-                logger.exception("old web server shutdown failed during port change")
-        try:
-            start(_host, int(new_port), _token, admin_port=ap, notice_port=np, order_port=op)
-        except Exception:  # noqa: BLE001
-            logger.exception("web server restart failed on new ports student=%s admin=%s notice=%s order=%s", new_port, ap, np, op)
-            _log_event("ERROR", f"网页服务改端口到 查课 {new_port} / 后台 {ap} / 封禁提示 {np} / 自助下单 {op} 后重启失败，请回桌面端重新启动")
-
     threading.Thread(target=_do, daemon=True, name="web-port-restart").start()
     out = {"ok": True, "port": int(new_port), "note": "服务将在新端口重启"}
     if ap is not None:
@@ -2472,6 +2529,7 @@ def _change_port(new_port: int, new_admin_port: int | None = None,
     if op is not None:
         out["order_port"] = op
     return out
+
 
 
 def _make_server(host: str, port: int, role: str) -> ThreadingHTTPServer:

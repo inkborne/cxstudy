@@ -149,6 +149,11 @@ class ChaoxingAPI:
                                       headers={"Referer": f"{MOOC_HOME}/"})
             except Exception:
                 return {"ok": False, "reason": "request_error"}
+            if not getattr(res, "ok", False):
+                # 网络失败/5xx 不是“在线”：旧逻辑只看 url 不含 login，会把
+                # 两次请求都失败当成会话有效。
+                return {"ok": False, "reason": "request_error",
+                        "error": str(getattr(res, "error", "") or "")[:80]}
             if "passport2.chaoxing.com/login" in str(getattr(res, "url", "") or ""):
                 return {"ok": False, "reason": "login_redirect",
                         "url": getattr(res, "url", "")}
@@ -271,6 +276,10 @@ class ChaoxingAPI:
             "mooc2_len": len(res.text or ""), "mooc2_has_item": has_item,
             "mooc1_status": getattr(res2, "status", "?"),
             "mooc1_len": len(res2.text or ""), "mooc1_nodes": len(nodes2),
+            "explicit_empty": any(
+                k in (res.text or "") + (res2.text or "")
+                for k in ("暂无章节内容", "暂无章节", "还没有章节", "未发布章节")
+            ),
         }
         return []
 
@@ -348,9 +357,12 @@ class ChaoxingAPI:
         card_num = num
         empty_streak = 0
         _guard = 0
+        _seen_fingerprints: set[str] = set()
+        _seen_cardids: set[str] = set()
         while True:
             _guard += 1
             if _guard > 50:   # 极端情况下防止无限翻页
+                last_error = "分页超过 50 张上限，结果可能不完整"
                 break
             params = {
                 "clazzid": clazz_id, "courseid": course_id, "knowledgeid": knowledge_id,
@@ -396,6 +408,19 @@ class ChaoxingAPI:
                                              "raw_count": len(alt.get("attachments") or [])})
                 if not data:
                     break
+            # 有些网关/接口对任意 num 都回同一张卡片：按响应指纹与 cardid 去重，
+            # 发现重复立即停止，避免白打 50 次请求并把不完整结果当全量。
+            try:
+                _fp = json.dumps(data, sort_keys=True, ensure_ascii=False, default=str)
+            except (TypeError, ValueError):
+                _fp = repr(data)
+            _cardid = str((data.get("defaults") or {}).get("cardid") or "")
+            if _fp in _seen_fingerprints or (_cardid and _cardid in _seen_cardids):
+                last_error = f"分页返回重复卡片（num={card_num}），结果可能不完整"
+                break
+            _seen_fingerprints.add(_fp)
+            if _cardid:
+                _seen_cardids.add(_cardid)
             parsed_valid = True
             raw_attachments = data.get("attachments")
             if not isinstance(raw_attachments, list):

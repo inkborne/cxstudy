@@ -21,7 +21,7 @@ DEFAULT_END = "23:30"
 
 def parse_hhmm(text: object, default: str = DEFAULT_START) -> tuple[int, int] | None:
     """解析 ``HH:MM`` → (hour, minute)；非法返回 None（调用方决定回退默认值）。"""
-    raw = str(text or "").strip()
+    raw = str(text or "").strip().replace("：", ":").replace(" ", "")
     if ":" not in raw:
         return None
     parts = raw.split(":")
@@ -181,7 +181,8 @@ class ScheduleRunner:
                 # 本轮定时提交的任务已全部结束（或被用户手动停止）：同一窗口内不再自动重启
                 self._auto_active = False
             if self._window_key != key:
-                self._window_key = key
+                # 只有成功提交了任务才占用本窗口：首次调用抛异常或暂无课程时，
+                # 后续 tick 仍可重试（用户可能在窗口内刚启用课程）。
                 try:
                     count = int(self._enqueue_all() or 0)
                 except Exception as exc:  # noqa: BLE001
@@ -189,16 +190,17 @@ class ScheduleRunner:
                     self._auto_active = False
                     return "error"
                 if count > 0:
+                    self._window_key = key
                     self._auto_active = True
                     self._emit("INFO", f"定时刷课：已到开始时间（{sched['start']}），自动启动 {count} 个课程任务（窗口至 {sched['end']}）")
                     return "started"
+                self._window_key = key
                 self._auto_active = False
                 self._emit("INFO", f"定时刷课：已到开始时间（{sched['start']}），但当前没有需要执行的已启用课程")
                 return "empty"
             return "active" if self._auto_active else "waiting"
         # 不在窗口内
         if self._auto_active:
-            self._auto_active = False
             try:
                 active = int(self._active_count() or 0)
             except Exception:  # noqa: BLE001
@@ -209,6 +211,8 @@ class ScheduleRunner:
                 except Exception as exc:  # noqa: BLE001
                     self._emit("ERROR", f"定时刷课到点自动停止失败：{type(exc).__name__}: {exc}")
                     return "error"
+                self._auto_active = False
                 self._emit("INFO", f"定时刷课：已到结束时间（{sched['end']}），自动停止定时启动的任务")
                 return "stopped"
+            self._auto_active = False
         return "outside"

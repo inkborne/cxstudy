@@ -52,11 +52,16 @@ class UnitRunnable(QRunnable if HAS_QT else object):  # type: ignore[misc]
         # 用户恰在窗口期点暂停（gate.pause + mark(PAUSED)）会被这次 mark 洗回
         # RUNNING，但 gate 仍暂停，resume() 因状态不对拒绝执行 → 单元死锁。
         try:
+            if unit.gate is not None and unit.gate.stopped:
+                unit.mark(UnitState.STOPPED)
+                return
             session = account_manager.get(unit.account_id)
             if session is None:
                 raise RuntimeError("账号会话不存在")
             if session.state in (AccountState.NEED_LOGIN.value, AccountState.EXPIRED.value):
                 raise RuntimeError("会话已失效，需重新登录")
+            if session.state == AccountState.RISK.value:
+                raise RuntimeError("账号处于风控熔断状态，请单独校验/登录后再运行")
             if sched.page_executor_factory:
                 try:
                     page_executor = sched.page_executor_factory(
@@ -77,6 +82,9 @@ class UnitRunnable(QRunnable if HAS_QT else object):  # type: ignore[misc]
             finally:
                 engine.close()   # AnswerEngine 的在线搜题 Session 不关会泄漏
             unit.stat = stat
+            if unit.is_terminal:
+                # shutdown 已兜底收尾：迟到的 worker 不再覆盖状态或重复发事件。
+                return
             if stat.get("aborted"):
                 unit.mark(UnitState.STOPPED)
             elif stat.get("ok") is False:
@@ -87,14 +95,18 @@ class UnitRunnable(QRunnable if HAS_QT else object):  # type: ignore[misc]
             else:
                 unit.mark(UnitState.FINISHED)
         except FuseTripped as exc:
-            unit.mark(UnitState.FAILED, str(exc))
+            if not unit.is_terminal:
+                unit.mark(UnitState.FAILED, str(exc))
         except Exception as exc:
+            if unit.is_terminal:
+                return
             unit.mark(UnitState.FAILED, f"{type(exc).__name__}: {exc}")
             emit_log("ERROR", MODULE, f"单元异常：{unit.label} — {exc}", unit.account_id)
             bus.emit(EV_ERROR, {"account_id": unit.account_id, "unit": unit.key,
                                 "error": str(exc)})
         finally:
-            sched._on_unit_done(unit)
+            if not unit.is_terminal or unit in sched._running.values():
+                sched._on_unit_done(unit)
 
 
 class Scheduler(QObject if HAS_QT else object):  # type: ignore[misc]
@@ -111,6 +123,7 @@ class Scheduler(QObject if HAS_QT else object):  # type: ignore[misc]
         self._running: dict[str, TaskUnit] = {}
         self._running_accounts: dict[int, int] = {}
         self._finished: list[TaskUnit] = []
+        self._all_done_pending = False
         #: 当前这一批（从有活动任务 → 全部结束）完成的单元，用于「全部完成」推送里的账号/科目明细
         self._batch_finished: list[TaskUnit] = []
         self.pool = QThreadPool() if HAS_QT else None
@@ -199,10 +212,17 @@ class Scheduler(QObject if HAS_QT else object):  # type: ignore[misc]
 
     # ---------------------------------------------------------- 控制
     def pause(self, unit_id: str) -> bool:
-        unit = self._find(unit_id)
-        if unit and unit.state == UnitState.RUNNING:
-            unit.gate.pause()
-            unit.mark(UnitState.PAUSED)
+        with self._lock:
+            unit = self._find(unit_id)
+            # _running 中的单元即使还在启动窗口（state 仍是 QUEUED）也可暂停，
+            # gate 会记住暂停态，worker 进入引擎后第一处 gate.wait() 生效。
+            if unit and unit.state in (UnitState.RUNNING, UnitState.QUEUED) \
+                    and unit in self._running.values():
+                unit.gate.pause()
+                unit.mark(UnitState.PAUSED)
+            else:
+                unit = None
+        if unit is not None:
             self._broadcast_queue()
             return True
         return False
@@ -217,19 +237,21 @@ class Scheduler(QObject if HAS_QT else object):  # type: ignore[misc]
         return False
 
     def stop(self, unit_id: str) -> bool:
-        unit = self._find(unit_id)
-        if not unit:
-            return False
         removed = False
         with self._lock:
+            unit = self._find(unit_id)
+            if not unit:
+                return False
             if unit in self._queue:
                 self._queue.remove(unit)
                 unit.mark(UnitState.CANCELLED)
                 removed = True
-        if unit.gate:
-            unit.gate.stop()
-        if unit.state in (UnitState.QUEUED, UnitState.CANCELLED):
-            unit.mark(UnitState.CANCELLED)
+            if unit.gate:
+                unit.gate.stop()
+            # 已被 _pump 取走但还没真正进入引擎的单元：直接标 CANCELLED，
+            # 不能留在 QUEUED/RUNNING 让 worker 继续跑。
+            if unit in self._running.values() and unit.state == UnitState.QUEUED:
+                unit.mark(UnitState.CANCELLED)
         self._broadcast_queue()
         if removed:
             # 排队单元被取消不走 _on_unit_done：全部取消时也要发 all_done，
@@ -245,16 +267,30 @@ class Scheduler(QObject if HAS_QT else object):  # type: ignore[misc]
         for u in queued:
             u.mark(UnitState.CANCELLED)
         for u in running:
-            u.gate.stop()
+            if u.gate:
+                u.gate.stop()
+            if u.state == UnitState.QUEUED:
+                u.mark(UnitState.CANCELLED)
         self._broadcast_queue()
         emit_log("INFO", MODULE, "已请求停止全部任务")
         if not running:
+            if queued:
+                self._all_done_pending = True
             self._maybe_all_done()
 
     def _emit_all_done(self) -> None:
         with self._lock:
-            batch = [u.as_dict() for u in self._batch_finished]
-            self._batch_finished.clear()
+            if self._queue or self._running:
+                return
+            if self._batch_finished:
+                self._all_done_pending = False
+                batch = [u.as_dict() for u in self._batch_finished]
+                self._batch_finished.clear()
+            elif self._all_done_pending:
+                self._all_done_pending = False
+                batch = []
+            else:
+                return
         bus.emit(EV_RUN, {"unit": None, "remaining": 0, "all_done": True, "finished": batch})
 
     def _maybe_all_done(self) -> None:
@@ -326,12 +362,26 @@ class Scheduler(QObject if HAS_QT else object):  # type: ignore[misc]
                 self._running_accounts[unit.account_id] = (
                     self._running_accounts.get(unit.account_id, 0) + 1
                 )
-            unit.mark(UnitState.RUNNING)
+                # 状态迁移与出队在同一把锁内完成，避免锁外窗口被 pause/stop 穿插。
+                unit.mark(UnitState.RUNNING)
             runnable = UnitRunnable(unit, self)
-            if self.pool:
-                self.pool.start(runnable)
-            else:  # headless
-                threading.Thread(target=runnable.run, daemon=True).start()
+            try:
+                if self.pool:
+                    self.pool.start(runnable)
+                else:  # headless
+                    threading.Thread(target=runnable.run, daemon=True).start()
+            except Exception as exc:
+                with self._lock:
+                    self._running.pop(unit.unit_id, None)
+                    left = self._running_accounts.get(unit.account_id, 0) - 1
+                    if left > 0:
+                        self._running_accounts[unit.account_id] = left
+                    else:
+                        self._running_accounts.pop(unit.account_id, None)
+                unit.mark(UnitState.FAILED, f"线程启动失败：{type(exc).__name__}: {exc}")
+                emit_log("ERROR", MODULE, f"单元启动失败：{unit.label} — {exc}", unit.account_id)
+                bus.emit(EV_ERROR, {"account_id": unit.account_id, "unit": unit.key,
+                                    "error": str(exc)})
             self._broadcast_queue()
 
     def _on_unit_done(self, unit: TaskUnit) -> None:

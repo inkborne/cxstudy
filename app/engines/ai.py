@@ -80,8 +80,10 @@ def ask(prompt: str, api_key: str, *, model: str = "deepseek-flash",
                              f"body={(r.text or '')[:80]}", account_id)
                     return ""
             if r.status_code in (429, 500, 502, 503):
-                time.sleep(2 + attempt * 2)
-                continue
+                if attempt < retries:
+                    time.sleep(2 + attempt * 2)
+                    continue
+                return ""
             emit_log("WARN", MODULE, f"AI 返回 {r.status_code}: {(r.text or '')[:80]}",
                      account_id)
             return ""

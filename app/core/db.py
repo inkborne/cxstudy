@@ -255,10 +255,8 @@ def _migrate(c: sqlite3.Connection, from_version: int) -> None:
         # v1 的 UNIQUE(course_ref, task_key) 会把同一附件在不同章节中的
         # 任务合并。SQLite 不能直接删除表约束，因此重建 task，并保留原主键，
         # 让 snapshot 的外键仍然有效。
-        if from_version == 0 and not _task_needs_v2(c):
-            # 旧库没写 user_version：按索引特征判断，已是 v2 结构就不用动
-            return
-        _migrate_task_v2(c)
+        if from_version > 0 or _task_needs_v2(c):
+            _migrate_task_v2(c)
     if from_version < 3:
         # 失败时间戳：只加列，旧行为 backfill 为 NULL（不算进告警窗口）
         try:

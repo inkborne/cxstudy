@@ -181,13 +181,14 @@ def release_port(port: int) -> None:
         _USED_PORTS.discard(int(port))
 
 
-def _is_cdp_error(exc: BaseException) -> bool:
-    """CDP 通信链路类异常：需要关闭重建浏览器。
+class _CDPProtocolError(RuntimeError):
+    """CDP 正常协议错误（如 Execution context was destroyed），不是链路故障。"""
 
-    浏览器进程被强杀（OOM/杀软/任务管理器）后 socket RST，send/recv 抛的是
-    ConnectionResetError 等 OSError（文案不含 "CDP"），旧判定只认含 "CDP" 的
-    RuntimeError 会把死浏览器当瞬时空转到超时（账号冻结约 1 小时）。
-    """
+
+def _is_cdp_error(exc: BaseException) -> bool:
+    """CDP 通信链路类异常：需要关闭重建浏览器。"""
+    if isinstance(exc, _CDPProtocolError):
+        return False
     if isinstance(exc, (ConnectionError, socket.timeout, TimeoutError)):
         return True
     if isinstance(exc, OSError):
@@ -779,7 +780,7 @@ class CDP:
                 raise RuntimeError(f"CDP {method} 读取失败：{str(exc)[:60]}") from exc
             if msg.get("id") == mid:
                 if "error" in msg:
-                    raise RuntimeError(f"CDP {method} 失败：{msg['error']}")
+                    raise _CDPProtocolError(f"CDP {method} 失败：{msg['error']}")
                 return msg.get("result")
         raise RuntimeError(f"CDP {method} 超时（{timeout:.0f}s）")
 
@@ -1562,7 +1563,9 @@ class CdpPlaybackRunner:
             try:
                 status = json.loads(self._cdp.evaluate(
                     status_js, timeout=8, tries=1) or "{}")
-            except Exception:
+            except Exception as exc:
+                if _is_cdp_error(exc):
+                    raise
                 continue
             if status.get("finished") or status.get("noPending") is True:
                 return True

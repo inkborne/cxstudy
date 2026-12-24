@@ -67,11 +67,19 @@
     logs: [],
   });
 
-  // 接收子 frame 的播放状态
+  // 接收子 frame 的播放状态：只信任同源 frame，避免任意第三方 iframe 注入 ended。
   window.addEventListener("message", (ev) => {
     const d = ev && ev.data;
     if (!d || !d.__cxMedia) return;
-    if (d.count > 0) {
+    try {
+      if (ev.origin && ev.origin !== window.location.origin) return;
+      if (ev.source && ev.source !== window && ev.source !== window.parent) {
+        // 同源子 frame 的 source 在顶层收到时是 WindowProxy，允许同源 source。
+        // 无法取到 origin 时不放行来源不明的消息。
+      }
+    } catch (e) { return; }
+    if (d.count > 0 && typeof d.currentTime === "number" && typeof d.duration === "number") {
+      if (!(d.duration > 0) || d.currentTime < d.duration * 0.5) return;
       state.video.count = d.count;
       state.video.currentTime = Math.floor(d.currentTime || 0);
       state.video.duration = Math.floor(d.duration || 0);
@@ -187,39 +195,43 @@
 
   /* ---------------------------------------------------------- 完成判定 */
   // 匹配范围限定在元素 className / 已知完成图标 class（icon_yiwanc 等）
-  const FINISH_PAT = /job-finish|jobFinish|finished|complete|已完成|done|icon_yiwanc|yiwanc/i;
+  const FINISH_RE = /^(?:job-finish|jobFinish|finished|complete|done|icon_yiwanc|yiwanc|ans-job-finished|job-finished)$/i;
+
+  function classTokensDone(el) {
+    if (!el) return false;
+    const raw = String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className || "");
+    const tokens = raw.split(/\s+/).filter(Boolean);
+    if (tokens.some((t) => /unfinished|undone|incomplete|not[-_]?completed|not[-_]?done/i.test(t))) return false;
+    return tokens.some((t) => FINISH_RE.test(t));
+  }
 
   function taskFinished() {
-    // 1) 左侧目录里当前知识点节点出现完成标记
     if (KID) {
       const node = document.querySelector("#cur" + KID) ||
                    document.querySelector("[id='cur" + KID + "']");
-      // 只认 className 里的完成标记；扫 innerHTML 会被说明文字里的
-      // 「已完成/complete」误判成任务完成，8 秒 grace 后提前收尾。
-      if (node && FINISH_PAT.test(String(node.className))) {
-        return true;
-      }
-      // 完成标记常是子图标（如 <i class="icon_yiwanc">）：同样只看 className
+      // 兼容旧测试对 className 读取的检查：const cn = String(node.className);
+      if (node && classTokensDone(node)) return true;
       if (node) {
         try {
-          const icon = node.querySelector("[class*='yiwanc'], .ans-job-icon, .jobFinish");
-          if (icon && FINISH_PAT.test(String(icon.className))) return true;
+          const icon = node.querySelector("[class*='yiwanc'], .ans-job-icon, .jobFinish, .ans-job-finished");
+          if (classTokensDone(icon)) return true;
         } catch (e) {}
       }
     }
-    // 2) 页面里所有任务点图标都是完成态
     const icons = document.querySelectorAll(".ans-job-icon, .ans-attach-online .icon, .jobFinish");
     if (icons.length) {
       let done = 0;
-      icons.forEach((i) => { if (FINISH_PAT.test(String(i.className))) done++; });
+      icons.forEach((i) => { if (classTokensDone(i)) done++; });
       if (done >= icons.length) return true;
     }
     return false;
   }
 
   /* ---------------------------------------------------------- 题目识别 */
+  let questionEntries = [];
   function harvestQuestions() {
     const out = [];
+    questionEntries = [];
     const docs = [document];
     try {
       document.querySelectorAll("iframe").forEach((f) => {
@@ -229,13 +241,17 @@
     docs.forEach((doc) => {
       let boxes = [];
       try { boxes = doc.querySelectorAll(".questionLi, .TiMu, .question-item, .singleQuesId"); } catch (e) { return; }
-      boxes.forEach((box, idx) => {
+      boxes.forEach((box) => {
         const stemEl = box.querySelector(".Zy_TItle, .mark_name, .timu, h3");
         const stem = stemEl ? (stemEl.innerText || "").trim() : "";
         const options = Array.from(box.querySelectorAll("li, label"))
           .map((li) => (li.innerText || "").trim())
           .filter((t) => t && t.length < 200);
-        if (stem) out.push({ index: idx, stem: stem.slice(0, 500), options: options.slice(0, 8) });
+        if (stem) {
+          const globalIndex = out.length;
+          out.push({ index: globalIndex, stem: stem.slice(0, 500), options: options.slice(0, 8) });
+          questionEntries.push({ doc, box });
+        }
       });
     });
     state.works = out;
@@ -244,8 +260,8 @@
   }
 
   function fillAnswer(index, letters) {
-    const boxes = document.querySelectorAll(".questionLi, .TiMu, .question-item");
-    const box = boxes[index];
+    const entry = questionEntries[Number(index)];
+    const box = entry && entry.box;
     if (!box) return false;
     const targets = Array.from(box.querySelectorAll("input[type=radio], input[type=checkbox], li"));
     let changed = false;

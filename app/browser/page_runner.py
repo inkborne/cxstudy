@@ -663,8 +663,16 @@ class _PageJob(QObject):
         # 否则 0/283 的进度条会让人以为程序卡死
         self._emit_progress(state)
         if state.get("done"):
-            self.ok = True
-            self._finish(True)
+            reason = str(state.get("reason") or "")
+            if reason in ("video_ended", "task_finished") and state.get("ok") is not False:
+                self.ok = True
+                self._finish(True)
+            else:
+                emit_log("WARN", MODULE,
+                         f"页面任务结束但未成功：reason={reason or 'unknown'}",
+                         self.request.get("account_id"))
+                self.ok = False
+                self._finish(False)
         elif state.get("reason") == "no_media" and not self._warned_no_media:
             self._warned_no_media = True
             emit_log("WARN", MODULE,

@@ -124,6 +124,8 @@ def map_choice_answer(q: dict, answer: str, multi: bool = False) -> str:
     compact = re.sub(r"[\s,，、/;；|]+", "", raw).upper()
     if compact and all(c in "ABCDEFGH" for c in compact):
         letters = sorted(set(compact))
+        if choices:
+            letters = [c for c in letters if c in valid]
         if multi:
             return "".join(letters)
         return letters[0] if len(letters) == 1 else ""
@@ -1258,7 +1260,8 @@ class QuizSolver:
 
         # 与 _work_kind 的「不支持作答」判定保持一致：qtype 6/7/9（作图/上传/
         # 录音）不按主观题提交，整卷跳过，防止把垃圾答案交上去。
-        bad_types = [q for q in questions if q.get("type") in (6, 7, 9)]
+        # 6/7 是论述/计算题，按主观题提交；只有 9（作图/上传/录音）整卷跳过。
+        bad_types = [q for q in questions if q.get("type") == 9]
         if bad_types:
             return {"ok": False, "skipped": True,
                     "detail": "含不支持作答的题型（作图/上传/录音），未提交"}

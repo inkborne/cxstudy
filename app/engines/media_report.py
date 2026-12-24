@@ -255,17 +255,18 @@ class MediaReporter:
                 text = (r.text or "").strip()
                 last_reply["status"] = r.status
                 last_reply["text"] = text[:300]
+                last_reply["passed"] = False
             except Exception as exc:
                 emit_log("WARN", MODULE, f"上报异常：{str(exc)[:70]}", self.account_id)
+                last_reply["passed"] = False
                 return False
             passed = False
             try:
                 data = json.loads(text)
-                passed = bool(data.get("isPassed"))
+                passed = bool(data.get("isPassed")) if isinstance(data, dict) else False
             except (ValueError, TypeError):
                 data = {}
-                if '"status":true' in text.replace(" ", ""):
-                    passed = True
+            # 只认结构化 isPassed=true；代理/网关错误页即使含 status:true 也不能算通过。
             # 只有明确的验证码/反爬标识才进入账号风控冷却。普通 403 可能只是
             # 单次签名、dtoken 或网关瞬时限流；按账号风控处理会错误停课 20 分钟。
             # ⚠️ 9100 按结构化字段匹配：回包里的 objectId/时间戳含 "9100" 时，
@@ -288,6 +289,7 @@ class MediaReporter:
                          f"媒体上报未通过 HTTP {r.status}：{text[:180]}",
                          self.account_id, payload={"playing_time": pt,
                                                    "duration": total})
+            last_reply["passed"] = bool(r.ok and passed)
             return bool(r.ok and passed)
 
         def send_heartbeat_sequence() -> bool:
@@ -356,10 +358,13 @@ class MediaReporter:
         emit_log("INFO", MODULE,
                  f"秒刷（多条兜底）：{task.get('title', '')[:24]} {total}s，"
                  f"共 {len(points)} 条上报", self.account_id)
+        last_passed = False
         for i, pt in enumerate(points, 1):
             is_last = i == len(points)
             if _send(pt, is_last):
                 ok += 1
+            if is_last:
+                last_passed = bool(last_reply.get("passed"))
             if on_progress:
                 on_progress(i, len(points), pt, total)
             if i < len(points):
@@ -373,9 +378,10 @@ class MediaReporter:
 
         emit_log("INFO", MODULE,
                  f"秒刷完成：{ok}/{len(points)} 条通过（视频 {total}s）", self.account_id)
-        if ok == 0:
-            raise NotPassed(f"{len(points)} 条包 0 条通过（视频 {total}s）")
-        return ok > 0
+        if not last_passed:
+            raise NotPassed(f"{len(points)} 条包最后一条未通过（视频 {total}s）",
+                            status=int(last_reply["status"] or 0))
+        return True
 
     # ---------------------------------------------------------- 整门课
     def report_course(self, course: dict, tasks: list[dict]) -> int:
@@ -383,8 +389,14 @@ class MediaReporter:
         for task in tasks:
             if str(task.get("task_type")) != "video":
                 continue
-            if self.report_task(course, task):
-                done += 1
+            try:
+                if self.report_task(course, task):
+                    done += 1
+            except Exception as exc:
+                # 单个任务的风控/未通过不能中断整门课，交给调用方按任务状态处理。
+                emit_log("WARN", MODULE,
+                         f"视频上报失败，跳过该任务：{str(task.get('title') or '')[:24]} — {exc}",
+                         self.account_id)
             # 每个视频之间留出间隔，别连着刷
             gap = random.uniform(*VIDEO_GAP)
             emit_log("DEBUG", MODULE, f"下一个视频前停顿 {gap:.1f}s", self.account_id)

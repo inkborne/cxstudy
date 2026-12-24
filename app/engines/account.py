@@ -54,6 +54,7 @@ class AccountSession:
         self.uid: str = record["uid"]
         self.state: str = record.get("state") or AccountState.NEED_LOGIN.value
         self._lock = threading.Lock()
+        self._state_lock = threading.RLock()
         ua = ConfigRepo.get("browser.ua") or ""
         # 脏配置值（"3次"/"3.5"）不能让 AccountSession 构造炸掉——那会
         # 连坐 load_all/verify_all，所有账号都不可用。
@@ -71,13 +72,13 @@ class AccountSession:
         )
         self.api = ChaoxingAPI(self.client)
         self.fail_streak = 0            # 连续失败数，用于熔断
-        self._state_lock = threading.Lock()
         self.last_active = time.time()
 
     # ---------------------------------------------------------- 状态
     def set_state(self, state: str, note: str | None = None) -> None:
-        self.state = state
-        AccountRepo.set_state(self.account_id, state, note)
+        with self._state_lock:
+            self.state = state
+            AccountRepo.set_state(self.account_id, state, note)
         bus.emit(EV_ACCOUNT, {"account_id": self.account_id, "uid": self.uid,
                               "state": state, "note": note})
 
@@ -121,7 +122,11 @@ class AccountSession:
         if info.get("ok"):
             with self._state_lock:
                 self.fail_streak = 0
-            self.set_state(AccountState.ONLINE.value)
+                # 保活/会话校验不能把风控熔断（risk）或管理员禁用（disabled）
+                # 的房间状态洗回 online；只有登录失效类状态可以恢复为在线。
+                if self.state in (AccountState.RISK.value, AccountState.DISABLED.value):
+                    return True
+                self.set_state(AccountState.ONLINE.value)
             if info.get("name") and not (self.record.get("extra") or {}).get("name"):
                 extra = dict(self.record.get("extra") or {})
                 extra["name"] = info["name"]
@@ -129,7 +134,13 @@ class AccountSession:
                                    state=AccountState.ONLINE.value)
                 self.record["extra"] = extra
             return True
-        self.set_state(AccountState.NEED_LOGIN.value, "会话失效，请重新登录")
+        if info.get("reason") == "request_error":
+            # 网络/服务端故障是暂时性的，不能伪装成“请重新登录”。
+            return False
+        with self._state_lock:
+            if self.state in (AccountState.RISK.value, AccountState.DISABLED.value):
+                return False
+            self.set_state(AccountState.NEED_LOGIN.value, "会话失效，请重新登录")
         return False
 
     def keep_alive(self) -> bool:

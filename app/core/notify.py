@@ -115,7 +115,7 @@ class NotificationService:
             return False
         return _truthy(cfg.get(key, "0"))
 
-    def _gate(self, event: str, title: str, cfg: dict) -> dict | None:
+    def _gate(self, event: str, title: str, cfg: dict, desp: str = "") -> dict | None:
         """检查是否允许发送；返回 None 表示放行，否则返回 skipped 结果。"""
         if not _truthy(cfg.get("notify.enabled", "0")):
             return {"ok": False, "skipped": True, "reason": "disabled", "error": "notify_disabled"}
@@ -130,7 +130,6 @@ class NotificationService:
             last = self._dedupe.get(dk, 0.0)
             if self._dedupe_seconds > 0 and now - last < self._dedupe_seconds:
                 return {"ok": False, "skipped": True, "reason": "deduped", "error": "deduped"}
-            self._dedupe[dk] = now
             if len(self._dedupe) > 1000:
                 cutoff = now - max(self._dedupe_seconds, 60.0)
                 for k in [k for k, v in self._dedupe.items() if v < cutoff]:
@@ -142,9 +141,12 @@ class NotificationService:
             self._dedupe.clear()
 
     # ---------------------------------------------------------- 发送
-    def _deliver(self, cfg: dict, title: str, desp: str) -> dict:
+    def _deliver(self, cfg: dict, title: str, desp: str, dedupe_key=None) -> dict:
         key = str(cfg.get("notify.serverchan_key", "") or "").strip()
         res = send_serverchan(key, title, desp, api_base=self._api_base)
+        if dedupe_key is not None and res.get("ok"):
+            with self._lock:
+                self._dedupe[dedupe_key] = time.time()
         # 运行日志只记标题与结果，不记 SendKey
         from .bus import emit_log  # noqa: PLC0415
 
@@ -156,11 +158,13 @@ class NotificationService:
 
     def notify_sync(self, event: str, title: str, desp: str = "", *, force: bool = False) -> dict:
         cfg = ConfigRepo.load_all()
+        dk = None
         if not force:
-            gate = self._gate(event, title, cfg)
+            gate = self._gate(event, title, cfg, desp)
             if gate is not None:
                 return gate
-        return self._deliver(cfg, title, desp)
+            dk = (event, str(title)[:80])
+        return self._deliver(cfg, title, desp, dk)
 
     def _ensure_worker(self) -> None:
         if self._worker is not None and self._worker.is_alive():
@@ -176,8 +180,8 @@ class NotificationService:
         while True:
             item = q.get()
             try:
-                event, title, desp, cfg = item
-                self._deliver(cfg, title, desp)
+                event, title, desp, cfg, dk = item
+                self._deliver(cfg, title, desp, dk)
             except Exception:  # noqa: BLE001
                 pass
             finally:
@@ -187,13 +191,14 @@ class NotificationService:
         """非阻塞推送：通过配置/事件筛选后入队由后台线程发送。"""
         try:
             cfg = ConfigRepo.load_all()
-            gate = self._gate(event, title, cfg)
+            gate = self._gate(event, title, cfg, desp)
             if gate is not None:
                 return gate
+            dk = (event, str(title)[:80])
             with self._lock:
                 self._ensure_worker()
                 assert self._queue is not None
-                self._queue.put((event, title, desp, cfg))
+                self._queue.put((event, title, desp, cfg, dk))
             return {"ok": True, "queued": True}
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": f"enqueue_failed: {type(exc).__name__}"}

@@ -34,6 +34,8 @@ GRIDS = (16, 24, 36)
 SIZE = 56
 
 _MAP_CACHE: dict[str, dict[str, str]] = {}
+_MAP_LOCK = None
+_MAP_CACHE_LIMIT = 64
 
 
 def _gb2312_level1() -> list[str]:
@@ -139,8 +141,14 @@ def build_map(font_bytes: bytes, *, ref_fonts: list[str] | None = None,
         hashlib.sha256(font_bytes).hexdigest()
         + ":" + Path(ref).name
     )
-    if key in _MAP_CACHE:
-        return _MAP_CACHE[key]
+    import threading as _threading  # noqa: PLC0415
+
+    global _MAP_LOCK
+    if _MAP_LOCK is None:
+        _MAP_LOCK = _threading.Lock()
+    with _MAP_LOCK:
+        if key in _MAP_CACHE:
+            return _MAP_CACHE[key]
 
     candidates = list(dict.fromkeys(_gb2312_level1()))
     ref_cache = {}
@@ -165,7 +173,10 @@ def build_map(font_bytes: bytes, *, ref_fonts: list[str] | None = None,
         if best:
             mapping[bad] = best
 
-    _MAP_CACHE[key] = mapping
+    with _MAP_LOCK:
+        if len(_MAP_CACHE) >= _MAP_CACHE_LIMIT:
+            _MAP_CACHE.pop(next(iter(_MAP_CACHE)), None)
+        _MAP_CACHE[key] = mapping
     emit_log("INFO", MODULE,
              f"字体混淆已解码：{len(mapping)} 个映射（{Path(ref).name}）", account_id)
     return mapping

@@ -869,6 +869,29 @@ class OrderRepo:
         return int(db.execute(f"UPDATE study_order SET {', '.join(sets)} WHERE id=?", tuple(args)) or 0) > 0
 
     @staticmethod
+    def transition(order_id: int, from_statuses: tuple[str, ...], to_status: str, *,
+                   reviewed_by: str = "", remark: str = "", started: bool = False) -> bool:
+        """带前置状态条件的原子状态迁移；返回是否真的更新了一行。"""
+        sets = ["status=?", "updated_at=datetime('now','localtime')"]
+        args: list[Any] = [str(to_status)]
+        if reviewed_by:
+            sets.append("reviewed_by=?")
+            args.append(str(reviewed_by)[:80])
+        if to_status in ("approved", "rejected"):
+            sets.append("reviewed_at=datetime('now','localtime')")
+        if remark or to_status in ("approved", "rejected"):
+            sets.append("review_remark=?")
+            args.append(str(remark or "")[:500])
+        if started:
+            sets.append("started_at=datetime('now','localtime')")
+        marks = ",".join("?" for _ in from_statuses)
+        args.append(int(order_id))
+        args.extend(str(s) for s in from_statuses)
+        return int(db.execute(
+            f"UPDATE study_order SET {', '.join(sets)} WHERE id=? AND status IN ({marks})",
+            tuple(args)) or 0) > 0
+
+    @staticmethod
     def count_by_status() -> dict[str, int]:
         rows = db.query("SELECT status, COUNT(*) AS n FROM study_order GROUP BY status")
         return {str(r["status"]): int(r["n"]) for r in rows}

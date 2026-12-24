@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -38,6 +39,11 @@ def _rate_allow(ip: str, bucket: str, limit: int, window: float) -> tuple[bool, 
             return False, retry
         hits.append(now)
         _rate_hits[key] = hits
+        # 无界增长防护：活跃 IP 很少，定期淘汰过期桶即可。
+        if len(_rate_hits) > 5000:
+            cutoff = now - 86400.0
+            for k in [k for k, v in _rate_hits.items() if not v or v[-1] < cutoff]:
+                _rate_hits.pop(k, None)
         return True, 0
 
 
@@ -46,7 +52,9 @@ class OrderHandler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         try:
-            print(f"[order] {self.address_string()} {fmt % args}")
+            # 票据走查询串：日志必须脱敏，否则日志可被用来冒用下单会话。
+            line = re.sub(r"(ticket=)[^&\s\"']+", r"\1***", fmt % args)
+            print(f"[order] {self.address_string()} {line}")
         except Exception:  # noqa: BLE001
             pass
 
@@ -128,9 +136,13 @@ class OrderHandler(BaseHTTPRequestHandler):
             cur = self._review_user()
             return self._json({"ok": True, "user": cur})
         if u.path == "/api/review/orders":
+            if not self._guard("review_list", 120, 600):
+                return
             cur = self._review_user()
             if not cur:
-                return self._json({"ok": False, "error": "login_required", "message": "请先登录审核后台"}, 401)
+                return self._json({"ok": False, "error": "login_required", "message": "please login"}, 401)
+            if cur.get("must_change"):
+                return self._json({"ok": False, "error": "must_change_password", "message": "must_change"}, 403)
             q = parse_qs(u.query)
             res = service.admin_list((q.get("status") or [""])[0])
             return self._json(res)
@@ -175,11 +187,15 @@ class OrderHandler(BaseHTTPRequestHandler):
             auth.logout(self._cookie("cx_ord_sid"))
             return self._json({"ok": True}, 200, {"Set-Cookie": "cx_ord_sid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"})
         if u.path in ("/api/review/orders/approve", "/api/review/orders/reject"):
+            if not self._guard("review_action", 60, 600):
+                return
             cur = self._review_user()
             if not cur:
-                return self._json({"ok": False, "error": "login_required", "message": "请先登录审核后台"}, 401)
+                return self._json({"ok": False, "error": "login_required", "message": "please login"}, 401)
+            if cur.get("must_change"):
+                return self._json({"ok": False, "error": "must_change_password", "message": "首次登录需先修改初始密码"}, 403)
             if cur.get("role") != "admin":
-                return self._json({"ok": False, "error": "forbidden", "message": "仅管理员可以审核订单"}, 403)
+                return self._json({"ok": False, "error": "forbidden", "message": "admin only"}, 403)
             actor = str(cur.get("username") or "admin")
             try:
                 oid = int(body.get("order_id") or 0)
