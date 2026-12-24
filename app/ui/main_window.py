@@ -49,6 +49,7 @@ from .pages import (
     BankPage,
     CoursePage,
     HistoryPage,
+    IpManagePage,
     MonitorPage,
     OrderPage,
     SettingsPage,
@@ -298,6 +299,7 @@ class MainWindow(QMainWindow):
         self.settings_page = SettingsPage()
         self.web_settings_page = WebSettingsPage()
         self.order_page = OrderPage()
+        self.ip_manage_page = IpManagePage()
         self.web_admin_page = WebAdminPage()
         self.account_page = AccountPage(self.profiles())
         self.monitor_page.set_scheduler(self.scheduler)
@@ -310,6 +312,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.settings_page, "配置")
         self.tabs.addTab(self.web_settings_page, "查询系统设置")
         self.tabs.addTab(self.order_page, "自助下单")
+        self.tabs.addTab(self.ip_manage_page, "IP管理系统")
         self.tabs.addTab(self.web_admin_page, "后台系统管理")
         self.tabs.tabBar().setExpanding(False)
         return self.tabs
