@@ -64,10 +64,15 @@ class OrderPage(QWidget):
         self.btn_stop = MotionButton("停止")
         self.btn_stop.setObjectName("ghost")
         self.btn_stop.setEnabled(False)
+        self.btn_fw = MotionButton("开放下单端口防火墙")
+        self.btn_fw.setObjectName("ghost")
+        self.btn_fw.setToolTip("请求以管理员权限放行自助下单端口的入站 TCP（局域网学员可访问 http://本机IP:端口/）")
         self.btn_start.clicked.connect(self._start)
         self.btn_stop.clicked.connect(self._stop)
+        self.btn_fw.clicked.connect(self._open_firewall)
         row.addWidget(self.btn_start)
         row.addWidget(self.btn_stop)
+        row.addWidget(self.btn_fw)
         self.status = QLabel("未启动")
         self.status.setObjectName("mutedText")
         row.addWidget(self.status)
@@ -323,9 +328,37 @@ class OrderPage(QWidget):
 
             order_server.start("0.0.0.0", port)
             ConfigRepo.set("order.port", str(port))
+            # 下单系统独立监听 0.0.0.0（局域网学员访问），启动时自动放行该端口入站规则
+            try:
+                from .web_settings_page import firewall_rule_exists, open_firewall  # noqa: PLC0415
+                if not firewall_rule_exists(port):
+                    open_firewall(port)
+            except Exception:  # noqa: BLE001
+                pass
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(self, "启动失败", f"自助下单系统启动失败（端口 {port} 可能被占用）：\n{exc}")
         self._sync_state()
+
+    def _open_firewall(self) -> None:
+        """放行自助下单端口的入站 TCP（防火墙规则名 CxStudy Order）。"""
+        from .web_settings_page import firewall_rule_exists, open_firewall  # noqa: PLC0415
+
+        port = int(self.port.value())
+        try:
+            opened = True if firewall_rule_exists(port) else bool(open_firewall(port))
+        except Exception:  # noqa: BLE001
+            opened = False
+        if opened:
+            QMessageBox.information(
+                self, "已请求开放",
+                f"已放行自助下单端口 {port}（TCP 入站）。\n"
+                "若弹出 UAC 请点「是」，之后同一局域网的其他设备即可访问学员下单页与审核后台。")
+        else:
+            QMessageBox.warning(
+                self, "开放失败",
+                "未能自动提权。请右键程序「以管理员身份运行」，或手动执行：\n\n"
+                f'netsh advfirewall firewall add rule name="CxStudy Order {port}" '
+                f"dir=in action=allow protocol=TCP localport={port}")
 
     def _stop(self) -> None:
         try:
