@@ -307,11 +307,11 @@
       <nav class="tabs hidden" id="adminTabs" role="tablist" aria-label="后台功能">
         <button class="tab active" data-tab="overview">概览</button>
         <button class="tab" data-tab="accounts">账号与课程</button>
-        <button class="tab" data-tab="orders">订单审核</button>
+        <button class="tab" data-tab="orders" style="display:none">订单审核</button>
         <button class="tab" data-tab="running">运行状态</button>
         <button class="tab" data-tab="users">用户管理</button>
         <button class="tab" data-tab="logs">日志与审计</button>
-        <button class="tab" data-tab="visits">访问记录</button>
+        <button class="tab" data-tab="visits" style="display:none">访问记录</button>
         <button class="tab" data-tab="service">服务设置</button>
       </nav>
       <div id="alertBanner" class="alert-banner hidden" role="alert"></div>
@@ -516,13 +516,13 @@
               <input id="port" type="number" min="1024" max="65535" style="width:150px"></div>
             <div class="field grow-0"><label for="adminPort">后台端口（只提供 /admin）</label>
               <input id="adminPort" type="number" min="1024" max="65535" style="width:150px"></div>
-            <div class="field grow-0"><label for="noticePort">封禁提示端口（永久封禁跳转页）</label>
+            <div class="field grow-0" style="display:none"><label for="noticePort">封禁提示端口（永久封禁跳转页）</label>
               <input id="noticePort" type="number" min="1024" max="65535" style="width:150px"></div>
-            <div class="field grow-0"><label for="orderPort">自助下单端口（默认 8888）</label>
+            <div class="field grow-0" style="display:none"><label for="orderPort">自助下单端口（默认 8888）</label>
               <input id="orderPort" type="number" min="1024" max="65535" style="width:150px"></div>
             <button class="primary" id="btnPort">应用（重启服务）</button>
           </div>
-          <div class="hint">查课、后台、封禁提示、自助下单四个端口必须互不相同。改端口后当前后台地址立即失效，请用新的后台端口访问 /admin；登录会话有效期 12 小时。监听地址、后台口令与防火墙在桌面端「查询系统设置」里修改。</div>
+          <div class="hint">查课端口与后台端口必须互不相同。改端口后当前后台地址立即失效，请用新的后台端口访问 /admin；登录会话有效期 12 小时。监听地址、后台口令与防火墙在桌面端「查询系统设置」里修改。</div>
         </section>
         <section class="panel card">
           <h3>数据备份</h3>
@@ -1191,8 +1191,6 @@ async function loadOverview() {
       kv('总学习进度（全部课程）', '<b>' + Number(ov.study_percent || 0).toFixed(0) + '%</b> · ' + (ov.study_done || 0) + ' / ' + (ov.study_total || 0) + ' 任务点 · ' + (ov.study_courses || 0) + ' 门课程') +
       kv('查课端口（无需口令）', listen) +
       kv('后台端口（账号登录）', adminListen) +
-      kv('永久封禁提示端口', esc(ov.host) + ':' + (ov.notice_port || 0) + scopeTxt + ' · 被永久封禁的 IP 访问查课端口会 302 跳转到此端口提示页') +
-      kv('自助下单端口', esc(ov.host) + ':' + (ov.order_port || 0) + scopeTxt + ' · 仅账号密码登录/只同步课程；待审核订单 ' + (ov.orders_pending || 0) + ' 笔（累计 ' + (ov.orders_total || 0) + ' 笔）') +
       kv('访问口令', flag(ov.token_enabled, '已开启', '未开启（仅本机监听时允许）')) +
       kv('运行时长', fmtDuration(ov.uptime_seconds)) +
       kv('网页后台 /admin', flag(ov.admin_enabled, '已启用', '已关闭')) +
@@ -1217,8 +1215,6 @@ function renderServiceInfo(ov) {
       kv('版本', 'v' + esc(ov.version)) +
       kv('查课端口（学员端，无需口令，记录 IP）', esc(ov.host) + ' : ' + ov.port + (ov.loopback_only ? '（仅本机）' : '（局域网可访问）')) +
       kv('后台端口（只提供 /admin，账号登录）', esc(ov.host) + ' : ' + (ov.admin_port || ov.port) + (ov.split_ports ? '（独立端口）' : '（与查课同端口）')) +
-      kv('永久封禁提示端口（被永久封禁的 IP 访问查课端口会跳转到此）', esc(ov.host) + ' : ' + (ov.notice_port || 0) + (ov.notice_enabled ? '（独立端口）' : '（未启用）')) +
-      kv('自助下单端口（学员账号密码登录、仅同步课程，后台审核通过后刷课）', esc(ov.host) + ' : ' + (ov.order_port || 0) + (ov.order_enabled ? '（独立端口）' : '（未启用）')) +
       kv('后台访问口令', flag(ov.token_enabled, '已开启（仅保护后台端口）', '未设置')) +
       kv('运行时长', fmtDuration(ov.uptime_seconds)) +
       kv('网页后台', flag(ov.admin_enabled, '已启用', '已关闭')) +

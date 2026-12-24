@@ -29,7 +29,9 @@ datas = [
     ("app/server/index.html", "app/server"),
     ("app/server/admin.html", "app/server"),
     ("app/server/blocked.html", "app/server"),
-    ("app/server/order.html", "app/server"),
+    ("app/server/ip_admin.html", "app/server"),
+    ("app/orders/static/index.html", "app/orders/static"),
+    ("app/orders/static/review.html", "app/orders/static"),
     ("DISCLAIMER.md", "."),
     ("app_icon_256.png", "."),
     # 自包含 Chrome headless shell：保留 H.264/AAC，无外置窗口，也不要求

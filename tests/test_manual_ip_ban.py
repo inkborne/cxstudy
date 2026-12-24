@@ -172,7 +172,7 @@ def test_manual_ban_persists_across_restart_and_blocks_student_port(tmp_path):
         assert st == 200
         # 未封禁时访问提示端口：302 回查课页
         st, headers, _ = _get(plain, nbase + "/")
-        assert st == 302 and headers.get("Location") == sbase + "/"
+        assert st == 302 and headers.get("Location") == "/admin"
 
         # 定时手动封禁（minutes=30）不是永久封禁：仍返回 429 JSON，不跳转提示页
         rt = http_server.manual_ban_ip("127.0.0.1", minutes=30, actor="管理员A")
@@ -222,7 +222,7 @@ def test_manual_ban_persists_across_restart_and_blocks_student_port(tmp_path):
         st, _, body = _get(anon, sbase2 + "/api/lookup?account=2025400401")
         assert st == 200 and json.loads(body.decode("utf-8"))["found"] is True
         st, headers, _ = _get(plain, nbase2 + "/")
-        assert st == 302 and headers.get("Location") == sbase2 + "/"
+        assert st == 302 and headers.get("Location") == "/admin"
         assert db.query_one("SELECT ip FROM portal_ban WHERE ip='127.0.0.1'") is None
     finally:
         http_server._rate_limit_reset()

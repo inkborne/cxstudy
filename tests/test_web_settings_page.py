@@ -33,7 +33,6 @@ def test_web_settings_page_start_stop_and_config(tmp_path):
     # 访问数据卡片与三张表存在（空数据时显示提示）
     assert page.visit_table.columnCount() == 6 and page.ip_table.columnCount() == 7 and page.daily_table.columnCount() == 4
     assert page.ip_table.horizontalHeaderItem(6).text() == "操作"
-    assert page.order_port.value() == 8888          # 自助下单端口默认 8888
     assert page.ban_ip_input.placeholderText().startswith("输入 IP 地址")
     assert page.stat_today_value.text() == "0" and page.stat_ban_value.text() == "0"
     assert not page.visit_empty.isHidden() and not page.ip_empty.isHidden() and not page.daily_empty.isHidden()
@@ -42,7 +41,6 @@ def test_web_settings_page_start_stop_and_config(tmp_path):
     page.port.setValue(18622)
     page.admin_port.setValue(18623)
     page.notice_port.setValue(18624)
-    page.order_port.setValue(18625)
     page.token.setText("t1")
     # 后台口令默认隐藏，点「显示 / 隐藏」切换
     assert page.token.echoMode() == QLineEdit.Password and page.btn_token_eye.text() == "显示"
@@ -76,14 +74,13 @@ def test_web_settings_page_start_stop_and_config(tmp_path):
         assert http_server.get_port() == 18622
         assert http_server.get_admin_port() == 18623
         assert http_server.get_notice_port() == 18624
-        assert http_server.get_order_port() == 18625
+        assert http_server.get_order_port() == 0   # 下单系统已独立，不在查课端口
         assert http_server.is_split() is True
         # 配置已落库
         assert ConfigRepo.get("web.host") == "127.0.0.1"
         assert ConfigRepo.get("web.port") == "18622"
         assert ConfigRepo.get("web.admin_port") == "18623"
         assert ConfigRepo.get("web.notice_port") == "18624"
-        assert ConfigRepo.get("web.order_port") == "18625"
         assert ConfigRepo.get("web.token") == "t1"
         # 二次启动是幂等的（不会重复 bind）
         page._start()

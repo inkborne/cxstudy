@@ -50,6 +50,7 @@ from .pages import (
     CoursePage,
     HistoryPage,
     MonitorPage,
+    OrderPage,
     SettingsPage,
     WebAdminPage,
     WebSettingsPage,
@@ -296,6 +297,7 @@ class MainWindow(QMainWindow):
         self.history_page = HistoryPage()
         self.settings_page = SettingsPage()
         self.web_settings_page = WebSettingsPage()
+        self.order_page = OrderPage()
         self.web_admin_page = WebAdminPage()
         self.account_page = AccountPage(self.profiles())
         self.monitor_page.set_scheduler(self.scheduler)
@@ -307,6 +309,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.history_page, "历史日志")
         self.tabs.addTab(self.settings_page, "配置")
         self.tabs.addTab(self.web_settings_page, "查询系统设置")
+        self.tabs.addTab(self.order_page, "自助下单")
         self.tabs.addTab(self.web_admin_page, "后台系统管理")
         self.tabs.tabBar().setExpanding(False)
         return self.tabs

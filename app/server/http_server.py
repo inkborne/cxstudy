@@ -880,8 +880,6 @@ def _overview_payload() -> dict:
         "admin_port": _admin_port,
         "notice_port": int(_notice_port) if _notice_httpd is not None else 0,
         "notice_enabled": _notice_httpd is not None,
-        "order_port": int(_order_port) if _order_httpd is not None else 0,
-        "order_enabled": _order_httpd is not None,
         "split_ports": _admin_httpd is not None,
         "loopback_only": _is_loopback(_host),
         "token_enabled": bool(_token),
@@ -897,8 +895,6 @@ def _overview_payload() -> dict:
         "sessions": len(auth.list_sessions()),
         "visitor_ips": _count("SELECT COUNT(DISTINCT ip) AS n FROM portal_visit"),
         "banned_ips": _banned_ip_count(),
-        "orders_pending": _count("SELECT COUNT(*) AS n FROM study_order WHERE status='pending'"),
-        "orders_total": _count("SELECT COUNT(*) AS n FROM study_order"),
         "visits_today": _count("SELECT COUNT(*) AS n FROM portal_visit WHERE created_at >= date('now','localtime')"),
         "backups": _list_backups()[:5],
         "server_time": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -1611,11 +1607,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"users": auth.list_users()})
         if path == "/api/admin/overview":
             return self._json(_overview_payload())
-        if path == "/api/admin/orders":
-            if not auth.check_perm(cur, "view"):
-                return self._json({"error": "forbidden"}, 403)
-            q = parse_qs(u.query)
-            return self._json(order_service.admin_list((q.get("status") or [""])[0]))
         if path == "/api/admin/accounts":
             if not auth.check_perm(cur, "view"):
                 return self._json({"error": "forbidden"}, 403)
@@ -1839,39 +1830,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(res)
         if path == "/api/admin/users/batch":
             return self._json(self._batch_users(cur, body, ip))
-        if path == "/api/admin/orders/approve":
-            if cur.get("role") != "admin":
-                return self._json({"ok": False, "error": "forbidden", "message": "仅管理员可以审核订单"}, 403)
-            try:
-                oid = int(body.get("order_id") or 0)
-            except (TypeError, ValueError):
-                oid = 0
-            res = order_service.approve_order(oid, actor, ip)
-            if res.get("ok"):
-                _audit(actor, "通过自助订单", f"订单 #{oid}：已通过，正在同步课程并提交刷课", ip=ip)
-            else:
-                _audit(actor, "审核自助订单失败", f"订单 #{oid}：{res.get('error')} {str(res.get('message') or '')[:100]}", ok=False, ip=ip)
-            if res.get("ok"):
-                return self._json(res)
-            code = 404 if res.get("error") == "order_not_found" else (409 if res.get("error") in ("processing", "bad_status", "desktop_not_running") else 400)
-            return self._json(res, code)
-        if path == "/api/admin/orders/reject":
-            if cur.get("role") != "admin":
-                return self._json({"ok": False, "error": "forbidden", "message": "仅管理员可以审核订单"}, 403)
-            try:
-                oid = int(body.get("order_id") or 0)
-            except (TypeError, ValueError):
-                oid = 0
-            remark = str(body.get("remark") or "").strip()[:300] or "审核未通过"
-            res = order_service.reject_order(oid, actor, remark, ip)
-            if res.get("ok"):
-                _audit(actor, "拒绝自助订单", f"订单 #{oid}：{remark[:100]}", ip=ip)
-            else:
-                _audit(actor, "拒绝自助订单失败", f"订单 #{oid}：{res.get('error')}", ok=False, ip=ip)
-            if res.get("ok"):
-                return self._json(res)
-            code = 404 if res.get("error") == "order_not_found" else (409 if res.get("error") in ("processing", "bad_status") else 400)
-            return self._json(res, code)
         if path == "/api/admin/accounts/add":
             if cur.get("role") != "admin":
                 return self._json({"error": "forbidden", "message": "仅管理员可以添加学习通账号"}, 403)
@@ -2046,16 +2004,9 @@ class Handler(BaseHTTPRequestHandler):
                     new_notice_port = int(body.get("notice_port"))
                 except (TypeError, ValueError):
                     return self._json({"ok": False, "error": "bad_notice_port"})
-            new_order_port = None
-            if "order_port" in body and body.get("order_port") not in (None, ""):
-                try:
-                    new_order_port = int(body.get("order_port"))
-                except (TypeError, ValueError):
-                    return self._json({"ok": False, "error": "bad_order_port"})
-            res = _change_port(new_port, new_admin_port, new_notice_port, new_order_port)
+            res = _change_port(new_port, new_admin_port, new_notice_port)
             detail = (f"查课 {new_port}" + (f" / 后台 {new_admin_port}" if new_admin_port is not None else "")
-                      + (f" / 封禁提示 {new_notice_port}" if new_notice_port is not None else "")
-                      + (f" / 自助下单 {new_order_port}" if new_order_port is not None else ""))
+                      + (f" / 封禁提示 {new_notice_port}" if new_notice_port is not None else ""))
             if res.get("ok"):
                 _audit(actor, "修改端口", detail, ip=ip)
             else:
@@ -2175,13 +2126,36 @@ class Handler(BaseHTTPRequestHandler):
             return self._admin_get(u)
         return self._student_get(u)
 
+    def _ip_admin_user(self) -> dict | None:
+        return auth.session(self._cookie("cx_ip_sid"))
+
     def _notice_get(self, u):
-        """永久封禁提示端口：仅对被永久封禁的 IP 显示提示页；其他访问者 302 回查课页。"""
+        """独立 IP 访问管理系统（默认 8602）：封禁提示页 + 独立管理后台 /admin + /api/ipadmin/*。"""
         if u.path == "/favicon.ico":
             self.send_response(204)
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if u.path in ("/admin", "/admin/"):
+            try:
+                body = (STATIC_DIR / "ip_admin.html").read_bytes()
+            except Exception:  # noqa: BLE001
+                return self._json({"error": "ip_admin_missing"}, 500)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy",
+                             "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if u.path == "/api/ipadmin/me":
+            return self._json({"ok": True, "user": self._ip_admin_user()})
+        if u.path == "/api/ipadmin/overview":
+            return self._ipadmin_overview(u)
         client_ip = self.client_address[0] if self.client_address else ""
         info = _ip_ban_info(client_ip)
         if info.get("banned") and info.get("permanent"):
@@ -2196,14 +2170,89 @@ class Handler(BaseHTTPRequestHandler):
                         "<body style=\"font-family:sans-serif;text-align:center;padding:60px\">"
                         "<h1>您的IP已被永久封禁，如有问题请联系管理员</h1></body></html>")
             return self._html(page.encode("utf-8"))
-        host_hdr = self.headers.get("Host") or f"{_host}:{_port}"
-        hostname = urlparse("//" + host_hdr).hostname or "127.0.0.1"
-        loc = f"http://{hostname}:{_port}/"
+        # 未封禁访问者：进入独立 IP 访问管理后台
         self.send_response(302)
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Location", loc)
+        self.send_header("Location", "/admin")
         self.send_header("Content-Length", "0")
         self.end_headers()
+
+    def _ipadmin_overview(self, u):
+        cur = self._ip_admin_user()
+        if not cur:
+            return self._json({"ok": False, "error": "login_required", "message": "请先登录 IP 访问管理后台"}, 401)
+        try:
+            q = parse_qs(u.query)
+            ipf = (q.get("ip") or [""])[0].strip()
+            if ipf:
+                visits = db.query(
+                    "SELECT id, ip, method, path AS kind, query_key, status, ua, created_at "
+                    "FROM portal_visit WHERE ip=? ORDER BY id DESC LIMIT 300", (ipf,))
+            else:
+                visits = db.query(
+                    "SELECT id, ip, method, path AS kind, query_key, status, ua, created_at "
+                    "FROM portal_visit ORDER BY id DESC LIMIT 300")
+            distinct = int(db.query_one("SELECT COUNT(DISTINCT ip) AS n FROM portal_visit")["n"] or 0)
+            today = int(db.query_one(
+                "SELECT COUNT(*) AS n FROM portal_visit WHERE created_at >= date('now','localtime')")["n"] or 0)
+            ips_rows = db.query(
+                "SELECT ip, COUNT(*) AS hits, SUM(CASE WHEN path='lookup' THEN 1 ELSE 0 END) AS lookups, "
+                "MIN(created_at) AS first_seen, MAX(created_at) AS last_seen "
+                "FROM portal_visit GROUP BY ip ORDER BY last_seen DESC LIMIT 300")
+            daily = db.query(
+                "SELECT substr(created_at,1,10) AS day, COUNT(*) AS hits, COUNT(DISTINCT ip) AS ips, "
+                "SUM(CASE WHEN path='lookup' THEN 1 ELSE 0 END) AS lookups "
+                "FROM portal_visit GROUP BY day ORDER BY day DESC LIMIT 14")
+        except Exception:  # noqa: BLE001
+            visits, ips_rows, daily, distinct, today = [], [], [], 0, 0
+        ips = []
+        for r in ips_rows:
+            d = dict(r)
+            try:
+                d["ban"] = _ip_ban_info(str(d.get("ip") or ""))
+            except Exception:  # noqa: BLE001
+                d["ban"] = {"banned": False}
+            ips.append(d)
+        return self._json({"ok": True, "visits": [dict(r) for r in visits], "ips": ips,
+                           "daily": [dict(r) for r in daily], "distinct_ips": distinct,
+                           "visits_today": today, "banned_ips": _banned_ip_count(),
+                           "server_time": time.strftime("%Y-%m-%d %H:%M:%S")})
+
+    def _ipadmin_post(self, u):
+        path = u.path
+        ip = self.client_address[0] if self.client_address else ""
+        body = self._body_json()
+        if path == "/api/ipadmin/login":
+            uname = str(body.get("username") or "").strip()
+            res = auth.login(uname, str(body.get("password") or ""), ip=ip, ua=self.headers.get("User-Agent", ""))
+            if not res.get("ok"):
+                return self._json({"ok": False, "error": res.get("error") or "login_failed",
+                                   "message": str(res.get("message") or "账号或密码错误")}, 401)
+            token = res.get("token") or ""
+            return self._json({"ok": True, "user": res.get("user") or {}}, 200, {
+                "Set-Cookie": f"cx_ip_sid={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200"})
+        if path == "/api/ipadmin/logout":
+            auth.logout(self._cookie("cx_ip_sid"))
+            return self._json({"ok": True}, 200, {
+                "Set-Cookie": "cx_ip_sid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"})
+        cur = self._ip_admin_user()
+        if not cur:
+            return self._json({"ok": False, "error": "login_required", "message": "请先登录 IP 访问管理后台"}, 401)
+        if cur.get("role") != "admin":
+            return self._json({"ok": False, "error": "forbidden", "message": "仅管理员可以封禁/解禁 IP"}, 403)
+        actor = str(cur.get("username") or "admin")
+        target = str(body.get("ip") or "").strip()
+        if path == "/api/ipadmin/ban":
+            res = permanent_ban_ip(target, actor=actor)
+            if res.get("ok"):
+                _audit(actor, "IP 管理系统永久封禁", target, ip=ip)
+            return self._json(res)
+        if path == "/api/ipadmin/unban":
+            res = manual_unban_ip(target, actor=actor)
+            if res.get("ok"):
+                _audit(actor, "IP 管理系统解禁", target, ip=ip)
+            return self._json(res)
+        return self._json({"error": "not_found"}, 404)
 
     def _admin_port_get(self, u):
         """后台端口：/ 重定向到 /admin；只提供 /admin 与 /api/admin/*。"""
@@ -2322,6 +2371,8 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         role = self._role()
         if role == "notice":
+            if u.path.startswith("/api/ipadmin/"):
+                return self._ipadmin_post(u)
             return self._json({"error": "method_not_allowed"}, 405)
         if role == "order":
             return self._order_post(u)
@@ -2481,8 +2532,6 @@ def start(host: str = "127.0.0.1", port: int = 8600,
             raise ValueError("查课端口与后台端口不能相同")
         if np_req and (np_req == ap_req or (port != 0 and np_req == int(port))):
             raise ValueError("封禁提示端口不能与查课/后台端口相同")
-        if op_req and (op_req == ap_req or (np_req and op_req == np_req) or (port != 0 and op_req == int(port))):
-            raise ValueError("自助下单端口不能与查课/后台/封禁提示端口相同")
         servers: list = []
         try:
             student = _make_server(host, port, "student")
@@ -2513,19 +2562,7 @@ def start(host: str = "127.0.0.1", port: int = 8600,
                 servers.append(notice)
                 _notice_httpd = notice
                 _notice_port = int(notice.server_address[1])
-            if op_req and op_req in (_port, _admin_port, _notice_port):
-                raise ValueError("自助下单端口不能与查课/后台/封禁提示端口相同")
-            order = _make_server(host, op_req, "order")
-            servers.append(order)
-            _order_httpd = order
-            _order_port = int(order.server_address[1])
-            if _order_port in (_port, _admin_port, _notice_port):   # 随机端口撞车时换一个
-                _close_quiet((order,))
-                servers.remove(order)
-                order = _make_server(host, 0, "order")
-                servers.append(order)
-                _order_httpd = order
-                _order_port = int(order.server_address[1])
+            _order_httpd = None   # 自助下单已拆为独立服务（app.orders.server），查课服务不再监听
         except Exception:
             _close_quiet(tuple(servers))
             _httpd = None
@@ -2537,9 +2574,8 @@ def start(host: str = "127.0.0.1", port: int = 8600,
         threading.Thread(target=student.serve_forever, daemon=True, name="web-student").start()
         threading.Thread(target=admin.serve_forever, daemon=True, name="web-admin").start()
         threading.Thread(target=notice.serve_forever, daemon=True, name="web-notice").start()
-        threading.Thread(target=order.serve_forever, daemon=True, name="web-order").start()
-        logger.info("web server started (multi-port): student=%s:%s admin=%s:%s notice=%s:%s order=%s:%s token=%s admin_enabled=%s",
-                    host, _port, host, _admin_port, host, _notice_port, host, _order_port,
+        logger.info("web server started (multi-port): student=%s:%s admin=%s:%s notice=%s:%s token=%s admin_enabled=%s",
+                    host, _port, host, _admin_port, host, _notice_port,
                     "set" if token else "none", _admin_enabled())
         return student
 
@@ -2572,8 +2608,8 @@ def get_notice_port() -> int:
 
 
 def get_order_port() -> int:
-    """自助下单端口；单端口兼容模式未启动时返回 0。"""
-    return int(_order_port) if _order_httpd is not None else 0
+    """兼容旧调用：自助下单已独立到 app.orders.server，查课服务不再提供下单端口（返回 0）。"""
+    return 0
 
 
 def is_split() -> bool:
@@ -2621,8 +2657,6 @@ def main() -> None:
     p.add_argument("--admin-port", type=int, default=8601, help="后台端口（/admin，账号登录 + 可选口令）")
     p.add_argument("--notice-port", type=int, default=8602,
                    help="永久封禁提示页面端口（被永久封禁的 IP 访问查课端口会 302 跳转到此端口）")
-    p.add_argument("--order-port", type=int, default=8888,
-                   help="自助下单端口（默认 8888；仅学习通账号密码登录、只同步课程列表，后台审核通过后刷课）")
     p.add_argument("--token", default="", help="后台访问口令（非回环监听且不填时自动生成；查课端口不需要）")
     p.add_argument("--db", default="", help="cxstudy.db 路径（默认 data/cxstudy.db）")
     args = p.parse_args()
@@ -2633,8 +2667,7 @@ def main() -> None:
         paths.DATA_DIR.mkdir(parents=True, exist_ok=True)
         db.init_db(paths.DB_PATH)
 
-    httpd = start(args.host, args.port, args.token, admin_port=args.admin_port, notice_port=args.notice_port,
-                  order_port=args.order_port)
+    httpd = start(args.host, args.port, args.token, admin_port=args.admin_port, notice_port=args.notice_port)
     effective_token = get_token()
     bootstrap = get_bootstrap_password()
     show_host = args.host if args.host not in ("0.0.0.0", "") else "本机内网IP"
@@ -2644,7 +2677,6 @@ def main() -> None:
         admin_url += f"?token={effective_token}"
     print(f"后台管理（账号登录）：{admin_url}")
     print(f"永久封禁提示页端口：{get_notice_port()}（被永久封禁的 IP 访问查课端口会自动跳转到此端口）")
-    print(f"自助下单（学员端）：http://{show_host}:{get_order_port()}/ （仅账号密码登录；下单后需后台审核通过才开始刷课）")
     if effective_token and effective_token != args.token:
         print("已为非回环监听自动生成后台访问口令（仅保护后台端口，查课页不受影响）。")
     if bootstrap:

@@ -17,7 +17,9 @@ from app.core import db  # noqa: E402
 from app.core.repo import AccountRepo, CourseRepo, OrderRepo  # noqa: E402
 from app.engines.account import account_manager  # noqa: E402
 from app.engines.course import CourseSync  # noqa: E402
-from app.server import auth, order_service  # noqa: E402
+from app.server import auth  # noqa: E402
+from app.orders import service as order_service  # noqa: E402
+from app.orders import server as order_server  # noqa: E402
 
 ADMIN_PW = "Admin12345"
 
@@ -254,9 +256,11 @@ def test_http_order_port_login_submit_and_admin_review(tmp_path, monkeypatch):
     submitted = []
     order_service.set_order_start_handler(lambda units: submitted.append(list(units)))
     try:
-        http_server.start("127.0.0.1", 0, token="T", admin_port=0, notice_port=0, order_port=0)
+        # 自助下单是独立服务（独立端口），查课服务只启动查课/后台/IP 管理
+        http_server.start("127.0.0.1", 0, token="T", admin_port=0, notice_port=0)
+        order_server.start("127.0.0.1", 0)
         sp, ap, np, op = (http_server.get_port(), http_server.get_admin_port(),
-                          http_server.get_notice_port(), http_server.get_order_port())
+                          http_server.get_notice_port(), order_server.get_port())
         assert op and len({sp, ap, np, op}) == 4
         obase, abase, sbase = f"http://127.0.0.1:{op}", f"http://127.0.0.1:{ap}", f"http://127.0.0.1:{sp}"
 
@@ -265,15 +269,22 @@ def test_http_order_port_login_submit_and_admin_review(tmp_path, monkeypatch):
         with urllib.request.urlopen(req, timeout=10) as r:
             html = r.read().decode("utf-8")
             assert r.status == 200 and "CxStudy 自助下单" in html
-            assert "Content-Security-Policy" in dict(r.headers) and "frame-ancestors 'none'" in dict(r.headers)["Content-Security-Policy"]
+            csp = dict(r.headers).get("Content-Security-Policy", "")
+            assert "frame-ancestors 'none'" in csp
         st, data, _ = _http_json("GET", obase + "/admin")
         assert st == 404 and data.get("error") == "not_found"
         st, data, _ = _http_json("POST", obase + "/api/admin/login", {"username": "admin", "password": ADMIN_PW})
         assert st == 404
         st, data, _ = _http_json("GET", obase + "/api/summary")
         assert st == 404
-        # 查课端口不提供下单接口
+        # 独立审核后台页面（不在查课后台里）
+        with urllib.request.urlopen(obase + "/review", timeout=10) as r:
+            assert r.status == 200 and "审核后台" in r.read().decode("utf-8")
+        # 查课端口与查课后台端口都不提供下单/审核接口
         st, _, _ = _http_json("POST", sbase + "/api/order/login", {"phone": "x", "password": "y"})
+        assert st == 404
+        jar_chk = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        st, _, _ = _http_json("POST", abase + "/api/order/login", {"phone": "x", "password": "y"}, headers={"X-Token": "T"}, opener=jar_chk)
         assert st == 404
 
         # 下单登录：只同步课程列表，返回课程无进度字段
@@ -283,7 +294,6 @@ def test_http_order_port_login_submit_and_admin_review(tmp_path, monkeypatch):
         assert len(data["courses"]) == 3 and all("progress" not in c and "done_points" not in c for c in data["courses"])
         assert calls[-1] == ("sync_courses",)
         assert all(int(CourseRepo.get(r)["enabled"]) == 0 for r in (c1, c2, c3))
-        # 错误密码 HTTP 400 且无 token 泄漏
         st, bad, _ = _http_json("POST", obase + "/api/order/login", {"phone": "13800008888", "password": "bad"})
         assert st == 400 and bad["ok"] is False and "密码错误" in bad["message"]
 
@@ -296,42 +306,43 @@ def test_http_order_port_login_submit_and_admin_review(tmp_path, monkeypatch):
         st, my, _ = _http_json("GET", obase + f"/api/order/status?ticket={ticket}")
         assert st == 200 and my["ok"] and len(my["orders"]) == 1
 
-        # 管理员登录后台端口，查看待审核订单并通过
+        # 独立审核后台：未登录不能看订单；普通账号（无）不能审核；管理员登录后审核
+        st, denied, _ = _http_json("GET", obase + "/api/review/orders")
+        assert st == 401 and denied["error"] == "login_required"
         jar = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-        st, login_res, _ = _http_json("POST", abase + "/api/admin/login",
-                                      {"username": "admin", "password": ADMIN_PW},
-                                      headers={"X-Token": "T"}, opener=jar)
+        st, login_res, _ = _http_json("POST", obase + "/api/review/login",
+                                      {"username": "admin", "password": ADMIN_PW}, opener=jar)
         assert st == 200 and login_res.get("ok") is True
-        st, listing, _ = _http_json("GET", abase + "/api/admin/orders", headers={"X-Token": "T"}, opener=jar)
+        st, listing, _ = _http_json("GET", obase + "/api/review/orders", opener=jar)
         assert st == 200 and listing["ok"] and listing["desktop_ready"] is True
         assert any(x["id"] == oid and x["account_name"] == "示例同学" and x["status"] == "pending" for x in listing["orders"])
-        # 概览包含下单端口与待审核计数
-        st, ov, _ = _http_json("GET", abase + "/api/admin/overview", headers={"X-Token": "T"}, opener=jar)
-        assert st == 200 and ov["order_port"] == op and ov["order_enabled"] is True and ov["orders_pending"] >= 1
-        # 普通查看员不能审核（仅 admin）
-        st, r, _ = _http_json("POST", abase + "/api/admin/orders/approve", {"order_id": oid},
-                              headers={"X-Token": "T"}, opener=jar)
+        st, r, _ = _http_json("POST", obase + "/api/review/orders/approve", {"order_id": oid}, opener=jar)
         assert st == 200 and r["ok"] is True
         deadline = time.time() + 5.0
         while OrderRepo.get(oid)["status"] == "pending" and time.time() < deadline:
             time.sleep(0.02)
         assert OrderRepo.get(oid)["status"] == "approved" and len(submitted) == 1 and len(submitted[0]) == 2
-        st, listing, _ = _http_json("GET", abase + "/api/admin/orders?status=approved", headers={"X-Token": "T"}, opener=jar)
+        st, listing, _ = _http_json("GET", obase + "/api/review/orders?status=approved", opener=jar)
         assert any(x["id"] == oid for x in listing["orders"])
-        # 四端口冲突校验
-        res = http_server._change_port(19111, 19112, 19113, 19112)
-        assert res["ok"] is False and res["error"] == "bad_order_port"
-        res2 = http_server._change_port(19111, 19112, 19113, 19111)
-        assert res2["ok"] is False and res2["error"] == "bad_order_port"
-        # 管理员拒绝另一笔订单
+        # 查课后台概览里不再出现订单/下单端口，也没有订单接口
+        jar_chk = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        st, login_chk, _ = _http_json("POST", abase + "/api/admin/login",
+                                      {"username": "admin", "password": ADMIN_PW}, headers={"X-Token": "T"}, opener=jar_chk)
+        assert st == 200 and login_chk.get("ok") is True
+        st, ov, _ = _http_json("GET", abase + "/api/admin/overview", headers={"X-Token": "T"}, opener=jar_chk)
+        assert st == 200 and "order_port" not in ov and "order_enabled" not in ov and "orders_pending" not in ov
+        st, no_route, _ = _http_json("GET", abase + "/api/admin/orders", headers={"X-Token": "T"}, opener=jar_chk)
+        assert st == 404
+        # 拒绝另一笔订单
         st, sub2, _ = _http_json("POST", obase + "/api/order/submit", {"ticket": ticket, "course_refs": [c2]})
         assert st == 200 and sub2["ok"] is True
         oid2 = OrderRepo.get_by_no(sub2["order"]["order_no"])["id"]
-        st, rj, _ = _http_json("POST", abase + "/api/admin/orders/reject",
-                               {"order_id": oid2, "remark": "课程已修完"}, headers={"X-Token": "T"}, opener=jar)
+        st, rj, _ = _http_json("POST", obase + "/api/review/orders/reject",
+                               {"order_id": oid2, "remark": "课程已修完"}, opener=jar)
         assert st == 200 and rj["ok"] is True and OrderRepo.get(oid2)["status"] == "rejected"
     finally:
         order_service.set_order_start_handler(None)
+        order_server.stop()
         http_server.stop_current()
         db.close_current()
 

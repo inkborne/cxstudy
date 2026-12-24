@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CxStudy · IP 访问管理系统</title>
+<style>
+  :root{color-scheme:light dark;--bg:#f4f6fb;--panel:#fff;--text:#0f172a;--muted:#64748b;--line:#e2e8f0;--accent:#2563eb;--ok:#16a34a;--warn:#b45309;--bad:#dc2626;--soft:#f8fafc}
+  @media (prefers-color-scheme:dark){:root{--bg:#0b1220;--panel:#111a2e;--text:#e2e8f0;--muted:#94a3b8;--line:#24324a;--accent:#3b82f6;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--soft:#0f172a}}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+  .wrap{max-width:1150px;margin:0 auto;padding:24px 16px 48px}header{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+  .logo{width:40px;height:40px;border-radius:11px;background:linear-gradient(135deg,#0ea5e9,#2563eb);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800}
+  h1{font-size:20px;margin:0}.sub{color:var(--muted);font-size:12.5px}.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:14px}
+  h2{font-size:16px;margin:0 0 10px}input,select{padding:9px 11px;border-radius:9px;border:1px solid var(--line);background:var(--soft);color:var(--text);font-size:14px}
+  button{border:0;border-radius:9px;padding:8px 14px;font-weight:600;cursor:pointer;background:var(--accent);color:#fff}button.sm{padding:5px 10px;font-size:12.5px}button.ghost{background:transparent;border:1px solid var(--line);color:var(--text)}button.danger{background:var(--bad)}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.hint{color:var(--muted);font-size:12.5px;margin:6px 0}.hidden{display:none!important}
+  .stats{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px}.stat{flex:1;min-width:150px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--soft)}.stat b{font-size:24px;display:block}.stat span{color:var(--muted);font-size:12.5px}
+  table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:8px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--muted);font-weight:600;white-space:nowrap}
+  .table-wrap{overflow:auto;max-height:420px}.muted{color:var(--muted)}.small{font-size:12px}.badge{padding:2px 8px;border-radius:999px;border:1px solid var(--line);display:inline-block;font-size:12px}.badge.bad{color:var(--bad);border-color:var(--bad)}.badge.ok{color:var(--ok)}
+  .msg{margin-top:10px;padding:9px 11px;border-radius:9px;display:none;white-space:pre-wrap}.msg.show{display:block}.msg.err{background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad)}.msg.ok{background:color-mix(in srgb,var(--ok) 12%,transparent);color:var(--ok)}
+  .tabs{display:flex;gap:8px;margin-bottom:10px}.tabs button{background:transparent;color:var(--text);border:1px solid var(--line)}.tabs button.active{background:var(--accent);color:#fff;border-color:transparent}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><div class="logo">IP</div><div><h1>IP 访问管理系统</h1><div class="sub">独立系统（默认端口 8602）· 查课访问记录 / IP 统计 / 自动限速封禁 / 永久封禁 / 封禁提示页</div></div></header>
+
+  <div class="card" id="loginCard">
+    <h2>管理员登录</h2>
+    <div class="row"><input id="u" type="text" placeholder="后台账号" autocomplete="username" style="width:170px"><input id="p" type="password" placeholder="密码" autocomplete="current-password" style="width:210px"><button id="btnLogin">登录</button></div>
+    <div class="msg err" id="loginMsg"></div>
+    <div class="hint">使用 CxStudy 后台管理员账号登录；本系统独立于查课页面/查课后台/查询系统设置。</div>
+  </div>
+
+  <div id="main" class="hidden">
+    <div class="card">
+      <div class="row"><span class="muted" id="who"></span><button class="ghost sm" id="btnReload">刷新数据</button><button class="ghost sm" id="btnLogout" style="margin-left:auto">退出</button></div>
+      <div class="stats" style="margin-top:12px">
+        <div class="stat"><b id="statToday">0</b><span>今日访问量</span></div>
+        <div class="stat"><b id="statIps">0</b><span>独立 IP 数</span></div>
+        <div class="stat"><b id="statBanned">0</b><span>当前封禁 IP（含永久与自动）</span></div>
+      </div>
+      <div class="row"><input id="banIp" placeholder="输入要永久封禁 / 解禁的 IP（IPv4 / IPv6）" style="min-width:300px;flex:1"><button class="danger" id="btnBan">永久封禁此 IP</button></div>
+      <div class="hint">永久封禁直到手动解禁（重启仍生效）；被永久封禁的 IP 访问查课端口会 302 跳转到本系统的提示页（显示「您的IP已被永久封禁，如有问题请联系管理员」）。自动封禁：查课端口同一 IP 限速额度耗尽后 120 秒内 5 次高强度访问 → 封禁 10 分钟。</div>
+      <div class="msg" id="msg"></div>
+    </div>
+    <div class="card">
+      <div class="tabs"><button data-t="visits" class="active">最近访问记录</button><button data-t="ips">IP 统计 / 封禁</button><button data-t="daily">每日访问量</button></div>
+      <div class="row" id="visitFilter" style="margin-bottom:8px"><input id="filterIp" placeholder="按 IP 筛选…" style="width:200px"><button class="ghost sm" id="btnFilter">筛选</button></div>
+      <div class="table-wrap" id="tableWrap"></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  "use strict";
+  var $=function(id){return document.getElementById(id);};
+  var tab="visits",data=null;
+  function esc(s){var d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML;}
+  function jget(url){return fetch(url,{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json().catch(function(){return {};});});}
+  function post(url,body){return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(body||{})}).then(function(r){return r.json().catch(function(){return {};}).then(function(j){return {status:r.status,data:j};});});}
+  function msg(text,kind){var n=$('msg');n.className='msg'+(text?' show '+(kind||'err'):'');n.textContent=text||'';}
+  function statusText(b){if(!b.banned)return '正常';if(b.permanent)return '永久封禁';if(b.manual)return '手动封禁 · 剩余 '+b.remaining+' 秒';return '自动封禁 · 剩余 '+b.remaining+' 秒';}
+  function render(){
+    if(!data)return;
+    $('statToday').textContent=data.visits_today||0;$('statIps').textContent=data.distinct_ips||0;$('statBanned').textContent=data.banned_ips||0;
+    var w=$('tableWrap');var h='';
+    if(tab==='visits'){
+      h='<table><thead><tr><th>时间</th><th>IP</th><th>行为</th><th>学号/账号</th><th>状态</th><th>User-Agent</th></tr></thead><tbody>';
+      (data.visits||[]).forEach(function(v){h+='<tr><td>'+esc(v.created_at)+'</td><td>'+esc(v.ip)+'</td><td>'+esc(v.kind||v.path)+'</td><td>'+esc(v.query_key||'—')+'</td><td>'+esc(v.status)+'</td><td class="small muted">'+esc((v.ua||'').slice(0,100))+'</td></tr>';});
+      h+='</tbody></table>';
+    }else if(tab==='ips'){
+      h='<table><thead><tr><th>IP</th><th>访问次数</th><th>学号查询</th><th>首次访问</th><th>最近访问</th><th>当前状态</th><th>操作</th></tr></thead><tbody>';
+      (data.ips||[]).forEach(function(x){var bid='b_'+encodeURIComponent(x.ip);h+='<tr><td>'+esc(x.ip)+'</td><td>'+esc(x.hits)+'</td><td>'+esc(x.lookups)+'</td><td>'+esc(x.first_seen)+'</td><td>'+esc(x.last_seen)+'</td><td>'+esc(statusText(x.ban||{}))+'</td><td><button class="sm '+(x.ban&&x.ban.banned?'ghost':'danger')+'" data-ip="'+esc(x.ip)+'" data-act="'+(x.ban&&x.ban.banned?'unban':'ban')+'">'+(x.ban&&x.ban.banned?'解禁':'永久封禁')+'</button></td></tr>';});
+      h+='</tbody></table>';
+    }else{
+      h='<table><thead><tr><th>日期</th><th>访问量</th><th>独立 IP</th><th>学号查询</th></tr></thead><tbody>';
+      (data.daily||[]).forEach(function(d){h+='<tr><td>'+esc(d.day)+'</td><td>'+esc(d.hits)+'</td><td>'+esc(d.ips)+'</td><td>'+esc(d.lookups)+'</td></tr>';});
+      h+='</tbody></table>';
+    }
+    w.innerHTML=h;
+    w.querySelectorAll('button[data-act]').forEach(function(b){b.addEventListener('click',function(){action(b.dataset.act,b.dataset.ip);});});
+  }
+  function load(){
+    var ip=tab==='visits'?($('filterIp').value||'').trim():'';
+    jget('/api/ipadmin/overview'+(ip?'?ip='+encodeURIComponent(ip):'')).then(function(r){
+      if(!r||r.error==='login_required'){showLogin();return;}
+      if(!r.ok){msg((r&&r.message)||'加载失败','err');return;}
+      data=r;render();
+    });
+  }
+  function action(act,ip){
+    var url=act==='unban'?'/api/ipadmin/unban':'/api/ipadmin/ban';
+    if(!window.confirm((act==='unban'?'解禁':'永久封禁')+' IP '+ip+'？'))return;
+    post(url,{ip:ip}).then(function(r){if(r.data&&r.data.ok){msg('操作成功：'+ip,'ok');load();}else{msg((r.data&&(r.data.message||r.data.error))||'操作失败','err');}});
+  }
+  function showLogin(){$('loginCard').className='card';$('main').className='hidden';}
+  function showMain(user){$('loginCard').className='card hidden';$('main').className='';$('who').textContent='当前管理员：'+(user&&user.username||'');load();}
+  $('btnLogin').addEventListener('click',function(){var u=$('u').value.trim(),p=$('p').value;if(!u||!p){$('loginMsg').className='msg show err';$('loginMsg').textContent='请输入账号和密码';return;}post('/api/ipadmin/login',{username:u,password:p}).then(function(r){if(r.data&&r.data.ok){$('p').value='';showMain(r.data.user);}else{$('loginMsg').className='msg show err';$('loginMsg').textContent=(r.data&&(r.data.message||r.data.error))||'登录失败';}});});
+  $('p').addEventListener('keydown',function(e){if(e.key==='Enter')$('btnLogin').click();});
+  $('btnReload').addEventListener('click',load);
+  $('btnFilter').addEventListener('click',load);
+  $('btnLogout').addEventListener('click',function(){post('/api/ipadmin/logout',{}).then(function(){location.reload();});});
+  $('btnBan').addEventListener('click',function(){var ip=$('banIp').value.trim();if(!ip){msg('请输入 IP 地址','err');return;}action('ban',ip);$('banIp').value='';});
+  document.querySelectorAll('.tabs button').forEach(function(b){b.addEventListener('click',function(){tab=b.dataset.t;document.querySelectorAll('.tabs button').forEach(function(x){x.classList.toggle('active',x===b);});$('visitFilter').style.display=tab==='visits'?'':'none';load();});});
+  jget('/api/ipadmin/me').then(function(r){if(r&&r.user){showMain(r.user);}else{showLogin();}});
+})();
+</script>
+</body>
+</html>
