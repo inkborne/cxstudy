@@ -579,8 +579,9 @@ def _account_public(a: dict) -> dict:
 
 
 def _courses_payload(account_id: int) -> list[dict]:
+    """查课接口课程列表：只返回已启用（已提交订单并通过审核）的课程，未下单/未选中的课程不展示。"""
     out = []
-    for c in CourseRepo.list_for_account(account_id):
+    for c in CourseRepo.list_for_account(account_id, enabled_only=True):
         out.append({
             "id": c["id"],
             "name": c.get("name"),
@@ -615,7 +616,7 @@ def _desktop_running_map() -> dict[int, dict]:
 
 
 def _filtered_courses(account_id: int) -> list[dict]:
-    """返回该账号的全部课程（与桌面端「运行监控」一致），带派生状态与数据新鲜度。
+    """返回该账号已启用（已提交订单并通过审核）的课程，带派生状态与数据新鲜度；未下单/未选中课程不展示。
 
     - 状态：brushing（网页端重刷或桌面端调度器正在跑）/ finished / running / not_started / unsynced；
     - ``unsynced``：服务端汇总 0/0 且本地没有任何任务 → 「未同步」，不再冒充 0% 的「未开始」；
@@ -631,7 +632,7 @@ def _filtered_courses(account_id: int) -> list[dict]:
     except Exception:  # noqa: BLE001
         pass
     out = []
-    for c in CourseRepo.list_for_account(account_id):
+    for c in CourseRepo.list_for_account(account_id, enabled_only=True):
         done = int(c.get("done_points") or 0)
         total = int(c.get("total_points") or 0)
         ref = int(c["id"])
