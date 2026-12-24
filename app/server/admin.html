@@ -307,6 +307,7 @@
       <nav class="tabs hidden" id="adminTabs" role="tablist" aria-label="后台功能">
         <button class="tab active" data-tab="overview">概览</button>
         <button class="tab" data-tab="accounts">账号与课程</button>
+        <button class="tab" data-tab="orders">订单审核</button>
         <button class="tab" data-tab="running">运行状态</button>
         <button class="tab" data-tab="users">用户管理</button>
         <button class="tab" data-tab="logs">日志与审计</button>
@@ -353,6 +354,27 @@
           </div>
           <div id="courseEmpty" class="empty hidden">这个账号下还没有同步到课程。请先点上方账号行的「同步列表」拉取课程清单。</div>
           <div class="hint">「同步」= 从学习通拉取该课程的章节、任务点，并以学习通服务端任务点数覆盖本地进度（未同步的课程点它即可变成真实进度）；「重刷」= 真实请求学习通重新执行任务点。课程多时可点右上角「同步全部进度」依次同步。</div>
+        </section>
+      </div>
+
+      <div id="ordersPanel" class="pane hidden">
+        <section class="panel card">
+          <div class="panel-head"><h3>自助下单审核</h3>
+            <select id="orderStatusFilter" class="sm" style="margin-left:auto;width:130px">
+              <option value="">全部订单</option><option value="pending">待审核</option>
+              <option value="approved">已通过</option><option value="rejected">已拒绝</option>
+            </select>
+            <button class="sm" id="btnReloadOrders" type="button">刷新</button></div>
+          <div class="hint">学员在自助下单端口用学习通<b>账号密码</b>登录，仅查询并同步课程列表、<b>不同步课程进度</b>，勾选课程后下单。审核通过后系统自动重新登录、仅同步所选课程章节/任务点并直接提交到桌面端刷课程序开始刷课（需要运行本程序的桌面端已启动网页服务）；审核失败会退回待审核并在这里显示原因。拒绝时可填写原因，学员下单页可见。</div>
+          <div id="orderDeskHint" class="hint"></div>
+          <div class="muted small" id="orderSummary" style="margin:8px 0"></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>订单号 / 下单时间</th><th>学员账号</th><th>所选课程</th><th>学员备注</th><th>状态 / 审核信息</th><th>操作</th></tr></thead>
+              <tbody id="orderRows"></tbody>
+            </table>
+          </div>
+          <div class="empty hidden" id="ordersEmpty">暂无订单</div>
         </section>
       </div>
 
@@ -496,9 +518,11 @@
               <input id="adminPort" type="number" min="1024" max="65535" style="width:150px"></div>
             <div class="field grow-0"><label for="noticePort">封禁提示端口（永久封禁跳转页）</label>
               <input id="noticePort" type="number" min="1024" max="65535" style="width:150px"></div>
+            <div class="field grow-0"><label for="orderPort">自助下单端口（默认 8888）</label>
+              <input id="orderPort" type="number" min="1024" max="65535" style="width:150px"></div>
             <button class="primary" id="btnPort">应用（重启服务）</button>
           </div>
-          <div class="hint">两端口必须不同。改端口后当前后台地址立即失效，请用新的后台端口访问 /admin；登录会话有效期 12 小时。监听地址、后台口令与防火墙在桌面端「查询系统设置」里修改。</div>
+          <div class="hint">查课、后台、封禁提示、自助下单四个端口必须互不相同。改端口后当前后台地址立即失效，请用新的后台端口访问 /admin；登录会话有效期 12 小时。监听地址、后台口令与防火墙在桌面端「查询系统设置」里修改。</div>
         </section>
         <section class="panel card">
           <h3>数据备份</h3>
@@ -989,16 +1013,18 @@ async function applyPort() {
   const p = parseInt($('port').value, 10);
   const ap = parseInt(($('adminPort') || {}).value, 10);
   const np = parseInt(($('noticePort') || {}).value, 10);
+  const op = parseInt(($('orderPort') || {}).value, 10);
   if (!(p >= 1024 && p <= 65535)) { tip('查课端口需在 1024–65535 之间', true); return; }
   if (!(ap >= 1024 && ap <= 65535)) { tip('后台端口需在 1024–65535 之间', true); return; }
   if (!(np >= 1024 && np <= 65535)) { tip('封禁提示端口需在 1024–65535 之间', true); return; }
-  if (p === ap || p === np || ap === np) { tip('查课端口、后台端口与封禁提示端口必须互不相同', true); return; }
-  const ok = await askConfirm('修改端口', '查课端口改为 ' + p + '，后台端口改为 ' + ap + '，封禁提示端口改为 ' + np + '？改完当前后台地址会失效，查课页请用新端口访问。', '应用', false);
+  if (!(op >= 1024 && op <= 65535)) { tip('自助下单端口需在 1024–65535 之间', true); return; }
+  if (new Set([p, ap, np, op]).size !== 4) { tip('查课端口、后台端口、封禁提示端口与自助下单端口必须互不相同', true); return; }
+  const ok = await askConfirm('修改端口', '查课端口改为 ' + p + '，后台端口改为 ' + ap + '，封禁提示端口改为 ' + np + '，自助下单端口改为 ' + op + '？改完当前后台地址会失效，查课页与自助下单页请用新端口访问。', '应用', false);
   if (!ok) return;
   try {
-    const r = await postOk('/api/admin/port', { port: p, admin_port: ap, notice_port: np });
+    const r = await postOk('/api/admin/port', { port: p, admin_port: ap, notice_port: np, order_port: op });
     if (!r.ok) { tip('改端口失败：' + (r.error || '未知'), true); return; }
-    tip('已保存：查课端口 ' + p + '，后台端口 ' + ap + '，封禁提示端口 ' + np + '。请稍候用 http://' + location.hostname + ':' + ap + '/admin 访问后台', false, true);
+    tip('已保存：查课端口 ' + p + '，后台端口 ' + ap + '，封禁提示端口 ' + np + '，自助下单端口 ' + op + '。请稍候用 http://' + location.hostname + ':' + ap + '/admin 访问后台', false, true);
   } catch (e) {
     tip('改端口失败：' + e.message, true);
   }
@@ -1007,11 +1033,12 @@ $('btnPort').addEventListener('click', applyPort);
 if ($('port') && !$('port').value) $('port').value = '8600';
 if ($('adminPort') && !$('adminPort').value) $('adminPort').value = '8601';
 if ($('noticePort') && !$('noticePort').value) $('noticePort').value = '8602';
+if ($('orderPort') && !$('orderPort').value) $('orderPort').value = '8888';
 
 /* ============================================================ 控制台（概览 / 账号与课程 / 运行状态 / 日志与审计 / 服务） */
-const PANES = ['overviewPanel', 'accountsPanel', 'runningPanel', 'adminPanel', 'logsPanel', 'visitsPanel', 'servicePanel'];
+const PANES = ['overviewPanel', 'accountsPanel', 'ordersPanel', 'runningPanel', 'adminPanel', 'logsPanel', 'visitsPanel', 'servicePanel'];
 let _activeTab = 'overview';
-const TAB_LOADERS = { overview: loadOverview, accounts: loadAccounts, running: loadConsoleRunning, users: loadUsers, logs: loadLogs, visits: loadVisits, service: loadOverview };
+const TAB_LOADERS = { overview: loadOverview, accounts: loadAccounts, orders: loadOrders, running: loadConsoleRunning, users: loadUsers, logs: loadLogs, visits: loadVisits, service: loadOverview };
 let _forceOpen = false;
 
 function showTab(name) {
@@ -1023,6 +1050,88 @@ function showTab(name) {
   try { TAB_LOADERS[name](); } catch (e) { tip('加载失败：' + e.message, true); }
 }
 document.querySelectorAll('#adminTabs .tab').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+
+/* ---------- 订单审核（自助下单） ---------- */
+let _orderTimer = null;
+function _orderStatusLabel(st) { return ({pending:'待审核', approved:'已通过', rejected:'已拒绝'})[st] || st || ''; }
+function _orderStatusClass(st) { return st === 'approved' ? 'ok-dot' : (st === 'rejected' ? 'bad-dot' : 'warn-dot'); }
+async function loadOrders() {
+  if (_orderTimer) { clearTimeout(_orderTimer); _orderTimer = null; }
+  try {
+    const st = ($('orderStatusFilter') || {}).value || '';
+    const r = await jget('/api/admin/orders' + (st ? ('?status=' + encodeURIComponent(st)) : ''));
+    const rows = r.orders || [];
+    const tb = $('orderRows'); tb.innerHTML = '';
+    const sum = r.summary || {};
+    $('orderSummary').textContent = '待审核 ' + (sum.pending || 0) + ' 笔 · 已通过 ' + (sum.approved || 0) + ' 笔 · 已拒绝 ' + (sum.rejected || 0) + ' 笔';
+    const hint = $('orderDeskHint');
+    if (hint) {
+      hint.innerHTML = r.desktop_ready
+        ? '<span class="ok-dot">桌面端已就绪：审核通过后将自动同步所选课程章节/任务点并直接开始刷课</span>'
+        : '<span class="warn-dot">当前未检测到桌面端刷课调度器（可能桌面端未运行或服务由命令行启动）：此时审核通过会退回待审核并提示，无法自动开始刷课</span>';
+    }
+    let hasApproving = false;
+    for (const o of rows) {
+      if (o.approving) hasApproving = true;
+      const tr = document.createElement('tr');
+      const courses = (o.courses || []).map((c) => '<div>' + esc(c.name || ('课程#' + c.course_ref)) + '</div>').join('') || '<span class="muted">（无）</span>';
+      const stTxt = o.approving ? '审核处理中…' : _orderStatusLabel(o.status);
+      const stCls = o.approving ? 'warn-dot' : _orderStatusClass(o.status);
+      const review = [];
+      if (o.reviewed_by) review.push('审核人：' + esc(o.reviewed_by) + (o.reviewed_at ? ' · ' + esc(o.reviewed_at) : ''));
+      if (o.review_remark) review.push('备注：' + esc(o.review_remark));
+      if (o.started_at) review.push('开始刷课：' + esc(o.started_at));
+      if (o.status === 'pending' && !o.approving) review.push('通过后将自动同步所选课程章节/任务点并直接提交刷课');
+      tr.innerHTML =
+        '<td><b>' + esc(o.order_no || '') + '</b><div class="muted small">' + esc(o.created_at || '') + '</div></td>' +
+        '<td>' + esc(o.account_name || '') + (o.account_uname ? '<div class="muted small">学号 ' + esc(o.account_uname) + '</div>' : '') +
+          (o.account_phone ? '<div class="muted small">手机 ' + esc(o.account_phone) + '</div>' : '') +
+          '<div class="muted small">状态：' + esc(o.account_state || '—') + '</div></td>' +
+        '<td>' + courses + '<div class="muted small">共 ' + (o.course_count || 0) + ' 门</div></td>' +
+        '<td>' + (o.note ? esc(o.note) : '<span class="muted">—</span>') + '</td>' +
+        '<td><span class="' + stCls + '">' + esc(stTxt) + '</span>' + (review.length ? '<div class="muted small">' + review.join('<br>') + '</div>' : '') + '</td>' +
+        '<td></td>';
+      const actionCell = tr.lastElementChild;
+      if (o.status === 'pending' && !o.approving) {
+        const box = document.createElement('div'); box.className = 'btnrow';
+        const okBtn = document.createElement('button'); okBtn.className = 'primary sm'; okBtn.type = 'button'; okBtn.textContent = '通过并开始刷课';
+        okBtn.addEventListener('click', () => approveOrder(o.id, o.order_no));
+        const noBtn = document.createElement('button'); noBtn.className = 'sm'; noBtn.type = 'button'; noBtn.textContent = '拒绝';
+        noBtn.addEventListener('click', () => rejectOrder(o.id, o.order_no));
+        box.appendChild(okBtn); box.appendChild(noBtn); actionCell.appendChild(box);
+      } else if (o.approving) {
+        actionCell.innerHTML = '<span class="muted small">正在审核…</span>';
+      } else {
+        actionCell.innerHTML = '<span class="muted small">—</span>';
+      }
+      tb.appendChild(tr);
+    }
+    $('ordersEmpty').classList.toggle('hidden', rows.length > 0);
+    if (hasApproving) _orderTimer = setTimeout(loadOrders, 2500);
+  } catch (e) { tip('加载订单失败：' + e.message, true); }
+}
+window.approveOrder = async function(id, no) {
+  const ok = await askConfirm('通过订单 ' + (no || '#' + id), '确认通过该订单？系统将重新登录该学习通账号，仅同步所选课程的章节/任务点（不抓进度），然后直接提交到刷课程序开始刷课。', '通过并开始刷课', false);
+  if (!ok) return;
+  try {
+    const r = await postOk('/api/admin/orders/approve', { order_id: id });
+    tip(r.message || '已通过，正在同步课程并提交刷课…', false);
+    setTimeout(loadOrders, 900);
+    setTimeout(loadOrders, 3000);
+    setTimeout(loadOrders, 7000);
+  } catch (e) { tip('审核失败：' + e.message, true); loadOrders(); }
+};
+window.rejectOrder = async function(id, no) {
+  const remark = window.prompt('拒绝订单 ' + (no || '#' + id) + ' 的原因（可留空，默认“审核未通过”）：', '审核未通过');
+  if (remark === null) return;
+  try {
+    const r = await postOk('/api/admin/orders/reject', { order_id: id, remark: remark });
+    tip(r.message || '已拒绝该订单', false);
+    loadOrders();
+  } catch (e) { tip('拒绝失败：' + e.message, true); loadOrders(); }
+};
+if ($('btnReloadOrders')) $('btnReloadOrders').addEventListener('click', loadOrders);
+if ($('orderStatusFilter')) $('orderStatusFilter').addEventListener('change', loadOrders);
 
 /* ---------- 强制首次改密（不可关闭） ---------- */
 function openForceChange() {
@@ -1083,6 +1192,7 @@ async function loadOverview() {
       kv('查课端口（无需口令）', listen) +
       kv('后台端口（账号登录）', adminListen) +
       kv('永久封禁提示端口', esc(ov.host) + ':' + (ov.notice_port || 0) + scopeTxt + ' · 被永久封禁的 IP 访问查课端口会 302 跳转到此端口提示页') +
+      kv('自助下单端口', esc(ov.host) + ':' + (ov.order_port || 0) + scopeTxt + ' · 仅账号密码登录/只同步课程；待审核订单 ' + (ov.orders_pending || 0) + ' 笔（累计 ' + (ov.orders_total || 0) + ' 笔）') +
       kv('访问口令', flag(ov.token_enabled, '已开启', '未开启（仅本机监听时允许）')) +
       kv('运行时长', fmtDuration(ov.uptime_seconds)) +
       kv('网页后台 /admin', flag(ov.admin_enabled, '已启用', '已关闭')) +
@@ -1108,6 +1218,7 @@ function renderServiceInfo(ov) {
       kv('查课端口（学员端，无需口令，记录 IP）', esc(ov.host) + ' : ' + ov.port + (ov.loopback_only ? '（仅本机）' : '（局域网可访问）')) +
       kv('后台端口（只提供 /admin，账号登录）', esc(ov.host) + ' : ' + (ov.admin_port || ov.port) + (ov.split_ports ? '（独立端口）' : '（与查课同端口）')) +
       kv('永久封禁提示端口（被永久封禁的 IP 访问查课端口会跳转到此）', esc(ov.host) + ' : ' + (ov.notice_port || 0) + (ov.notice_enabled ? '（独立端口）' : '（未启用）')) +
+      kv('自助下单端口（学员账号密码登录、仅同步课程，后台审核通过后刷课）', esc(ov.host) + ' : ' + (ov.order_port || 0) + (ov.order_enabled ? '（独立端口）' : '（未启用）')) +
       kv('后台访问口令', flag(ov.token_enabled, '已开启（仅保护后台端口）', '未设置')) +
       kv('运行时长', fmtDuration(ov.uptime_seconds)) +
       kv('网页后台', flag(ov.admin_enabled, '已启用', '已关闭')) +
@@ -1118,10 +1229,11 @@ function renderServiceInfo(ov) {
   const a = $('setLocalOnly'), b = $('setRequireToken');
   if (a) a.checked = !!ov.admin_local_only;
   if (b) b.checked = !!ov.admin_require_token;
-  const ap = $('adminPort'), pt = $('port'), np = $('noticePort');
+  const ap = $('adminPort'), pt = $('port'), np = $('noticePort'), op = $('orderPort');
   if (ap && ov.admin_port) ap.value = ov.admin_port;
   if (pt && ov.port) pt.value = ov.port;      // 后台页运行在后台端口上，查课端口要以概览数据为准
   if (np && ov.notice_port) np.value = ov.notice_port;
+  if (op && ov.order_port) op.value = ov.order_port;
 }
 async function refreshAlerts() {
   try {

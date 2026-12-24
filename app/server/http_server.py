@@ -37,9 +37,9 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 from .. import __version__ as APP_VERSION
 from ..core import db
-from ..core.repo import AccountRepo, ConfigRepo, CourseRepo, LogRepo
+from ..core.repo import AccountRepo, ConfigRepo, CourseRepo, LogRepo, OrderRepo
 from ..engines.account import account_manager
-from . import auth
+from . import auth, order_service
 
 logger = logging.getLogger("cxstudy.web")
 logger.addHandler(logging.NullHandler())
@@ -58,10 +58,38 @@ _running_lock = threading.Lock()
 _httpd: ThreadingHTTPServer | None = None          # 查课端口（或单端口兼容模式）
 _admin_httpd: ThreadingHTTPServer | None = None    # 后台端口（双端口模式）
 _notice_httpd: ThreadingHTTPServer | None = None   # 永久封禁提示页面端口（第三个监听）
+_order_httpd: ThreadingHTTPServer | None = None    # 自助下单端口（第四个监听，默认 8888）
 _host = "127.0.0.1"
 _port = 8600
 _admin_port = 8601
 _notice_port = 8602
+_order_port = 8888
+# 自助下单端口按 IP 的简单滑动窗口限速（防爆破密码/刷单）：(ip, bucket) -> [timestamps]
+_order_rate_lock = threading.Lock()
+_order_rate_hits: dict[tuple[str, str], list[float]] = {}
+
+
+def _order_rate_allow(ip: str, bucket: str, limit: int, window: float) -> tuple[bool, int]:
+    now = time.time()
+    key = (str(ip or ""), str(bucket or ""))
+    with _order_rate_lock:
+        hits = [t for t in _order_rate_hits.get(key, []) if now - t < window]
+        if len(hits) >= int(limit):
+            retry = max(1, int(window - (now - hits[0])) + 1)
+            _order_rate_hits[key] = hits
+            return False, retry
+        hits.append(now)
+        _order_rate_hits[key] = hits
+        if len(_order_rate_hits) > 5000:
+            cutoff = now - 600
+            for k in [k for k, v in _order_rate_hits.items() if not v or v[-1] < cutoff]:
+                _order_rate_hits.pop(k, None)
+        return True, 0
+
+
+def _order_rate_reset() -> None:
+    with _order_rate_lock:
+        _order_rate_hits.clear()
 _bootstrap_password = ""
 # 学员端 scope：一次 lookup 签发一个，只映射到该账号，2 小时过期
 _SCOPE_TTL = 2 * 3600
@@ -852,6 +880,8 @@ def _overview_payload() -> dict:
         "admin_port": _admin_port,
         "notice_port": int(_notice_port) if _notice_httpd is not None else 0,
         "notice_enabled": _notice_httpd is not None,
+        "order_port": int(_order_port) if _order_httpd is not None else 0,
+        "order_enabled": _order_httpd is not None,
         "split_ports": _admin_httpd is not None,
         "loopback_only": _is_loopback(_host),
         "token_enabled": bool(_token),
@@ -867,6 +897,8 @@ def _overview_payload() -> dict:
         "sessions": len(auth.list_sessions()),
         "visitor_ips": _count("SELECT COUNT(DISTINCT ip) AS n FROM portal_visit"),
         "banned_ips": _banned_ip_count(),
+        "orders_pending": _count("SELECT COUNT(*) AS n FROM study_order WHERE status='pending'"),
+        "orders_total": _count("SELECT COUNT(*) AS n FROM study_order"),
         "visits_today": _count("SELECT COUNT(*) AS n FROM portal_visit WHERE created_at >= date('now','localtime')"),
         "backups": _list_backups()[:5],
         "server_time": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -1339,6 +1371,77 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:  # noqa: BLE001
                 pass
 
+    # ---------------------------------------------------------- 自助下单端口（role=order）
+    def _order_guard(self, bucket: str, limit: int, window: float) -> bool:
+        ip = self.client_address[0] if self.client_address else ""
+        allowed, retry = _order_rate_allow(ip, bucket, limit, window)
+        if allowed:
+            return True
+        self._json({"ok": False, "error": "rate_limited",
+                    "message": f"操作过于频繁，请 {retry} 秒后再试", "retry_after": retry},
+                   429, {"Retry-After": str(retry)})
+        return False
+
+    def _order_html(self, body: bytes, code: int = 200) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        # 页面内联 CSS/JS；只允许同源请求
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                         "script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; "
+                         "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _order_get(self, u):
+        """自助下单端口：只提供下单页与查询本人订单状态；不暴露后台/查课/管理 API。"""
+        if u.path == "/favicon.ico":
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if u.path in ("/", "/index.html", "/order.html"):
+            try:
+                return self._order_html((STATIC_DIR / "order.html").read_bytes())
+            except Exception:  # noqa: BLE001
+                logger.exception("load order.html failed")
+                return self._json({"error": "order_page_missing"}, 500)
+        if u.path == "/api/order/status":
+            q = parse_qs(u.query)
+            return self._json(order_service.ticket_orders((q.get("ticket") or [""])[0]))
+        return self._json({"error": "not_found", "message": "自助下单端口只提供 / 下单页与 /api/order/*"}, 404)
+
+    def _order_post(self, u):
+        """自助下单端口 POST：仅登录查询课程、提交订单（不提供进度/管理接口）。"""
+        ip = self.client_address[0] if self.client_address else ""
+        if u.path == "/api/order/login":
+            if not self._order_guard("login", 20, 600):
+                return
+            body = self._body_json()
+            res = order_service.login_and_list(str(body.get("phone") or ""), str(body.get("password") or ""), ip)
+            return self._json(res, 200 if res.get("ok") else 400)
+        if u.path == "/api/order/submit":
+            if not self._order_guard("submit", 30, 600):
+                return
+            body = self._body_json()
+            res = order_service.submit_order(str(body.get("ticket") or ""), body.get("course_refs"),
+                                             str(body.get("note") or ""), ip)
+            if res.get("ok"):
+                code = 200
+            elif res.get("error") == "ticket_expired":
+                code = 401
+            elif res.get("error") in ("pending_exists", "forbidden_course"):
+                code = 409
+            else:
+                code = 400
+            return self._json(res, code)
+        return self._json({"error": "not_found", "message": "自助下单端口不提供该接口"}, 404)
+
     # ---------------------------------------------------------- 后台会话
     def _cookie(self, name: str) -> str:
         raw = self.headers.get("Cookie", "") or ""
@@ -1508,6 +1611,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"users": auth.list_users()})
         if path == "/api/admin/overview":
             return self._json(_overview_payload())
+        if path == "/api/admin/orders":
+            if not auth.check_perm(cur, "view"):
+                return self._json({"error": "forbidden"}, 403)
+            q = parse_qs(u.query)
+            return self._json(order_service.admin_list((q.get("status") or [""])[0]))
         if path == "/api/admin/accounts":
             if not auth.check_perm(cur, "view"):
                 return self._json({"error": "forbidden"}, 403)
@@ -1731,6 +1839,39 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(res)
         if path == "/api/admin/users/batch":
             return self._json(self._batch_users(cur, body, ip))
+        if path == "/api/admin/orders/approve":
+            if cur.get("role") != "admin":
+                return self._json({"ok": False, "error": "forbidden", "message": "仅管理员可以审核订单"}, 403)
+            try:
+                oid = int(body.get("order_id") or 0)
+            except (TypeError, ValueError):
+                oid = 0
+            res = order_service.approve_order(oid, actor, ip)
+            if res.get("ok"):
+                _audit(actor, "通过自助订单", f"订单 #{oid}：已通过，正在同步课程并提交刷课", ip=ip)
+            else:
+                _audit(actor, "审核自助订单失败", f"订单 #{oid}：{res.get('error')} {str(res.get('message') or '')[:100]}", ok=False, ip=ip)
+            if res.get("ok"):
+                return self._json(res)
+            code = 404 if res.get("error") == "order_not_found" else (409 if res.get("error") in ("processing", "bad_status", "desktop_not_running") else 400)
+            return self._json(res, code)
+        if path == "/api/admin/orders/reject":
+            if cur.get("role") != "admin":
+                return self._json({"ok": False, "error": "forbidden", "message": "仅管理员可以审核订单"}, 403)
+            try:
+                oid = int(body.get("order_id") or 0)
+            except (TypeError, ValueError):
+                oid = 0
+            remark = str(body.get("remark") or "").strip()[:300] or "审核未通过"
+            res = order_service.reject_order(oid, actor, remark, ip)
+            if res.get("ok"):
+                _audit(actor, "拒绝自助订单", f"订单 #{oid}：{remark[:100]}", ip=ip)
+            else:
+                _audit(actor, "拒绝自助订单失败", f"订单 #{oid}：{res.get('error')}", ok=False, ip=ip)
+            if res.get("ok"):
+                return self._json(res)
+            code = 404 if res.get("error") == "order_not_found" else (409 if res.get("error") in ("processing", "bad_status") else 400)
+            return self._json(res, code)
         if path == "/api/admin/accounts/add":
             if cur.get("role") != "admin":
                 return self._json({"error": "forbidden", "message": "仅管理员可以添加学习通账号"}, 403)
@@ -1905,8 +2046,16 @@ class Handler(BaseHTTPRequestHandler):
                     new_notice_port = int(body.get("notice_port"))
                 except (TypeError, ValueError):
                     return self._json({"ok": False, "error": "bad_notice_port"})
-            res = _change_port(new_port, new_admin_port, new_notice_port)
-            detail = f"查课 {new_port}" + (f" / 后台 {new_admin_port}" if new_admin_port is not None else "") + (f" / 封禁提示 {new_notice_port}" if new_notice_port is not None else "")
+            new_order_port = None
+            if "order_port" in body and body.get("order_port") not in (None, ""):
+                try:
+                    new_order_port = int(body.get("order_port"))
+                except (TypeError, ValueError):
+                    return self._json({"ok": False, "error": "bad_order_port"})
+            res = _change_port(new_port, new_admin_port, new_notice_port, new_order_port)
+            detail = (f"查课 {new_port}" + (f" / 后台 {new_admin_port}" if new_admin_port is not None else "")
+                      + (f" / 封禁提示 {new_notice_port}" if new_notice_port is not None else "")
+                      + (f" / 自助下单 {new_order_port}" if new_order_port is not None else ""))
             if res.get("ok"):
                 _audit(actor, "修改端口", detail, ip=ip)
             else:
@@ -2012,6 +2161,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._admin_port_get(u)
         if role == "notice":
             return self._notice_get(u)
+        if role == "order":
+            return self._order_get(u)
         # ---- 单端口兼容模式（旧 start() 调用 / 测试）：同端口提供两类路由 ----
         if self._exchange_gate_cookie(u):
             return
@@ -2172,6 +2323,8 @@ class Handler(BaseHTTPRequestHandler):
         role = self._role()
         if role == "notice":
             return self._json({"error": "method_not_allowed"}, 405)
+        if role == "order":
+            return self._order_post(u)
         if role == "student":
             if not self._portal_rate_guard(u):
                 return
@@ -2198,43 +2351,54 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def _change_port(new_port: int, new_admin_port: int | None = None,
-                 new_notice_port: int | None = None) -> dict:
-    """后台改端口：存配置 → 停旧服务（查课 + 后台 + 封禁提示）→ 在新端口重启。
-
-    响应先回，重启放到后台线程（否则当前请求会被自己 shutdown 打断）。
-    某个新端口为 None 时保持当前对应端口（单端口兼容模式则继续单端口、不启动提示端口）。
-    """
-    global _port, _admin_port, _notice_port
-    if not (1024 <= int(new_port) <= 65535):
+                 new_notice_port: int | None = None,
+                 new_order_port: int | None = None) -> dict:
+    """后台改端口：存配置 → 停旧服务（查课 + 后台 + 封禁提示 + 自助下单）→ 在新端口重启。"""
+    global _port, _admin_port, _notice_port, _order_port
+    try:
+        new_port = int(new_port)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "bad_port"}
+    if not (1024 <= new_port <= 65535):
         return {"ok": False, "error": "bad_port"}
     split = _admin_httpd is not None
     ap = int(new_admin_port) if new_admin_port is not None else (_admin_port if split else None)
     np = int(new_notice_port) if new_notice_port is not None else (
         _notice_port if _notice_httpd is not None else None)
+    op = int(new_order_port) if new_order_port is not None else (
+        _order_port if _order_httpd is not None else None)
     if ap is not None:
-        if not (1024 <= ap <= 65535) or ap == int(new_port):
+        if not (1024 <= ap <= 65535) or ap == new_port:
             return {"ok": False, "error": "bad_admin_port"}
     if np is not None:
-        if not (1024 <= np <= 65535) or np == int(new_port) or (ap is not None and np == ap):
+        if not (1024 <= np <= 65535) or np == new_port or (ap is not None and np == ap):
             return {"ok": False, "error": "bad_notice_port"}
-    old_student, old_admin, old_notice = _httpd, _admin_httpd, _notice_httpd
-    _port = int(new_port)
+    if op is not None:
+        if (not (1024 <= op <= 65535) or op == new_port
+                or (ap is not None and op == ap) or (np is not None and op == np)):
+            return {"ok": False, "error": "bad_order_port"}
+    old_student, old_admin, old_notice, old_order = _httpd, _admin_httpd, _notice_httpd, _order_httpd
+    _port = new_port
     if ap is not None:
         _admin_port = ap
     if np is not None:
         _notice_port = np
+    if op is not None:
+        _order_port = op
     try:
         ConfigRepo.set("web.port", str(new_port))
         if ap is not None:
             ConfigRepo.set("web.admin_port", str(ap))
         if np is not None:
             ConfigRepo.set("web.notice_port", str(np))
+        if op is not None:
+            ConfigRepo.set("web.order_port", str(op))
     except Exception:  # noqa: BLE001
         pass
 
     def _do() -> None:
         time.sleep(0.6)
-        for srv in (old_notice, old_admin, old_student):
+        for srv in (old_order, old_notice, old_admin, old_student):
             if srv is None:
                 continue
             try:
@@ -2243,10 +2407,10 @@ def _change_port(new_port: int, new_admin_port: int | None = None,
             except Exception:  # noqa: BLE001
                 logger.exception("old web server shutdown failed during port change")
         try:
-            start(_host, int(new_port), _token, admin_port=ap, notice_port=np)
+            start(_host, int(new_port), _token, admin_port=ap, notice_port=np, order_port=op)
         except Exception:  # noqa: BLE001
-            logger.exception("web server restart failed on new ports student=%s admin=%s notice=%s", new_port, ap, np)
-            _log_event("ERROR", f"网页服务改端口到 查课 {new_port} / 后台 {ap} / 封禁提示 {np} 后重启失败，请回桌面端重新启动")
+            logger.exception("web server restart failed on new ports student=%s admin=%s notice=%s order=%s", new_port, ap, np, op)
+            _log_event("ERROR", f"网页服务改端口到 查课 {new_port} / 后台 {ap} / 封禁提示 {np} / 自助下单 {op} 后重启失败，请回桌面端重新启动")
 
     threading.Thread(target=_do, daemon=True, name="web-port-restart").start()
     out = {"ok": True, "port": int(new_port), "note": "服务将在新端口重启"}
@@ -2254,6 +2418,8 @@ def _change_port(new_port: int, new_admin_port: int | None = None,
         out["admin_port"] = ap
     if np is not None:
         out["notice_port"] = np
+    if op is not None:
+        out["order_port"] = op
     return out
 
 
@@ -2275,19 +2441,23 @@ def _close_quiet(servers: tuple) -> None:
 
 def start(host: str = "127.0.0.1", port: int = 8600,
           token: str = "", admin_port: int | None = None,
-          notice_port: int | None = None) -> ThreadingHTTPServer:
+          notice_port: int | None = None,
+          order_port: int | None = None) -> ThreadingHTTPServer:
     """启动网页服务。
 
     - ``admin_port`` 不为 None：**多端口模式**：
       * 查课端口（学员页，无口令，记录访问 IP）；
       * 后台端口（/admin + /api/admin/*，账号登录 + 可选口令门槛）；
-      * 封禁提示端口（第三个监听；``notice_port=None`` 时随机分配一个空闲端口，桌面端/CLI 默认 8602）：
-        被**永久封禁**的 IP 访问查课端口会被 302 到这里，显示「您的IP已被永久封禁，如有问题请联系管理员」。
-      返回查课端口的 httpd；后台/提示端口用 :func:`get_admin_port` / :func:`get_notice_port` 读取。
-    - ``admin_port`` 为 None：单端口兼容模式（旧调用 / 测试），同一端口提供学员/后台路由，不启动提示端口。
+      * 封禁提示端口（``notice_port``；``None`` 时随机分配一个空闲端口，桌面端/CLI 默认 8602）：
+        被**永久封禁**的 IP 访问查课端口会被 302 到这里；
+      * 自助下单端口（``order_port``；``None`` 时随机分配一个空闲端口，桌面端/CLI 默认 8888）：
+        只提供自助下单页与 /api/order/*，仅学习通账号密码登录、只同步课程列表，订单须后台审核。
+      返回查课端口的 httpd；其余端口用 :func:`get_admin_port` / :func:`get_notice_port` / :func:`get_order_port` 读取。
+    - ``admin_port`` 为 None：单端口兼容模式（旧调用 / 测试），同一端口提供学员/后台路由，不启动提示/下单端口。
     - 默认只监听回环地址；监听非回环地址且未给口令时强制生成随机口令（仅用于保护后台端口）。
     """
-    global _token, _httpd, _admin_httpd, _notice_httpd, _host, _port, _admin_port, _notice_port
+    global _token, _httpd, _admin_httpd, _notice_httpd, _order_httpd
+    global _host, _port, _admin_port, _notice_port, _order_port
     global _bootstrap_password, _started_at
     host = (host or "").strip() or "127.0.0.1"
     token = (token or "").strip()
@@ -2297,6 +2467,7 @@ def start(host: str = "127.0.0.1", port: int = 8600,
     _ensure_visit_table()
     _rate_limit_reset()
     _load_manual_bans()
+    _order_rate_reset()
     _token = token
     _host = host
     # 初始管理员密码只从返回值取一次；auth 内部不再保留副本，重启服务不会重复提示旧密码
@@ -2305,58 +2476,78 @@ def start(host: str = "127.0.0.1", port: int = 8600,
     if admin_port is not None:
         ap_req = int(admin_port)
         np_req = int(notice_port) if notice_port is not None else 0
+        op_req = int(order_port) if order_port is not None else 0
         if ap_req == int(port) and port != 0:
             raise ValueError("查课端口与后台端口不能相同")
         if np_req and (np_req == ap_req or (port != 0 and np_req == int(port))):
             raise ValueError("封禁提示端口不能与查课/后台端口相同")
-        student = _make_server(host, port, "student")
-        _httpd = student
-        _port = int(student.server_address[1])
-        admin = None
+        if op_req and (op_req == ap_req or (np_req and op_req == np_req) or (port != 0 and op_req == int(port))):
+            raise ValueError("自助下单端口不能与查课/后台/封禁提示端口相同")
+        servers: list = []
         try:
+            student = _make_server(host, port, "student")
+            servers.append(student)
+            _httpd = student
+            _port = int(student.server_address[1])
             admin = _make_server(host, ap_req, "admin")
-        except Exception:
-            _close_quiet((student,))
-            _httpd = None
-            raise
-        _admin_httpd = admin
-        _admin_port = int(admin.server_address[1])
-        if _admin_port == _port:                          # port=0 且随机端口撞车（极低概率）时换一个
-            _close_quiet((admin,))
-            admin = _make_server(host, 0, "admin")
+            servers.append(admin)
             _admin_httpd = admin
             _admin_port = int(admin.server_address[1])
-        if np_req and np_req in (_port, _admin_port):
-            _close_quiet((admin, student))
-            _admin_httpd = None
-            _httpd = None
-            raise ValueError("封禁提示端口不能与查课/后台端口相同")
-        try:
+            if _admin_port == _port:                          # port=0 且随机端口撞车（极低概率）时换一个
+                _close_quiet((admin,))
+                servers.remove(admin)
+                admin = _make_server(host, 0, "admin")
+                servers.append(admin)
+                _admin_httpd = admin
+                _admin_port = int(admin.server_address[1])
+            if np_req and np_req in (_port, _admin_port):
+                raise ValueError("封禁提示端口不能与查课/后台端口相同")
             notice = _make_server(host, np_req, "notice")
-        except Exception:
-            _close_quiet((admin, student))
-            _admin_httpd = None
-            _httpd = None
-            raise
-        _notice_httpd = notice
-        _notice_port = int(notice.server_address[1])
-        if _notice_port in (_port, _admin_port):          # 随机端口撞车（极低概率）时换一个
-            _close_quiet((notice,))
-            notice = _make_server(host, 0, "notice")
+            servers.append(notice)
             _notice_httpd = notice
             _notice_port = int(notice.server_address[1])
+            if _notice_port in (_port, _admin_port):          # 随机端口撞车（极低概率）时换一个
+                _close_quiet((notice,))
+                servers.remove(notice)
+                notice = _make_server(host, 0, "notice")
+                servers.append(notice)
+                _notice_httpd = notice
+                _notice_port = int(notice.server_address[1])
+            if op_req and op_req in (_port, _admin_port, _notice_port):
+                raise ValueError("自助下单端口不能与查课/后台/封禁提示端口相同")
+            order = _make_server(host, op_req, "order")
+            servers.append(order)
+            _order_httpd = order
+            _order_port = int(order.server_address[1])
+            if _order_port in (_port, _admin_port, _notice_port):   # 随机端口撞车时换一个
+                _close_quiet((order,))
+                servers.remove(order)
+                order = _make_server(host, 0, "order")
+                servers.append(order)
+                _order_httpd = order
+                _order_port = int(order.server_address[1])
+        except Exception:
+            _close_quiet(tuple(servers))
+            _httpd = None
+            _admin_httpd = None
+            _notice_httpd = None
+            _order_httpd = None
+            raise
         _started_at = time.time()
         threading.Thread(target=student.serve_forever, daemon=True, name="web-student").start()
         threading.Thread(target=admin.serve_forever, daemon=True, name="web-admin").start()
         threading.Thread(target=notice.serve_forever, daemon=True, name="web-notice").start()
-        logger.info("web server started (multi-port): student=%s:%s admin=%s:%s notice=%s:%s token=%s admin_enabled=%s",
-                    host, _port, host, _admin_port, host, _notice_port, "set" if token else "none", _admin_enabled())
+        threading.Thread(target=order.serve_forever, daemon=True, name="web-order").start()
+        logger.info("web server started (multi-port): student=%s:%s admin=%s:%s notice=%s:%s order=%s:%s token=%s admin_enabled=%s",
+                    host, _port, host, _admin_port, host, _notice_port, host, _order_port,
+                    "set" if token else "none", _admin_enabled())
         return student
 
     httpd = _make_server(host, port, "both")
     _httpd = httpd
     _admin_httpd = None
     _notice_httpd = None
+    _order_httpd = None
     _port = int(httpd.server_address[1])      # port=0 时记录实际分配的端口
     _started_at = time.time()
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -2380,6 +2571,11 @@ def get_notice_port() -> int:
     return int(_notice_port) if _notice_httpd is not None else 0
 
 
+def get_order_port() -> int:
+    """自助下单端口；单端口兼容模式未启动时返回 0。"""
+    return int(_order_port) if _order_httpd is not None else 0
+
+
 def is_split() -> bool:
     return _admin_httpd is not None
 
@@ -2392,15 +2588,17 @@ def get_bootstrap_password() -> str:
 
 
 def is_running() -> bool:
-    return _httpd is not None or _admin_httpd is not None or _notice_httpd is not None
+    return (_httpd is not None or _admin_httpd is not None or _notice_httpd is not None
+            or _order_httpd is not None)
 
 
 def stop_current() -> None:
-    global _httpd, _admin_httpd, _notice_httpd
-    servers = (_notice_httpd, _admin_httpd, _httpd)
+    global _httpd, _admin_httpd, _notice_httpd, _order_httpd
+    servers = (_order_httpd, _notice_httpd, _admin_httpd, _httpd)
     _httpd = None
     _admin_httpd = None
     _notice_httpd = None
+    _order_httpd = None
     for srv in servers:
         if srv is None:
             continue
@@ -2423,6 +2621,8 @@ def main() -> None:
     p.add_argument("--admin-port", type=int, default=8601, help="后台端口（/admin，账号登录 + 可选口令）")
     p.add_argument("--notice-port", type=int, default=8602,
                    help="永久封禁提示页面端口（被永久封禁的 IP 访问查课端口会 302 跳转到此端口）")
+    p.add_argument("--order-port", type=int, default=8888,
+                   help="自助下单端口（默认 8888；仅学习通账号密码登录、只同步课程列表，后台审核通过后刷课）")
     p.add_argument("--token", default="", help="后台访问口令（非回环监听且不填时自动生成；查课端口不需要）")
     p.add_argument("--db", default="", help="cxstudy.db 路径（默认 data/cxstudy.db）")
     args = p.parse_args()
@@ -2433,7 +2633,8 @@ def main() -> None:
         paths.DATA_DIR.mkdir(parents=True, exist_ok=True)
         db.init_db(paths.DB_PATH)
 
-    httpd = start(args.host, args.port, args.token, admin_port=args.admin_port, notice_port=args.notice_port)
+    httpd = start(args.host, args.port, args.token, admin_port=args.admin_port, notice_port=args.notice_port,
+                  order_port=args.order_port)
     effective_token = get_token()
     bootstrap = get_bootstrap_password()
     show_host = args.host if args.host not in ("0.0.0.0", "") else "本机内网IP"
@@ -2443,6 +2644,7 @@ def main() -> None:
         admin_url += f"?token={effective_token}"
     print(f"后台管理（账号登录）：{admin_url}")
     print(f"永久封禁提示页端口：{get_notice_port()}（被永久封禁的 IP 访问查课端口会自动跳转到此端口）")
+    print(f"自助下单（学员端）：http://{show_host}:{get_order_port()}/ （仅账号密码登录；下单后需后台审核通过才开始刷课）")
     if effective_token and effective_token != args.token:
         print("已为非回环监听自动生成后台访问口令（仅保护后台端口，查课页不受影响）。")
     if bootstrap:

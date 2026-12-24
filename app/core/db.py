@@ -163,6 +163,26 @@ CREATE TABLE IF NOT EXISTS portal_ban (
     created_at   TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     updated_at   TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
+
+-- 自助下单（学习通账号密码登录 → 仅同步课程列表，不下发进度 → 后台审核通过后进入刷课）
+CREATE TABLE IF NOT EXISTS study_order (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_no      TEXT    NOT NULL UNIQUE,
+    account_id    INTEGER NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+    status        TEXT    NOT NULL DEFAULT 'pending',  -- pending / approved / rejected
+    courses       TEXT    NOT NULL DEFAULT '[]',       -- JSON：[{course_ref,course_id,clazz_id,name,teacher,status}]
+    course_count  INTEGER NOT NULL DEFAULT 0,
+    note          TEXT    NOT NULL DEFAULT '',
+    created_ip    TEXT    NOT NULL DEFAULT '',
+    created_at    TEXT    NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at    TEXT    NOT NULL DEFAULT (datetime('now','localtime')),
+    reviewed_by   TEXT    NOT NULL DEFAULT '',
+    reviewed_at   TEXT,
+    review_remark TEXT    NOT NULL DEFAULT '',
+    started_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_order_status ON study_order(status, id DESC);
+CREATE INDEX IF NOT EXISTS idx_order_account ON study_order(account_id, id DESC);
 """
 
 

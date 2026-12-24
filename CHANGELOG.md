@@ -8,6 +8,55 @@
 > → UI 细节修复（下拉/菜单/账号操作列）+ 按 Qt 官方 `qt-ui-design` 技能优化（0.0.194）。
 > 0.0.184 的「液态玻璃」尝试实测有重影且无磨砂，已在 0.0.185 撤回。
 
+## 2026-12-24 — 新增自助下单系统（独立端口默认 8888；账号密码登录、仅同步课程列表、后台审核通过后自动进入刷课）（0.1.2）
+
+### 一、数据层（`app/core/db.py`、`app/core/repo.py`）
+- 新增 `study_order` 表：`id, order_no UNIQUE, account_id, status(pending/approved/rejected), courses(JSON 课程快照), course_count, note, created_ip, created_at, updated_at, reviewed_by, reviewed_at, review_remark, started_at`；索引 `(status,id DESC)`、`(account_id,id DESC)`。订单表 **不保存密码**（学习通密码仍只在 `account.extra.pwd_enc` 加密保存）。
+- 新增 `OrderRepo`：`create()`（生成 `CS+YYYYMMDDHHMMSS+4位随机` 订单号、课程快照仅含 `course_ref/course_id/clazz_id/name/teacher/status`，无进度字段）、`get/get_by_no/list_recent/list_for_account/has_pending/set_status/count_by_status`。
+- `DEFAULT_CONFIG` 新增 `web.order_port = "8888"`。
+
+### 二、下单服务（新增 `app/server/order_service.py`）
+- `login_and_list(phone, password, ip)`：仅调用 `account_manager.login_with_password()`（账号/手机号+密码；验证码/滑块 → `captcha_required` 提示稍后重试或联系管理员）；登录成功后**只调用 `CourseSync(session).sync_courses()` 同步课程列表**，绝不调用 `sync_course_detail` / `sync_all` / `get_server_progress`；立即把该账号所有课程 `enabled=0`，防止审核前被定时/手动刷课；返回随机票据（30 分钟、最多 800 张、内存存储）+ 显示名/学号 + 课程（仅 `course_ref/name/teacher/status`）。
+- `submit_order(ticket, course_refs, note, ip)`：校验票据、非空/去重/最多 100 门、必须全部属于当前账号；同账号只能有一笔 `pending`；创建订单并写运行日志（模块 `order`，只记订单号/姓名/课程数，不记密码）；返回公开订单。
+- `ticket_orders(ticket)` / `public_order()`：学员只能查自己最近 10 笔订单（状态、审核备注、开始刷课时间等）。
+- `admin_list(status)`：最近 200 笔，附账号姓名/学号/uid/手机/状态、`approving` 实时处理标记、各状态计数、`desktop_ready`（桌面端处理器是否已注册）。
+- `approve_order(order_id, actor, ip)`：仅 `pending`；未注册桌面端处理器返回 `desktop_not_running`（订单保持待审核）；防重复处理（`_order_approving` 集合 + 锁）；启动后台线程 `_approve_worker`：
+  1. 用 `_worker_session()` 取会话（优先用加密密码 `relogin`，失败回退现有 Cookie 会话）；
+  2. 仅启用本订单所选课程、其余课程禁用；
+  3. 对每门所选课程调用 `CourseSync.sync_course_detail(ref)` 拉取章节/任务点（不是进度同步）；有课程失败会记录到审核备注；
+  4. 至少一门成功且桌面端处理器可调用时，`handler(units)` 经 Qt Signal 提交调度器；订单标 `approved`，记录 `reviewed_by/reviewed_at/review_remark/started_at` 并写 `order` 运行日志；
+  5. 任一环节失败 → 订单退回 `pending`、审核备注写「开始刷课失败：…」；`finally` 清理处理中标记。
+- `reject_order(order_id, actor, remark, ip)`：仅 `pending` 且未在处理中；标 `rejected`、记录审核人/时间/原因并写日志。
+- `set_order_start_handler(fn)` / `desktop_handler_ready()`：桌面端调度钩子注册表。
+
+### 三、桌面端接入（`app/ui/main_window.py`、`app/ui/pages/web_settings_page.py`）
+- `MainWindow.__init__` 创建 `_OrderSubmitSignal(QObject)`（`units = Signal(object)`）并连接 `_on_order_units_approved`，注册 `set_order_start_handler(self._order_signal.units.emit)`；后台审核线程 `emit` 后由 Qt 排队到主线程，槽内 `reload_accounts()` → `_submit_units(units, switch_tab=True)` → 状态栏「后台审核通过，已提交 N 个课程任务」并写 `order` 日志。实现「审核通过后直接进入刷课程序开始刷课」。
+- `WebSettingsPage`「服务配置」新增「自助下单端口」`QSpinBox`（默认 **8888**，1024–65535），读取/保存 `web.order_port`；启动校验查课/后台/封禁提示/自助下单四端口互不相同；启动调用 `http_server.start(..., order_port=order_port)` 并取回 `get_order_port()` 落库；非回环监听对四个端口都请求防火墙放行；「开放防火墙端口」按钮与提示文案覆盖四个端口。
+
+### 四、HTTP 服务与生命周期（`app/server/http_server.py`）
+- 多端口模式新增第四个监听 **自助下单端口**（`start(..., order_port=None)`：显式传值如 CLI/桌面端默认 8888；`None` 时随机分配空闲端口便于测试；`get_order_port()`；与查课/后台/封禁提示端口冲突时校验报错；启动失败自动关闭已创建监听并清理全局）。
+- `is_running()/stop_current()/_change_port(...)` 全部纳入下单监听；`_change_port(new_port, new_admin_port, new_notice_port, new_order_port)` 校验 `bad_order_port` 并保存 `web.order_port`；后台 `/api/admin/port` 接收 `order_port`；CLI 新增 `--order-port`（默认 8888）并打印自助下单地址；`_overview_payload` 新增 `order_port/order_enabled/orders_pending/orders_total`。
+- 角色 `order` 路由：`GET /`（`order.html`）、`GET /api/order/status?ticket=`、`POST /api/order/login`、`POST /api/order/submit`；其它路径 404，不提供 `/admin`、`/api/admin/*`、`/api/lookup` 等。下单页面响应带 `Cache-Control: no-store`、`Content-Security-Policy`（仅同源、禁被 iframe 嵌入）、`X-Content-Type-Options`、`Referrer-Policy`、`X-Frame-Options`。
+- 安全：`_order_rate_allow()` 按 IP+bucket 滑动窗口限速（登录 20 次/10 分钟、提交 30 次/10 分钟），超限 429 + `Retry-After`；`_order_rate_reset()` 在服务启动/测试时清空；票据随机 24 字节 URL-safe token、30 分钟过期、仅绑定账号，不返回账号 ID/uid/密码/进度。
+- 后台 API：`GET /api/admin/orders?status=`（需 view 权限）、`POST /api/admin/orders/approve {order_id}`、`POST /api/admin/orders/reject {order_id, remark}`（仅 admin 角色；写审计日志 `_audit`：通过/拒绝/失败原因）。
+
+### 五、前端页面
+- 新增 `app/server/order.html`（深/浅自适应、响应式）：账号/密码登录 → 显示姓名/学号与课程列表（课程名/教师/状态徽标、全选/取消全选、已选计数）→ 备注（≤200 字）→ 提交订单；已有待审核订单时禁用重复提交并展示订单号与「等待管理员审核」；下方「我的订单」展示订单号、状态徽章（待审核/已通过/已拒绝）、课程名称、审核备注、开始刷课时间；每 8 秒自动刷新 + 手动「刷新订单状态」；「切换账号」清空登录态；所有动态内容使用 `textContent`/DOM 节点构造防 XSS；密码不落 localStorage/sessionStorage。
+- `app/server/admin.html`：新增「订单审核」页签与面板（状态筛选全部/待审核/已通过/已拒绝、刷新、汇总计数、桌面端就绪提示、桌面端未运行警告）；表格展示订单号/时间、学员姓名/学号/手机/账号状态、所选课程、学员备注、审核状态/审核人/备注/开始时间；待审核行提供「通过并开始刷课」「拒绝」（prompt 填原因）按钮；审核中 2.5 秒轮询刷新；「服务设置」新增「自助下单端口」输入框与四端口互异校验、`POST /api/admin/port` 带 `order_port`、确认/提示文案更新；概览与服务信息展示下单端口与订单计数。
+- `CxStudy.spec` datas 新增 `app/server/order.html`（打包内置）。
+
+### 六、测试与验证
+- 新增 `tests/test_order_system.py` 7 项（本地模拟登录/课程同步 + 本地 HTTP 真实端口）：
+  1. 登录只同步课程列表（调用序列仅 `login`+`sync_courses`，不调用 `sync_course_detail` / 不返回任何进度字段），登录后课程全部 `enabled=0`；错误密码/验证码/空输入提示；
+  2. 票据过期、越权课程 `forbidden_course`、空选择、重复提交 `pending_exists`、课程去重/快照/备注、学员只能查自己的订单；
+  3. 审核无桌面端处理器 `desktop_not_running` 保持 pending；注册处理器后通过：只对所选课程 `sync_course_detail`（不调 `sync_courses`）、提交的 units 为所选两门且 account_label 正确、仅所选课程启用、订单 approved/审核人/started_at/备注、order 日志；已通过不可重复审核；后台列表含姓名/学号；
+  4. 拒绝订单写原因、学员可见、可重新下单；
+  5. 限速单元测试（3 次后第 4 次拒绝、其他 IP 不受影响）；
+  6. HTTP 端到端（四端口随机）：下单页 200 + CSP 安全头、`/admin`/`/api/admin/login`/`/api/summary` 在下单端口 404、查课端口不提供 `/api/order/login`；登录只调 `sync_courses` 且课程无进度字段、课程禁用；错误密码 400；提交订单 pending；重复 409；学员状态查询；管理员登录后台查看订单列表/概览（order_port/order_enabled/orders_pending）；通过 → 订单 approved 且提交 units；四端口冲突 `bad_order_port`；拒绝第二笔订单；概览服务信息。
+  7. `MainWindow._on_order_units_approved` 槽：空/非 dict 安全忽略；有效 units → reload_accounts + `_submit_units(units, switch_tab=True)` + 状态栏与 order 日志。
+- 更新 `tests/test_web_settings_page.py`（默认 `order_port=8888`；设置 18622/18623/18624/18625 四端口真实监听、`get_order_port()==18625`、`web.order_port` 落库）；`tests/test_index_page_ui.py` 增加后台「订单审核」/`orderPort`/API 标记。
+- **全量测试 413 项通过**（原 406 + 7）；离屏 GUI 深/浅主题冒烟通过；截图已更新为「正式版 0.1.2」。
+
 ## 2026-12-23 — 消息推送（Server酱·Turbo）（0.1.1）
 
 新增消息推送功能，渠道为 **Server酱·Turbo**（https://sct.ftqq.com/ ，微信扫码获取专属 `SendKey`，HTTP API `POST https://sctapi.ftqq.com/<SendKey>.send`，表单 `title`（≤32 字）/`desp`（Markdown），返回 JSON `code==0` 为成功）。

@@ -358,6 +358,10 @@ class WebSettingsPage(QWidget):
         self.notice_port.setRange(1024, 65535)
         self.notice_port.setValue(8602)
         self.notice_port.setAlignment(Qt.AlignCenter)
+        self.order_port = QSpinBox()
+        self.order_port.setRange(1024, 65535)
+        self.order_port.setValue(8888)
+        self.order_port.setAlignment(Qt.AlignCenter)
 
         tok_wrap = QWidget()
         tl = QHBoxLayout(tok_wrap)
@@ -380,6 +384,7 @@ class WebSettingsPage(QWidget):
         self._row(body, "查课端口", "学员端，无需口令，记录访问 IP。", self.port)
         self._row(body, "后台端口", "只提供 /admin 管理后台。", self.admin_port)
         self._row(body, "封禁提示端口", "被永久封禁的 IP 访问查课端口会跳转到此端口的提示页。", self.notice_port)
+        self._row(body, "自助下单端口", "学员自助下单页（默认 8888）：仅学习通账号密码登录、只同步课程列表；订单需后台审核通过后才开始刷课。", self.order_port)
         self._row(body, "后台访问口令", "仅保护后台端口；非本机留空自动生成。", tok_wrap, last=True)
         row1.addWidget(svc, 2)
         outer.addLayout(row1)
@@ -584,6 +589,13 @@ class WebSettingsPage(QWidget):
         except (TypeError, ValueError):
             notice_port = 8602
         self.notice_port.setValue(notice_port)
+        try:
+            order_port = int(ConfigRepo.get("web.order_port", "8888") or 8888)
+        except (TypeError, ValueError):
+            order_port = 8888
+        if not (1024 <= order_port <= 65535):
+            order_port = 8888
+        self.order_port.setValue(order_port)
         self.token.setText(ConfigRepo.get("web.token", "") or "")
 
     def _lan_ip(self) -> str:
@@ -723,22 +735,25 @@ class WebSettingsPage(QWidget):
         port = int(self.port.value())
         admin_port = int(self.admin_port.value())
         notice_port = int(self.notice_port.value())
+        order_port = int(self.order_port.value())
         token = self.token.text().strip()
-        if len({port, admin_port, notice_port}) != 3:
-            QMessageBox.warning(self, "启动失败", "查课端口、后台端口与封禁提示端口必须互不相同，请改成三个不同的端口。")
+        if len({port, admin_port, notice_port, order_port}) != 4:
+            QMessageBox.warning(self, "启动失败", "查课端口、后台端口、封禁提示端口与自助下单端口必须互不相同，请改成四个不同的端口。")
             return
         try:
             from ...server import http_server  # noqa: PLC0415
 
-            self._httpd = http_server.start(host, port, token, admin_port=admin_port, notice_port=notice_port)
+            self._httpd = http_server.start(host, port, token, admin_port=admin_port, notice_port=notice_port,
+                                            order_port=order_port)
             # 监听非回环地址且未填口令时，服务端会强制生成随机口令（仅保护后台端口）：取回生效值回填并持久化
             effective = http_server.get_token()
             real_admin_port = http_server.get_admin_port()
             real_notice_port = http_server.get_notice_port()
+            real_order_port = http_server.get_order_port()
         except (OSError, ValueError) as exc:
             QMessageBox.warning(
                 self, "启动失败",
-                f"端口 {port}（查课）/ {admin_port}（后台）/ {notice_port}（封禁提示）可能被占用、地址不可用或互相冲突：\n{exc}")
+                f"端口 {port}（查课）/ {admin_port}（后台）/ {notice_port}（封禁提示）/ {order_port}（自助下单）可能被占用、地址不可用或互相冲突：\n{exc}")
             self._httpd = None
             return
         token = effective
@@ -748,12 +763,13 @@ class WebSettingsPage(QWidget):
         ConfigRepo.set("web.port", str(port))
         ConfigRepo.set("web.admin_port", str(real_admin_port))
         ConfigRepo.set("web.notice_port", str(real_notice_port))
+        ConfigRepo.set("web.order_port", str(real_order_port))
         ConfigRepo.set("web.token", token)
-        # 只有监听非回环地址时才需要入站放行（查课、后台与封禁提示三个端口都要）；仅本机访问不弹 UAC。
+        # 只有监听非回环地址时才需要入站放行（查课、后台、封禁提示与自助下单四个端口都要）；仅本机访问不弹 UAC。
         from ...server.http_server import _is_loopback  # noqa: PLC0415
 
         if not _is_loopback(host):
-            for p in (port, real_admin_port, real_notice_port):
+            for p in (port, real_admin_port, real_notice_port, real_order_port):
                 if not firewall_rule_exists(p):
                     open_firewall(p)
         show_host = host if host not in ("0.0.0.0", "") else self._lan_ip()
@@ -938,13 +954,14 @@ class WebSettingsPage(QWidget):
         QDesktopServices.openUrl(QUrl(self._admin_url))
 
     def _open_firewall(self) -> None:
-        ports = [int(self.port.value()), int(self.admin_port.value()), int(self.notice_port.value())]
+        ports = [int(self.port.value()), int(self.admin_port.value()), int(self.notice_port.value()),
+                 int(self.order_port.value())]
         opened = [open_firewall(p) for p in ports if not firewall_rule_exists(p)]
         if all(opened) or not opened:
             QMessageBox.information(
                 self, "已请求开放",
-                f"已请求以管理员权限开放入站：查课端口 {ports[0]}、后台端口 {ports[1]}、封禁提示端口 {ports[2]}。\n"
-                "若弹出 UAC 请点「是」，之后同一网络下的其他设备即可访问查课页与封禁提示页。")
+                f"已请求以管理员权限开放入站：查课端口 {ports[0]}、后台端口 {ports[1]}、封禁提示端口 {ports[2]}、自助下单端口 {ports[3]}。\n"
+                "若弹出 UAC 请点「是」，之后同一网络下的其他设备即可访问查课页、封禁提示页与自助下单页。")
         else:
             QMessageBox.warning(
                 self, "开放失败",

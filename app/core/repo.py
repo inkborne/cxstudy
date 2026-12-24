@@ -763,3 +763,112 @@ class LogRepo:
         )
         after = db.query_one("SELECT COUNT(*) AS n FROM run_log")["n"]
         return max(0, int(before) - int(after))
+
+
+# ================================================================== 自助下单
+class OrderRepo:
+    """自助下单记录。
+
+    ``courses`` 字段保存下单时的课程快照 JSON（只含课程标识与名称/教师/状态，不含任何进度或密码）；
+    学习通密码仅在 account.extra.pwd_enc 加密保存，订单表不存密码。
+    """
+
+    @staticmethod
+    def _row(r) -> dict:
+        d = dict(r)
+        try:
+            courses = json.loads(d.get("courses") or "[]")
+        except (TypeError, ValueError):
+            courses = []
+        d["courses"] = courses if isinstance(courses, list) else []
+        return d
+
+    @staticmethod
+    def create(account_id: int, courses: list[dict], note: str = "", created_ip: str = "") -> dict:
+        import secrets as _secrets
+        import time as _time
+
+        snap = []
+        for c in courses:
+            snap.append({
+                "course_ref": int(c.get("course_ref") or c.get("id") or 0),
+                "course_id": str(c.get("course_id") or ""),
+                "clazz_id": str(c.get("clazz_id") or ""),
+                "name": str(c.get("name") or ""),
+                "teacher": str(c.get("teacher") or ""),
+                "status": str(c.get("status") or "running"),
+            })
+        for attempt in range(5):
+            order_no = "CS" + _time.strftime("%Y%m%d%H%M%S") + _secrets.token_hex(2).upper()
+            try:
+                oid = int(db.execute(
+                    "INSERT INTO study_order(order_no,account_id,status,courses,course_count,note,created_ip,created_at,updated_at) "
+                    "VALUES(?,?, 'pending', ?, ?, ?, ?, datetime('now','localtime'), datetime('now','localtime'))",
+                    (order_no, int(account_id), _dumps(snap), len(snap), str(note or "")[:500], str(created_ip or "")[:64]),
+                ) or 0)
+                if not oid:
+                    row = db.query_one("SELECT id FROM study_order WHERE order_no=?", (order_no,))
+                    oid = int(row["id"]) if row else 0
+                return OrderRepo.get(oid) or {}
+            except Exception as exc:  # noqa: BLE001
+                if attempt == 4:
+                    raise
+                if "UNIQUE" not in str(exc).upper():
+                    raise
+        return {}
+
+    @staticmethod
+    def get(order_id: int) -> dict | None:
+        r = db.query_one("SELECT * FROM study_order WHERE id=?", (int(order_id),))
+        return OrderRepo._row(r) if r else None
+
+    @staticmethod
+    def get_by_no(order_no: str) -> dict | None:
+        r = db.query_one("SELECT * FROM study_order WHERE order_no=?", (str(order_no or ""),))
+        return OrderRepo._row(r) if r else None
+
+    @staticmethod
+    def list_recent(limit: int = 200, status: str = "") -> list[dict]:
+        limit = max(1, min(500, int(limit or 200)))
+        if status:
+            rows = db.query("SELECT * FROM study_order WHERE status=? ORDER BY id DESC LIMIT ?", (status, limit))
+        else:
+            rows = db.query("SELECT * FROM study_order ORDER BY id DESC LIMIT ?", (limit,))
+        return [OrderRepo._row(r) for r in rows]
+
+    @staticmethod
+    def list_for_account(account_id: int, limit: int = 20) -> list[dict]:
+        rows = db.query("SELECT * FROM study_order WHERE account_id=? ORDER BY id DESC LIMIT ?",
+                        (int(account_id), max(1, min(100, int(limit or 20)))))
+        return [OrderRepo._row(r) for r in rows]
+
+    @staticmethod
+    def has_pending(account_id: int) -> dict | None:
+        r = db.query_one(
+            "SELECT * FROM study_order WHERE account_id=? AND status IN ('pending','approving') ORDER BY id DESC LIMIT 1",
+            (int(account_id),),
+        )
+        return OrderRepo._row(r) if r else None
+
+    @staticmethod
+    def set_status(order_id: int, status: str, *, reviewed_by: str = "", remark: str = "",
+                   started: bool = False) -> bool:
+        sets = ["status=?", "updated_at=datetime('now','localtime')"]
+        args: list[Any] = [str(status)]
+        if reviewed_by:
+            sets.append("reviewed_by=?")
+            args.append(str(reviewed_by)[:80])
+        if status in ("approved", "rejected"):
+            sets.append("reviewed_at=datetime('now','localtime')")
+        if remark or status in ("approved", "rejected"):
+            sets.append("review_remark=?")
+            args.append(str(remark or "")[:500])
+        if started:
+            sets.append("started_at=datetime('now','localtime')")
+        args.append(int(order_id))
+        return int(db.execute(f"UPDATE study_order SET {', '.join(sets)} WHERE id=?", tuple(args)) or 0) > 0
+
+    @staticmethod
+    def count_by_status() -> dict[str, int]:
+        rows = db.query("SELECT status, COUNT(*) AS n FROM study_order GROUP BY status")
+        return {str(r["status"]): int(r["n"]) for r in rows}

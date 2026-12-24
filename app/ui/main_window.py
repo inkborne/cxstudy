@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QIcon, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -58,6 +58,12 @@ from .theme import apply_theme, color as theme_color  # noqa: F401  (供 main �
 from .workers import run_async
 
 from .anim import MotionButton, StyledMenu
+
+class _OrderSubmitSignal(QObject):
+    """后台审核通过 → 主线程提交刷课（工作线程 emit，Qt 自动排队到主线程槽）。"""
+
+    units = Signal(object)
+
 
 class _AccountDelegate(QStyledItemDelegate):
     """账号项自定义绘制：姓名（大·亮）+ 学号（小·灰）。
@@ -134,6 +140,14 @@ class MainWindow(QMainWindow):
             from ..scheduler.scheduler import set_live_scheduler
 
             set_live_scheduler(self.scheduler)
+        except Exception:  # noqa: BLE001
+            pass
+        try:  # 自助下单审核通过 → 主线程提交调度器开始刷课
+            from ..server.order_service import set_order_start_handler
+
+            self._order_signal = _OrderSubmitSignal(self)
+            self._order_signal.units.connect(self._on_order_units_approved)
+            set_order_start_handler(self._order_signal.units.emit)
         except Exception:  # noqa: BLE001
             pass
 
@@ -736,6 +750,22 @@ class MainWindow(QMainWindow):
         if switch_tab:
             self.tabs.setCurrentWidget(self.monitor_page)
         return accepted
+
+    def _on_order_units_approved(self, units) -> None:
+        """后台订单审核通过后，调度器在主线程提交所选课程并开始刷课。"""
+        try:
+            clean = [u for u in (units or []) if isinstance(u, dict)]
+            if not clean:
+                return
+            try:
+                self.reload_accounts()
+            except Exception:  # noqa: BLE001
+                pass
+            accepted = self._submit_units(clean, switch_tab=True)
+            self.status_label.setText(f"后台审核通过，已提交 {accepted} 个课程任务")
+            emit_log("INFO", "order", f"后台审核通过：已自动提交 {accepted} 个课程任务开始刷课")
+        except Exception as exc:  # noqa: BLE001
+            emit_log("WARN", "order", f"后台审核订单提交刷课失败：{type(exc).__name__}: {exc}")
 
     # ============================================================== 定时刷课
     def _auto_start_scheduled(self) -> int:

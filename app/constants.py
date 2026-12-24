@@ -131,6 +131,8 @@ DEFAULT_CONFIG: dict[str, str] = {
     "schedule.enabled": "0",
     "schedule.start": "07:00",
     "schedule.end": "23:30",
+    # 自助下单端口（独立监听；学习通账号密码登录 → 仅同步课程列表 → 后台审核通过后刷课）
+    "web.order_port": "8888",
     # 消息推送（Server酱·Turbo，https://sct.ftqq.com/）：默认关闭；SendKey 不写日志
     "notify.enabled": "0",
     "notify.serverchan_key": "",

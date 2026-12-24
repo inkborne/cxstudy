@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CxStudy 自助下单</title>
+<style>
+  :root{color-scheme:light dark;--bg:#f4f6fb;--panel:#ffffff;--text:#0f172a;--muted:#64748b;--line:#e2e8f0;--accent:#2563eb;--accent2:#1d4ed8;--ok:#16a34a;--warn:#b45309;--bad:#dc2626;--soft:#f8fafc;--shadow:0 8px 28px rgba(15,23,42,.08)}
+  @media (prefers-color-scheme:dark){:root{--bg:#0b1220;--panel:#111a2e;--text:#e2e8f0;--muted:#94a3b8;--line:#24324a;--accent:#3b82f6;--accent2:#2563eb;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--soft:#0f172a;--shadow:0 10px 30px rgba(0,0,0,.35)}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+  .wrap{max-width:780px;margin:0 auto;padding:28px 16px 48px}
+  header{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+  .logo{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,var(--accent),#7c3aed);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:20px}
+  h1{font-size:21px;margin:0}
+  .sub{color:var(--muted);font-size:13px;margin-top:2px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;box-shadow:var(--shadow);margin-bottom:16px}
+  .card h2{font-size:16px;margin:0 0 12px}
+  label{display:block;font-size:13px;color:var(--muted);margin:10px 0 5px}
+  input[type=text],input[type=password],textarea{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--soft);color:var(--text);font-size:15px;outline:none}
+  input[type=text]:focus,input[type=password]:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+  textarea{resize:vertical;min-height:64px}
+  button{border:0;border-radius:10px;padding:11px 18px;font-size:15px;font-weight:600;cursor:pointer;background:var(--accent);color:#fff}
+  button:hover{background:var(--accent2)}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  button.ghost{background:transparent;border:1px solid var(--line);color:var(--text)}
+  button.ghost:hover{background:var(--soft)}
+  button.small{padding:7px 12px;font-size:13px}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .hint{color:var(--muted);font-size:12.5px;margin-top:8px}
+  .msg{margin-top:12px;padding:10px 12px;border-radius:10px;font-size:14px;display:none;white-space:pre-wrap}
+  .msg.show{display:block}
+  .msg.err{background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad);border:1px solid color-mix(in srgb,var(--bad) 35%,transparent)}
+  .msg.ok{background:color-mix(in srgb,var(--ok) 12%,transparent);color:var(--ok);border:1px solid color-mix(in srgb,var(--ok) 35%,transparent)}
+  .msg.warn{background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn);border:1px solid color-mix(in srgb,var(--warn) 35%,transparent)}
+  .who{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+  .badge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;border:1px solid var(--line);color:var(--muted);background:var(--soft);margin-left:6px}
+  .badge.running{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
+  .badge.finished{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,transparent)}
+  .badge.pending{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,transparent)}
+  .badge.approved{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,transparent)}
+  .badge.rejected{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,transparent)}
+  .courses{display:flex;flex-direction:column;gap:8px;margin:12px 0;max-height:420px;overflow:auto}
+  .course{display:flex;gap:11px;align-items:flex-start;padding:11px 12px;border:1px solid var(--line);border-radius:11px;background:var(--soft);cursor:pointer}
+  .course input{width:18px;height:18px;margin-top:2px;accent-color:var(--accent);flex:none}
+  .course .name{font-weight:600;font-size:14.5px;word-break:break-word}
+  .course .meta{color:var(--muted);font-size:12.5px;margin-top:2px;word-break:break-word}
+  .empty{color:var(--muted);text-align:center;padding:18px;font-size:14px}
+  .orders{display:flex;flex-direction:column;gap:10px}
+  .order{border:1px solid var(--line);border-radius:11px;padding:11px 12px;background:var(--soft)}
+  .order .top{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+  .order .no{font-weight:700;color:var(--text);font-family:ui-monospace,Consolas,monospace}
+  .order .names{margin-top:6px;font-size:14px}
+  .order .remark{color:var(--muted);font-size:12.5px;margin-top:4px;white-space:pre-wrap}
+  .hidden{display:none!important}
+  footer{color:var(--muted);font-size:12px;text-align:center;margin-top:10px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">C</div>
+    <div>
+      <h1>CxStudy 自助下单</h1>
+      <div class="sub">学习通账号密码登录 · 仅查询课程列表 · 后台审核通过后自动开始刷课</div>
+    </div>
+  </header>
+
+  <div class="card" id="loginCard">
+    <h2>1. 登录学习通（仅支持账号密码）</h2>
+    <label for="phone">学习通手机号 / 账号</label>
+    <input id="phone" type="text" autocomplete="username" placeholder="请输入学习通手机号或账号" maxlength="64">
+    <label for="password">学习通密码</label>
+    <input id="password" type="password" autocomplete="current-password" placeholder="请输入学习通登录密码" maxlength="256">
+    <div class="row" style="margin-top:14px">
+      <button id="btnLogin">登录并查询课程</button>
+      <span class="hint" id="loginHint">仅支持账号密码登录；如触发学习通验证码/滑块，请稍后再试或联系管理员。</span>
+    </div>
+    <div class="hint">本系统在本步只同步你的课程列表，<b>不会同步课程进度</b>，也不会在审核前开始刷课；密码仅用于登录与审核通过后的自动重连，加密保存在本机，不写入日志。</div>
+    <div class="msg err" id="loginMsg"></div>
+  </div>
+
+  <div class="card hidden" id="courseCard">
+    <h2>2. 选择要下单的课程</h2>
+    <div class="who">
+      <div id="whoText" style="font-weight:600"></div>
+      <button class="ghost small" id="btnLogout">切换账号</button>
+    </div>
+    <div class="row" style="margin-bottom:4px">
+      <button class="ghost small" id="btnAll" type="button">全选 / 取消全选</button>
+      <span class="hint" id="countHint">已选 0 门</span>
+    </div>
+    <div class="hint">仅同步课程列表、未同步进度；是否完成以审核通过后刷课程序实测为准。</div>
+    <div class="courses" id="courses"></div>
+    <label for="note">备注（可选，最多 200 字）</label>
+    <textarea id="note" maxlength="200" placeholder="例如：优先刷视频 / 需要人工处理的任务请告知我（可选）"></textarea>
+    <div class="row" style="margin-top:14px">
+      <button id="btnSubmit">提交订单（提交后需管理员审核）</button>
+      <button class="ghost" id="btnRefresh" type="button">刷新订单状态</button>
+    </div>
+    <div class="msg" id="orderMsg"></div>
+    <div id="ordersWrap" class="hidden" style="margin-top:16px">
+      <h2 style="margin-bottom:8px">我的订单</h2>
+      <div class="orders" id="orders"></div>
+    </div>
+  </div>
+
+  <footer>CxStudy · 自助下单端口 · 订单需管理员在后台审核通过后开始刷课</footer>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var state = { ticket: "", courses: [], selected: new Set(), orders: [], pending: null, busy: false };
+  var $ = function(id){ return document.getElementById(id); };
+  var STATUS = { running: "进行中", finished: "已完成", not_started: "未开始", empty: "暂无内容", pending: "待审核", approved: "已通过", rejected: "已拒绝" };
+  function el(tag, cls, text){ var n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined && text !== null) n.textContent = String(text); return n; }
+  function showMsg(id, text, kind){ var n = $(id); n.className = "msg" + (text ? " show " + (kind || "warn") : ""); n.textContent = text || ""; }
+  function post(url, data){
+    return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data || {}), credentials: "omit", cache: "no-store" })
+      .then(function(r){ return r.json().catch(function(){ return { ok:false, error:"bad_response", message:"服务返回异常，请稍后再试" }; }); })
+      .catch(function(){ return { ok:false, error:"network_error", message:"网络异常，请稍后再试" }; });
+  }
+  function getJSON(url){
+    return fetch(url, { credentials:"omit", cache:"no-store" }).then(function(r){ return r.json(); }).catch(function(){ return { ok:false, error:"network_error" }; });
+  }
+  function renderOrders(){
+    var box = $("orders"); box.textContent = "";
+    if (!state.orders.length){ $("ordersWrap").className = "hidden"; return; }
+    $("ordersWrap").className = "";
+    state.orders.forEach(function(o){
+      var card = el("div", "order");
+      var top = el("div", "top");
+      var left = el("div"); left.appendChild(el("span", "no", o.order_no));
+      var b = el("span", "badge " + (o.status || ""), STATUS[o.status] || o.status || "未知"); left.appendChild(b);
+      top.appendChild(left); top.appendChild(el("span", "", (o.created_at || "").slice(0,16)));
+      card.appendChild(top);
+      card.appendChild(el("div", "names", (o.courses || []).join("、") || "（无课程）"));
+      if (o.review_remark) card.appendChild(el("div", "remark", "审核备注：" + o.review_remark));
+      if (o.started_at) card.appendChild(el("div", "remark", "开始刷课时间：" + o.started_at));
+      if (o.status === "pending") card.appendChild(el("div", "remark", "等待管理员审核；审核通过后会自动开始刷课，无需再次提交。"));
+      box.appendChild(card);
+    });
+  }
+  function updateCount(){
+    var n = state.selected.size;
+    $("countHint").textContent = "已选 " + n + " 门 / 共 " + state.courses.length + " 门";
+    $("btnSubmit").disabled = state.busy || !!state.pending || n === 0;
+  }
+  function renderCourses(){
+    var box = $("courses"); box.textContent = "";
+    if (!state.courses.length){ box.appendChild(el("div", "empty", "未查询到课程（可能该账号暂无课程或课程已隐藏）")); updateCount(); return; }
+    state.courses.forEach(function(c){
+      var lab = el("label", "course");
+      var cb = document.createElement("input"); cb.type = "checkbox"; cb.value = String(c.course_ref);
+      cb.checked = state.selected.has(c.course_ref);
+      cb.addEventListener("change", function(){ if (cb.checked) state.selected.add(c.course_ref); else state.selected.delete(c.course_ref); updateCount(); });
+      var info = el("div");
+      var nameRow = el("div", "name", c.name || ("课程#" + c.course_ref));
+      var badge = el("span", "badge " + (c.status || ""), STATUS[c.status] || c.status || "");
+      nameRow.appendChild(badge); info.appendChild(nameRow);
+      var meta = []; if (c.teacher) meta.push("教师：" + c.teacher);
+      meta.push("课程编号：" + c.course_ref);
+      info.appendChild(el("div", "meta", meta.join(" · ")));
+      lab.appendChild(cb); lab.appendChild(info); box.appendChild(lab);
+    });
+    updateCount();
+  }
+  function setOrders(orders, pending){
+    state.orders = Array.isArray(orders) ? orders : [];
+    state.pending = pending || state.orders.find(function(o){ return o.status === "pending"; }) || null;
+    renderOrders(); updateCount();
+  }
+  function refreshStatus(){
+    if (!state.ticket) return Promise.resolve();
+    return getJSON("/api/order/status?ticket=" + encodeURIComponent(state.ticket)).then(function(r){
+      if (r && r.ok){ setOrders(r.orders, r.orders.find(function(o){ return o.status === "pending"; })); }
+      return r;
+    });
+  }
+  $("btnLogin").addEventListener("click", function(){
+    if (state.busy) return;
+    var phone = $("phone").value.trim(); var password = $("password").value;
+    if (!phone || !password){ showMsg("loginMsg", "请输入学习通手机号/账号和密码。", "err"); return; }
+    state.busy = true; var btn = $("btnLogin"); btn.disabled = true; btn.textContent = "正在登录并查询课程…";
+    showMsg("loginMsg", "", "");
+    post("/api/order/login", { phone: phone, password: password }).then(function(r){
+      state.busy = false; btn.disabled = false; btn.textContent = "登录并查询课程";
+      if (!r || !r.ok){ showMsg("loginMsg", (r && r.message) || "登录失败，请检查账号或密码", "err"); return; }
+      state.ticket = r.ticket || ""; state.courses = Array.isArray(r.courses) ? r.courses : []; state.selected = new Set();
+      // 回填上次待审核订单：若已有待审核订单则禁止重复提交
+      var pending = r.pending || null;
+      setOrders(pending ? [pending] : [], pending);
+      $("whoText").textContent = "已登录：" + (r.display_name || "同学") + (r.uname ? "（学号 " + r.uname + "）" : "") + " · 共 " + state.courses.length + " 门课程（仅课程列表，未同步进度）";
+      renderCourses();
+      $("password").value = "";
+      $("courseCard").className = "";
+      $("loginCard").className = "card hidden";
+      showMsg("orderMsg", pending ? ("您已有待审核订单 " + pending.order_no + "，请等待管理员审核。") : "", pending ? "warn" : "");
+      refreshStatus();
+    });
+  });
+  ["phone","password"].forEach(function(id){ $(id).addEventListener("keydown", function(e){ if (e.key === "Enter") $("btnLogin").click(); }); });
+  $("btnAll").addEventListener("click", function(){
+    if (state.selected.size >= state.courses.length) state.selected.clear();
+    else state.courses.forEach(function(c){ state.selected.add(c.course_ref); });
+    renderCourses();
+  });
+  $("btnLogout").addEventListener("click", function(){
+    state.ticket = ""; state.courses = []; state.selected = new Set(); state.orders = []; state.pending = null;
+    $("courseCard").className = "card hidden"; $("loginCard").className = "card";
+    $("password").value = ""; $("note").value = ""; showMsg("orderMsg", "", ""); showMsg("loginMsg", "", "");
+  });
+  $("btnRefresh").addEventListener("click", function(){
+    if (!state.ticket) return;
+    refreshStatus().then(function(r){
+      if (r && r.ok) showMsg("orderMsg", "订单状态已刷新", "ok");
+      else showMsg("orderMsg", (r && r.message) || "刷新失败，请重新登录", "err");
+    });
+  });
+  $("btnSubmit").addEventListener("click", function(){
+    if (state.busy || state.pending) return;
+    if (!state.ticket){ showMsg("orderMsg", "登录已过期，请重新登录。", "err"); return; }
+    if (!state.selected.size){ showMsg("orderMsg", "请至少选择一门课程。", "err"); return; }
+    state.busy = true; updateCount(); var btn = $("btnSubmit"); btn.disabled = true; btn.textContent = "正在提交…";
+    post("/api/order/submit", { ticket: state.ticket, course_refs: Array.from(state.selected), note: $("note").value.trim() }).then(function(r){
+      state.busy = false; btn.textContent = "提交订单（提交后需管理员审核）";
+      if (!r || !r.ok){
+        showMsg("orderMsg", (r && r.message) || "提交失败，请稍后再试", "err");
+        if (r && r.error === "pending_exists" && r.order){ setOrders([r.order], r.order); }
+        refreshStatus(); updateCount(); return;
+      }
+      showMsg("orderMsg", (r.message || "下单成功") + "（订单号 " + (r.order && r.order.order_no || "") + "）", "ok");
+      state.pending = r.order || null;
+      refreshStatus().then(function(){ updateCount(); });
+    });
+  });
+  // 每 8 秒刷新一次订单状态（仅当已登录且页面可见）
+  setInterval(function(){ if (state.ticket && !document.hidden){ refreshStatus(); } }, 8000);
+})();
+</script>
+</body>
+</html>
