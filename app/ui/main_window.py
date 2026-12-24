@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, QUrl, Signal
@@ -148,7 +149,7 @@ class MainWindow(QMainWindow):
             from ..server.order_service import set_order_start_handler
 
             self._order_signal = _OrderSubmitSignal(self)
-            self._order_signal.units.connect(self._on_order_units_approved)
+            self._order_signal.units.connect(self._on_order_submit_request)
             set_order_start_handler(self._order_start_handler)
         except Exception:  # noqa: BLE001
             pass
@@ -765,31 +766,66 @@ class MainWindow(QMainWindow):
         return accepted
 
     def _order_start_handler(self, units) -> dict:
-        """后台审核线程调用：排队到主线程提交，并等待明确回执（成功/失败）。"""
-        from PySide6.QtCore import QMetaObject, Qt
+        """后台审核线程调用：排队到主线程提交，并等待明确回执（成功/失败）。
 
+        ⚠️ 不能用 QMetaObject.invokeMethod(self, lambda...)（PySide6 会抛 TypeError，
+        导致审核通过后总是「主线程不可用」）；改为 Qt Signal(queued) + threading.Event 等待主线程槽回执。
+        """
         clean = [u for u in (units or []) if isinstance(u, dict)]
         if not clean:
             return {"ok": False, "error": "没有可提交的课程"}
-        result: dict = {}
-
-        def run() -> None:
-            try:
-                self.reload_accounts()
-            except Exception:  # noqa: BLE001
-                pass
-            try:
-                accepted = self._submit_units(clean, switch_tab=True)
-                result.update({"ok": accepted > 0, "accepted": accepted,
-                               "error": "" if accepted > 0 else "调度器未接收任务（可能已在队列中）"})
-            except Exception as exc:  # noqa: BLE001
-                result.update({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
-
+        # 已在主线程（例如测试/直接调用）→ 直接执行
         try:
-            QMetaObject.invokeMethod(self, lambda: run(), Qt.BlockingQueuedConnection)
+            from PySide6.QtCore import QThread  # noqa: PLC0415
+            from PySide6.QtWidgets import QApplication  # noqa: PLC0415
+
+            app = QApplication.instance()
+            if app is not None and QThread.currentThread() == app.thread():
+                return self._submit_order_on_main(clean)
+        except Exception:  # noqa: BLE001
+            pass
+        holder = {"__order_req__": True, "units": clean, "result": {}, "event": threading.Event()}
+        try:
+            self._order_signal.units.emit(holder)
         except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "error": f"主线程不可用：{type(exc).__name__}"}
-        return result
+            return {"ok": False, "error": f"主线程不可用：{type(exc).__name__}: {exc}"}
+        if not holder["event"].wait(20.0):
+            return {"ok": False, "error": "主线程提交超时（20 秒无响应）"}
+        res = holder.get("result") or {}
+        return res if isinstance(res, dict) else {"ok": False, "error": "主线程回执无效"}
+
+    def _on_order_submit_request(self, payload) -> None:
+        """主线程槽：处理审核线程的提交请求并把回执写回 holder；兼容直接传 units 列表。"""
+        if not (isinstance(payload, dict) and payload.get("__order_req__")):
+            self._on_order_units_approved(payload)
+            return
+        try:
+            res = self._submit_order_on_main(payload.get("units") or [])
+            payload["result"] = res
+        except Exception as exc:  # noqa: BLE001
+            payload["result"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        finally:
+            ev = payload.get("event")
+            if ev is not None:
+                try:
+                    ev.set()
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def _submit_order_on_main(self, clean: list[dict]) -> dict:
+        try:
+            self.reload_accounts()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            accepted = int(self._submit_units(clean, switch_tab=True))
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        if accepted > 0:
+            self.status_label.setText(f"后台审核通过，已提交 {accepted} 个课程任务")
+            emit_log("INFO", "order", f"后台审核通过：已自动提交 {accepted} 个课程任务开始刷课")
+            return {"ok": True, "accepted": accepted, "error": ""}
+        return {"ok": False, "error": "调度器未接收任务（可能已在队列中）"}
 
     def _on_order_units_approved(self, units) -> None:
         """兼容旧调用：主线程直接接收 units 提交。"""
