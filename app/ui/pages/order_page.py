@@ -2,14 +2,20 @@
 """桌面端「自助下单」独立页：只管理独立的下单系统（默认 8888），与查课系统设置完全分离。"""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
+    QComboBox,
     QFrame,
     QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
     QLabel,
     QMessageBox,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -99,12 +105,186 @@ class OrderPage(QWidget):
         hint.setWordWrap(True)
         lay.addWidget(hint)
         root.addWidget(card)
-        root.addStretch(1)
+
+        # ------------------------------------------------ 桌面端直接审核（不用打开网页也能通过/拒绝）
+        review_card = QFrame()
+        review_card.setObjectName("sectionCard")
+        rl = QVBoxLayout(review_card)
+        rl.setContentsMargins(18, 16, 18, 14)
+        rl.setSpacing(8)
+        rhead = QHBoxLayout()
+        rtitle = QLabel("订单审核")
+        rtitle.setObjectName("cardTitle")
+        rhead.addWidget(rtitle)
+        rhead.addSpacing(10)
+        self.order_filter = QComboBox()
+        self.order_filter.addItem("全部订单", "")
+        self.order_filter.addItem("待审核", "pending")
+        self.order_filter.addItem("已通过", "approved")
+        self.order_filter.addItem("已拒绝", "rejected")
+        self.order_filter.setFixedWidth(120)
+        self.order_filter.currentIndexChanged.connect(lambda _i: self._refresh_orders())
+        rhead.addWidget(self.order_filter)
+        self.btn_order_refresh = MotionButton("刷新订单")
+        self.btn_order_refresh.setObjectName("ghost")
+        self.btn_order_refresh.clicked.connect(self._refresh_orders)
+        rhead.addWidget(self.btn_order_refresh)
+        self.order_summary = QLabel("")
+        self.order_summary.setObjectName("mutedText")
+        rhead.addWidget(self.order_summary)
+        rhead.addStretch(1)
+        rl.addLayout(rhead)
+        self.order_hint = QLabel("学员在学员下单页提交的订单会显示在这里：点「通过并开始刷课」将自动重新登录学习通、同步所选课程章节/任务点并直接提交刷课程序开始刷课；点「拒绝」可填写原因（学员下单页可见）。无需打开网页审核后台。")
+        self.order_hint.setObjectName("dashHint")
+        self.order_hint.setWordWrap(True)
+        rl.addWidget(self.order_hint)
+        self.order_table = QTableWidget(0, 9)
+        self.order_table.setHorizontalHeaderLabels(["订单号", "下单时间", "学员", "学号 / 手机", "所选课程", "学员备注", "状态", "审核信息", "操作"])
+        self.order_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.order_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.order_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.order_table.verticalHeader().setVisible(False)
+        self.order_table.setMinimumHeight(290)
+        self.order_table.setWordWrap(True)
+        hh = self.order_table.horizontalHeader()
+        for col in range(8):
+            hh.setSectionResizeMode(col, QHeaderView.Stretch)
+        hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(6, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(8, QHeaderView.ResizeToContents)
+        rl.addWidget(self.order_table, 1)
+        root.addWidget(review_card, 1)
+
+        self._orders: list[dict] = []
+        self._order_timer = QTimer(self)
+        self._order_timer.setInterval(3000)
+        self._order_timer.timeout.connect(self._auto_refresh_orders)
+        self._order_timer.start()
 
         self._host_text = "127.0.0.1"
         self._customer_url = ""
         self._review_url = ""
         self._sync_state()
+
+    def _auto_refresh_orders(self) -> None:
+        # 仅在当前页可见时自动刷新，避免后台无谓查库
+        try:
+            if self.isVisible():
+                self._refresh_orders()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _refresh_orders(self) -> None:
+        try:
+            from ...orders import service as order_service  # noqa: PLC0415
+
+            status = str(self.order_filter.currentData() or "") if hasattr(self, "order_filter") else ""
+            data = order_service.admin_list(status)
+        except Exception as exc:  # noqa: BLE001
+            try:
+                self.order_summary.setText(f"加载订单失败：{exc}")
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        orders = data.get("orders") or []
+        self._orders = orders
+        summary = data.get("summary") or {}
+        self.order_summary.setText(
+            f"待审核 {int(summary.get('pending') or 0)} 笔 · 已通过 {int(summary.get('approved') or 0)} 笔 · 已拒绝 {int(summary.get('rejected') or 0)} 笔")
+        status_text = {"pending": "待审核", "approved": "已通过", "rejected": "已拒绝"}
+        table = self.order_table
+        table.setRowCount(len(orders))
+        for row, o in enumerate(orders):
+            approving = bool(o.get("approving"))
+            courses = "、".join(str(c.get("name") or f"课程#{c.get('course_ref')}") for c in (o.get("courses") or [])) or "（无）"
+            course_item = QTableWidgetItem(f"{courses}（共 {int(o.get('course_count') or 0)} 门）")
+            course_item.setToolTip(courses)
+            ident = " / ".join(x for x in (str(o.get("account_uname") or ""), str(o.get("account_phone") or "")) if x) or "—"
+            review_bits = []
+            if o.get("reviewed_by"):
+                review_bits.append(f"审核人：{o.get('reviewed_by')}" + (f" {o.get('reviewed_at') or ''}" if o.get("reviewed_at") else ""))
+            if o.get("review_remark"):
+                review_bits.append(f"备注：{o.get('review_remark')}")
+            if o.get("started_at"):
+                review_bits.append(f"开始刷课：{o.get('started_at')}")
+            vals = [
+                str(o.get("order_no") or ""), str(o.get("created_at") or ""),
+                str(o.get("account_name") or ""), ident, course_item,
+                str(o.get("note") or "—"),
+                ("审核处理中…" if approving else status_text.get(str(o.get("status") or ""), str(o.get("status") or ""))),
+                "\n".join(review_bits) or "—",
+            ]
+            for col, val in enumerate(vals):
+                item = course_item if col == 4 else QTableWidgetItem(val)
+                if col == 7:
+                    item.setToolTip(str(o.get("review_remark") or ""))
+                table.setItem(row, col, item)
+            if str(o.get("status") or "") == "pending" and not approving:
+                wrap = QWidget()
+                wl = QHBoxLayout(wrap)
+                wl.setContentsMargins(4, 2, 4, 2)
+                wl.setSpacing(6)
+                ok_btn = MotionButton("通过并开始刷课")
+                ok_btn.setObjectName("primary")
+                ok_btn.setMinimumHeight(28)
+                no_btn = MotionButton("拒绝")
+                no_btn.setObjectName("ghost")
+                no_btn.setMinimumHeight(28)
+                oid = int(o.get("id") or 0)
+                ono = str(o.get("order_no") or "")
+                ok_btn.clicked.connect(lambda _checked=False, _id=oid, _no=ono: self._approve_order(_id, _no))
+                no_btn.clicked.connect(lambda _checked=False, _id=oid, _no=ono: self._reject_order(_id, _no))
+                wl.addWidget(ok_btn)
+                wl.addWidget(no_btn)
+                table.setCellWidget(row, 8, wrap)
+            else:
+                table.setCellWidget(row, 8, None)
+                item = QTableWidgetItem("审核处理中…" if approving else "—")
+                item.setTextAlignment(Qt.AlignCenter)
+                table.setItem(row, 8, item)
+            table.setRowHeight(row, max(52, table.rowHeight(row)))
+        if not orders:
+            # 空表时也给出提示行
+            self.order_hint.setText("暂无订单。学员在学员下单页提交订单后会出现在这里；点「刷新订单」可立即更新。")
+        else:
+            self.order_hint.setText("点「通过并开始刷课」将重新登录学习通、同步所选课程章节/任务点并直接提交刷课程序开始刷课；点「拒绝」可填写原因（学员下单页可见）。无需打开网页审核后台。")
+
+    def _approve_order(self, order_id: int, order_no: str) -> None:
+        ans = QMessageBox.question(
+            self, "通过订单",
+            f"确认通过订单 {order_no or ('#' + str(order_id))}？\n\n"
+            "系统将重新登录该学习通账号，仅同步所选课程的章节/任务点，然后直接提交到刷课程序开始刷课。",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if ans != QMessageBox.Yes:
+            return
+        from ...orders import service as order_service  # noqa: PLC0415
+
+        res = order_service.approve_order(int(order_id), "桌面端审核", "desktop")
+        if res.get("ok"):
+            self.order_hint.setText(f"订单 {order_no} 已通过：正在同步所选课程并提交刷课…")
+            self._refresh_orders()
+            QTimer.singleShot(1200, self._refresh_orders)
+            QTimer.singleShot(3500, self._refresh_orders)
+            QTimer.singleShot(7000, self._refresh_orders)
+        else:
+            QMessageBox.warning(self, "审核失败", str(res.get("message") or res.get("error") or "未知错误"))
+            self._refresh_orders()
+
+    def _reject_order(self, order_id: int, order_no: str) -> None:
+        text, ok = QInputDialog.getText(self, "拒绝订单", f"拒绝订单 {order_no or ('#' + str(order_id))} 的原因（可留空，默认“审核未通过”）：", text="审核未通过")
+        if not ok:
+            return
+        from ...orders import service as order_service  # noqa: PLC0415
+
+        res = order_service.reject_order(int(order_id), "桌面端审核", str(text or "审核未通过"), "desktop")
+        if res.get("ok"):
+            self.order_hint.setText(f"订单 {order_no} 已拒绝。")
+            self._refresh_orders()
+        else:
+            QMessageBox.warning(self, "拒绝失败", str(res.get("message") or res.get("error") or "未知错误"))
+            self._refresh_orders()
 
     def _sync_state(self) -> None:
         try:
