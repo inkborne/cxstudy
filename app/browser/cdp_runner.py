@@ -894,17 +894,17 @@ SCROLL_POS_JS = r"""
 
 
 def _notify_audio_completed(cdp: CDP, account_id=None) -> int:
-    """学习通音频模块（insertaudio）播完后必须在音频模块所在 frame 的执行上下文里调用
-    ``proxy_completed()``（内部会 greenlight + ed_complete → 上层 JC.completed），
-    仅从顶层 window 遍历 window.frames 取不到嵌套模块的全局函数。
-    返回成功调用的 frame 数量。"""
+    """学习通音频模块（insertaudio）播完后触发完成回调链：
+    proxy_completed() → ed_complete() → 上层卡片 frame 的 JC.completed(window._jobindex)。
+    仅从顶层 window 遍历取不到嵌套 frame 的函数；这里通过 CDP Runtime 事件拿到每个 frame 的
+    executionContext，在音频模块自己的 context 调 proxy_completed，并兜底直接在卡片 context 调 JC.completed(jobindex)。"""
     called = 0
+    jobindices: list[int] = []
     try:
         cdp.call("Runtime.enable", timeout=6)
     except Exception:
         pass
     time.sleep(0.3)
-    # 收集 executionContextCreated 事件（default world 才有页面全局函数）
     contexts = []
     keep = []
     for ev in list(getattr(cdp, "_events", [])):
@@ -916,7 +916,6 @@ def _notify_audio_completed(cdp: CDP, account_id=None) -> int:
         elif ev.get("method") not in ("Runtime.executionContextsCleared",):
             keep.append(ev)
     cdp._events = keep
-    # 补一个 frame URL 映射（日志/定位）
     frame_urls: dict[str, str] = {}
     try:
         ft = cdp.call("Page.getFrameTree", timeout=6)
@@ -928,22 +927,47 @@ def _notify_audio_completed(cdp: CDP, account_id=None) -> int:
         walk(ft.get("frameTree") or {})
     except Exception:
         pass
+    # 第一遍：在各 frame 调 proxy_completed/ed_complete，并收集 _jobindex
+    probe_expr = ("JSON.stringify((() => { const o={}; try{ o.proxy=typeof proxy_completed; o.ec=typeof ed_complete; "
+                  "o.ji=(typeof window._jobindex==='number')?window._jobindex:null; o.jc=!!(window.JC&&typeof JC.completed==='function'); "
+                  "if(typeof proxy_completed==='function'){ proxy_completed(); o.called=true; } "
+                  "else if(typeof ed_complete==='function'){ ed_complete(); o.called=true; } }catch(e){ o.err=String(e); } return o; })())")
     for cid, fid, _origin in contexts:
         url = frame_urls.get(fid, "")
         try:
-            probe = cdp.call("Runtime.evaluate", timeout=5, contextId=cid,
-                             expression="typeof proxy_completed==='function' ? (proxy_completed(),'ok') : "
-                                        "(typeof ed_complete==='function' ? (ed_complete(),'ok') : 'none')",
-                             returnByValue=True)
-            val = ((probe.get("result") or {}).get("value") if isinstance(probe, dict) else None)
-            if val == "ok":
-                called += 1
-                try:
-                    emit_log("INFO", MODULE, f"音频完成回调已触发：{url[:70]}", account_id)
-                except Exception:
-                    pass
+            res = cdp.call("Runtime.evaluate", timeout=5, contextId=cid, expression=probe_expr, returnByValue=True)
+            raw = ((res.get("result") or {}).get("value") if isinstance(res, dict) else None)
+            o = json.loads(raw) if isinstance(raw, str) else {}
         except Exception:
             continue
+        if isinstance(o.get("ji"), int):
+            jobindices.append(int(o["ji"]))
+        if o.get("called"):
+            called += 1
+            try:
+                emit_log("INFO", MODULE, f"音频完成回调已触发：{url[:70]}", account_id)
+            except Exception:
+                pass
+    # 第二遍：兜底直接在卡片 frame 调 JC.completed(jobindex)（防止音频 frame 内 ed_complete 找不到父 JC）
+    if jobindices:
+        ji = jobindices[0]
+        jc_expr = ("JSON.stringify((() => { try{ if(window.JC && typeof JC.completed==='function'){ JC.completed(%d); return 'ok'; } }catch(e){ return String(e); } return 'none'; })())" % ji)
+        for cid, fid, _origin in contexts:
+            url = frame_urls.get(fid, "")
+            if "audio/index_new" in url:
+                continue
+            try:
+                res = cdp.call("Runtime.evaluate", timeout=5, contextId=cid, expression=jc_expr, returnByValue=True)
+                val = ((res.get("result") or {}).get("value") if isinstance(res, dict) else None)
+                if val == "ok":
+                    called += 1
+                    try:
+                        emit_log("INFO", MODULE, f"音频完成回退 JC.completed({ji}) 已触发：{url[:60]}", account_id)
+                    except Exception:
+                        pass
+                    break
+            except Exception:
+                continue
     return called
 
 
