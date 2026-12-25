@@ -251,6 +251,9 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
                   "(extra LIKE '%\"module\": \"insertaudio\"%' OR extra LIKE '%\"module\":\"insertaudio\"%' "
                   "OR lower(IFNULL(title,'')) LIKE '%.wav' OR lower(IFNULL(title,'')) LIKE '%.mp3' OR lower(IFNULL(title,'')) LIKE '%.m4a')")
         c.execute("UPDATE task SET task_type='discussion' WHERE task_type!='discussion' AND extra LIKE '%insertbbs%'")
+        # 历史 insertimage 富文本插图不是任务点（无 jobid 且 has_job=false）：删除残留行，避免被当成待办/需人工跳过
+        c.execute("DELETE FROM task WHERE extra LIKE '%insertimage%' AND "
+                  "(extra LIKE '%\"has_job\": false%' OR extra LIKE '%\"has_job\":false%')")
     except sqlite3.Error:
         pass
     c.commit()
