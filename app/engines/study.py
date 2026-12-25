@@ -59,6 +59,8 @@ def _manual_skip_reason(task: dict) -> str:
     module = str(extra.get("module") or extra.get("raw_type") or "")
     if module == "insertvote" or any(k in title for k in ("调查问卷", "问卷", "调查表", "表单")):
         return ""
+    if module == "insertbbs":
+        return ""      # 讨论题由 _do_bbs 自动回复完成（不再统一按需人工跳过）
     if "交互动画" in title or (low.endswith(".zip") and any(k in low for k in ("h5", "动画", "互动"))):
         return "需人工处理：H5交互动画（.zip），程序不支持自动操作交互动画，请在学习通页面手动点完"
     if ttype in (TaskType.VIDEO.value, TaskType.AUDIO.value) and any(
@@ -968,6 +970,9 @@ class StudyEngine:
                 or any(k in title_low for k in ("调查问卷", "问卷", "调查表", "表单"))):
             self._do_survey(task, course)
             return
+        if str(extra.get("module") or extra.get("raw_type") or "") == "insertbbs":
+            self._do_bbs(task, course)
+            return
         if (ttype == TaskType.UNKNOWN.value
                 and str(extra.get("module") or "") == "insertimage"
                 and not task.get("job_id")
@@ -1196,6 +1201,86 @@ class StudyEngine:
         raise NeedPageFallback(f"文档标记失败 {res.status} {res.error}")
 
     # ---------------------------------------------------------- 问卷/投票
+    def _do_bbs(self, task: dict, course: dict) -> None:
+        """完成 insertbbs 主题讨论任务点：抓讨论页 → 回帖接口 → 由 run_task 回查服务端确认。
+
+        实测接口（groupweb.chaoxing.com）：
+          GET  /mooc-ans/bbscircle/chapter?mtopicid=..&jobid=..   → topicMainDiv[data] 给出讨论页 URL
+          GET  <topicUrl>                                         → 话题 HTML 中 urlToken
+          POST /pc/invitation/<topic_uuid>/addReplys               → {"status":true,"msg":"回复发表成功",...}
+        """
+        import html as _html
+        import json as _json0
+        import re as _re
+        import time as _time
+        from urllib.parse import quote as _quote
+
+        extra = task.get("extra") or {}
+        prop = extra.get("property") or {}
+        if isinstance(prop, str):
+            try:
+                prop = _json0.loads(prop)
+            except Exception:
+                prop = {}
+        mid = str(prop.get("mid") or extra.get("mid") or "").strip()
+        job_id = str(task.get("job_id") or prop.get("jobid") or extra.get("jobid") or "").strip()
+        kid = str(task.get("knowledge_id") or "").strip()
+        if not mid or not job_id or not kid:
+            raise TaskFailed("skipped:讨论题缺少 mid/jobid/knowledgeid，需人工回复")
+        chapter_url = ("https://mooc1.chaoxing.com/mooc-ans/bbscircle/chapter?"
+                       f"mtopicid={mid}&jobid={job_id}&isPortal=false&knowledgeid={kid}"
+                       f"&courseid={course['course_id']}&clazzid={course['clazz_id']}&cpi={course.get('cpi') or ''}")
+        try:
+            r = self.session.client.get(chapter_url)
+        except Exception as exc:  # noqa: BLE001
+            raise TaskFailed(f"讨论题页面请求异常：{str(exc)[:80]}")
+        html = r.text or ""
+        m = _re.search(r'id=["\']topicMainDiv["\'][^>]*?data=["\']([^"\']+)["\']', html, _re.I)
+        if not m:
+            raise TaskFailed("skipped:讨论题未找到话题入口（可能需要人工查看）")
+        topic_url = _html.unescape(m.group(1)).strip()
+        mm = _re.search(r'/bbs/([0-9a-zA-Z]+)/([0-9a-zA-Z]+)/', topic_url)
+        if not mm:
+            raise TaskFailed("skipped:讨论题话题地址无法解析，需人工回复")
+        bbsid, topic_uuid = mm.group(1), mm.group(2)
+        try:
+            r2 = self.session.client.get(topic_url)
+        except Exception as exc:  # noqa: BLE001
+            raise TaskFailed(f"讨论话题页请求异常：{str(exc)[:80]}")
+        page = r2.text or ""
+        tm = _re.search(r"urlToken\s*:\s*['\"]([0-9a-zA-Z]+)['\"]", page)
+        if not tm:
+            raise TaskFailed("skipped:讨论题未取到 urlToken，需人工回复")
+        url_token = tm.group(1)
+        title = str(task.get("title") or prop.get("title") or "").strip()
+        tpl = str(self.config.get("study.bbs_reply", "") or "").strip() or (
+            "通过学习本节内容，我对“{title}”有了更深入的理解：这一问题的核心在于坚持理论联系实际，"
+            "把马克思主义基本原理同中国具体实际相结合、同中华优秀传统文化相结合，运用正确的立场观点方法"
+            "分析和解决实际问题，并在实践中不断总结经验、丰富和发展理论。作为学生，我们应当认真学习课程内容，"
+            "做到学思用贯通、知信行统一，把学习成果转化为分析问题、解决问题的能力。")
+        content = tpl.replace("{title}", title)[:2000]
+        data = {
+            "courseId": str(course["course_id"]), "classId": str(course["clazz_id"]),
+            "replyId": "-1", "topic_content": _quote(content, safe=""),
+            "urlToken": url_token, "bbsid": bbsid,
+        }
+        try:
+            r3 = self.session.client.post("https://groupweb.chaoxing.com/pc/invitation/" + topic_uuid + "/addReplys", data=data)
+        except Exception as exc:  # noqa: BLE001
+            raise TaskFailed(f"讨论回复提交异常：{str(exc)[:80]}")
+        payload = {}
+        try:
+            payload = r3.json if isinstance(getattr(r3, "json", None), dict) else {}
+        except Exception:
+            payload = {}
+        msg = str(payload.get("msg") or "")
+        datas = payload.get("datas")
+        ok = bool(payload.get("status") or (isinstance(datas, dict) and datas.get("replyId")) or "成功" in msg)
+        if not ok:
+            raise TaskFailed("skipped:讨论回复未成功：" + (msg[:100] or f"HTTP {getattr(r3, 'status', '')}"))
+        emit_log("INFO", MODULE, f"讨论回复已发表：{title[:36]}（等待服务端确认）", self.session.account_id)
+        _time.sleep(1.0)
+
     def _do_survey(self, task: dict, course: dict) -> None:
         """完成 问卷/投票（insertvote）任务点。
 
