@@ -636,6 +636,7 @@ class StudyEngine:
             TaskType.PPT.value: 0,
             TaskType.QUIZ.value: 1,
             TaskType.HOMEWORK.value: 1,
+            TaskType.DISCUSSION.value: 1,
             TaskType.VIDEO.value: 2,
             TaskType.AUDIO.value: 2,
         }

@@ -393,10 +393,12 @@ def _is_explicit_empty_course(diag: dict) -> bool:
 def classify_task_type(name: str, type_field: str) -> str:
     """附件类型 → TaskType，兼容学习通各种命名。"""
     text = f"{name} {type_field}".lower()
+    if "insertbbs" in text or "bbs" in text or "讨论" in text:
+        return TaskType.DISCUSSION.value
+    if "insertaudio" in text or "音频" in text or "audio" in text or text.strip().endswith((".wav", ".mp3", ".m4a")):
+        return TaskType.AUDIO.value
     if "视频" in text or "video" in text:
         return TaskType.VIDEO.value
-    if "音频" in text or "audio" in text:
-        return TaskType.AUDIO.value
     if "测验" in text or "quiz" in text:
         return TaskType.QUIZ.value
     if "作业" in text or "homework" in text:

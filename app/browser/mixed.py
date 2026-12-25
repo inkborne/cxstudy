@@ -147,7 +147,7 @@ def mixed_executor_factory(session, gate=None, config: dict[str, str] | None = N
         # 播几秒就卡住，失败后还在服务端留下 playTime=8000ms 的脏记录，
         # 再让秒刷去覆盖。既然用户明确勾了秒刷，就直接秒刷。
         if ttype in ("video", "audio") and speed_mode:
-            emit_log("DEBUG", MODULE, f"任务 {ttype} → 秒刷（用户已开启，跳过页面播放）", acc)
+            emit_log("DEBUG", MODULE, f"任务 {'音频' if ttype in ('video', 'audio') and str(task.get('extra', {}).get('module') or '') == 'insertaudio' else ttype} → 秒刷（用户已开启，跳过页面播放）", acc)
             from ..engines.media_report import (
                 VIDEO_GAP,
                 MediaReporter,
@@ -228,7 +228,7 @@ def mixed_executor_factory(session, gate=None, config: dict[str, str] | None = N
                     break
 
         if ttype in ("video", "audio"):
-            emit_log("DEBUG", MODULE, f"任务 {ttype} → 页面播放（倍速见下方日志）", acc)
+            emit_log("DEBUG", MODULE, f"任务 {'audio(音频)' if ttype == 'audio' else ttype} → 页面播放（倍速见下方日志）", acc)
             if gateway_403:
                 task["_speed_gateway_error"] = gateway_403
             try:

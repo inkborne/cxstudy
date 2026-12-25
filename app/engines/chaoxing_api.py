@@ -608,10 +608,18 @@ class ChaoxingAPI:
             "ppt": TaskType.PPT, "pdf": TaskType.DOCUMENT,
             "work": TaskType.QUIZ, "homework": TaskType.HOMEWORK,
             "read": TaskType.READ, "insertbook": TaskType.READ,
+            "insertaudio": TaskType.AUDIO, "insertbbs": TaskType.DISCUSSION,
         }
-        task_type = type_map.get(raw_type) or type_map.get(module) or TaskType.UNKNOWN
-        if task_type is TaskType.UNKNOWN:
-            task_type = _guess_type(name, raw_type)
+        # 学习通 insertaudio 的 raw_type 仍是 "video"，必须优先按 module 纠正为 audio；
+        # insertbbs 讨论单独归为 discussion，不再混进 unknown/其他。
+        if module == "insertaudio":
+            task_type = TaskType.AUDIO
+        elif module == "insertbbs":
+            task_type = TaskType.DISCUSSION
+        else:
+            task_type = type_map.get(raw_type) or type_map.get(module) or TaskType.UNKNOWN
+            if task_type is TaskType.UNKNOWN:
+                task_type = _guess_type(name, raw_type)
 
         duration = _as_int(prop.get("duration") or prop.get("videoDuration")
                            or att.get("duration") or att.get("ends"))

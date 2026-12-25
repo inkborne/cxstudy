@@ -245,6 +245,14 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
     if version < SCHEMA_VERSION:
         _migrate(c, version)
         c.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+    # 任务类型回填：历史数据中 insertaudio 被存成 video、insertbbs 被存成 unknown，启动时自动拆分
+    try:
+        c.execute("UPDATE task SET task_type='audio' WHERE task_type!='audio' AND "
+                  "(extra LIKE '%\"module\": \"insertaudio\"%' OR extra LIKE '%\"module\":\"insertaudio\"%' "
+                  "OR lower(IFNULL(title,'')) LIKE '%.wav' OR lower(IFNULL(title,'')) LIKE '%.mp3' OR lower(IFNULL(title,'')) LIKE '%.m4a')")
+        c.execute("UPDATE task SET task_type='discussion' WHERE task_type!='discussion' AND extra LIKE '%insertbbs%'")
+    except sqlite3.Error:
+        pass
     c.commit()
     return c
 

@@ -58,6 +58,7 @@ API = {
 class TaskType(str, Enum):
     VIDEO = "video"
     AUDIO = "audio"
+    DISCUSSION = "discussion"   # 主题讨论（insertbbs）
     DOCUMENT = "document"
     PPT = "ppt"
     QUIZ = "quiz"          # 章节测验
@@ -70,6 +71,7 @@ class TaskType(str, Enum):
 TASK_TYPE_LABEL = {
     TaskType.VIDEO: "视频",
     TaskType.AUDIO: "音频",
+    TaskType.DISCUSSION: "讨论",
     TaskType.DOCUMENT: "文档",
     TaskType.PPT: "课件",
     TaskType.QUIZ: "章节测验",
