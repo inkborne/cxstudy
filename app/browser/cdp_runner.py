@@ -725,6 +725,7 @@ class CDP:
         self._id = 0
         self.host = "127.0.0.1"
         self.last_diag = ""
+        self._events: list[dict] = []
 
     def attach(self, timeout: float = 25.0) -> None:
         deadline = time.time() + timeout
@@ -782,6 +783,11 @@ class CDP:
                 if "error" in msg:
                     raise _CDPProtocolError(f"CDP {method} 失败：{msg['error']}")
                 return msg.get("result")
+            if msg.get("method"):
+                # 保存事件（如 Runtime.executionContextCreated），供按 frame/context 调音频完成回调
+                self._events.append(msg)
+                if len(self._events) > 500:
+                    del self._events[:-300]
         raise RuntimeError(f"CDP {method} 超时（{timeout:.0f}s）")
 
     def evaluate(self, expr: str, timeout: float = 12.0, tries: int = 2):
@@ -885,6 +891,60 @@ SCROLL_POS_JS = r"""
   return JSON.stringify(out);
 })()
 """
+
+
+def _notify_audio_completed(cdp: CDP, account_id=None) -> int:
+    """学习通音频模块（insertaudio）播完后必须在音频模块所在 frame 的执行上下文里调用
+    ``proxy_completed()``（内部会 greenlight + ed_complete → 上层 JC.completed），
+    仅从顶层 window 遍历 window.frames 取不到嵌套模块的全局函数。
+    返回成功调用的 frame 数量。"""
+    called = 0
+    try:
+        cdp.call("Runtime.enable", timeout=6)
+    except Exception:
+        pass
+    time.sleep(0.3)
+    # 收集 executionContextCreated 事件（default world 才有页面全局函数）
+    contexts = []
+    keep = []
+    for ev in list(getattr(cdp, "_events", [])):
+        if ev.get("method") == "Runtime.executionContextCreated":
+            ctx = (ev.get("params") or {}).get("context") or {}
+            aux = ctx.get("auxData") or {}
+            if aux.get("isDefault", True):
+                contexts.append((ctx.get("id"), aux.get("frameId") or "", ctx.get("origin") or ""))
+        elif ev.get("method") not in ("Runtime.executionContextsCleared",):
+            keep.append(ev)
+    cdp._events = keep
+    # 补一个 frame URL 映射（日志/定位）
+    frame_urls: dict[str, str] = {}
+    try:
+        ft = cdp.call("Page.getFrameTree", timeout=6)
+        def walk(n):
+            f = n.get("frame") or {}
+            frame_urls[f.get("id") or ""] = f.get("url") or ""
+            for ch in n.get("childFrames") or []:
+                walk(ch)
+        walk(ft.get("frameTree") or {})
+    except Exception:
+        pass
+    for cid, fid, _origin in contexts:
+        url = frame_urls.get(fid, "")
+        try:
+            probe = cdp.call("Runtime.evaluate", timeout=5, contextId=cid,
+                             expression="typeof proxy_completed==='function' ? (proxy_completed(),'ok') : "
+                                        "(typeof ed_complete==='function' ? (ed_complete(),'ok') : 'none')",
+                             returnByValue=True)
+            val = ((probe.get("result") or {}).get("value") if isinstance(probe, dict) else None)
+            if val == "ok":
+                called += 1
+                try:
+                    emit_log("INFO", MODULE, f"音频完成回调已触发：{url[:70]}", account_id)
+                except Exception:
+                    pass
+        except Exception:
+            continue
+    return called
 
 
 class CdpPlaybackRunner:
@@ -2342,6 +2402,20 @@ class CdpPlaybackRunner:
                          f"观看进度 {cur:.0f}/{dur:.0f}s（≥{WATCH_RATIO:.1%}），"
                          "页面播放完成，等待服务端确认",
                          self.account_id)
+                # 学习通 <audio> 播放器（insertaudio/audio 模块）进度上报后还需触发模块自身的完成回调
+                # proxy_completed()（greenligth + ed_complete → 上层 JC.completed）才把任务点记为完成；
+                # 必须在音频模块 iframe 的 executionContext 里调用（顶层遍历 window.frames 取不到）。
+                try:
+                    _ex = task.get("extra") or {}
+                    _is_audio = (str(task.get("task_type") or "") == "audio"
+                                 or str(_ex.get("module") or "") == "insertaudio"
+                                 or str(task.get("title") or "").lower().endswith((".wav", ".mp3", ".m4a")))
+                    if _is_audio:
+                        _n = _notify_audio_completed(cdp, self.account_id)
+                        emit_log("INFO", MODULE, f"音频完成回调 proxy_completed 已触发（{_n} 个 frame），等待服务端确认", self.account_id)
+                        time.sleep(2.0)
+                except Exception:  # noqa: BLE001
+                    pass
                 return True
             if cur <= last + 0.05:
                 stall += 1
