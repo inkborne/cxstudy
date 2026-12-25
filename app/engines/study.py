@@ -513,13 +513,16 @@ class StudyEngine:
         emit_log("INFO", MODULE,
                  f"──── 章节附件清单：{course.get('name', '')}"
                  f"（{len(groups)} 章 / {len(tasks)} 个附件）────", acc)
-        need_video = need_doc = need_quiz = 0
+        need_video = need_audio = need_disc = need_other = need_doc = need_quiz = 0
         rows: list[tuple[int, str]] = []
         for _key, items in groups.items():
             name = (items[0].get("chapter_name") or "").strip() or "（未命名章节）"
             order = _chapter_order(items[0].get("chapter_idx"))
             display_no = order + 1 if order != 999 else 999
-            vd, vt = stat(items, ("video", "audio"))
+            vd, vt = stat(items, ("video",))
+            ad, at = stat(items, ("audio",))
+            bd, bt = stat(items, ("discussion",))
+            od, ot = stat(items, ("unknown", "read"))
             dd, dt = stat(items, ("document", "ppt"))
             qd, qt = stat(items, ("quiz", "homework"))
             kid = str(items[0].get("knowledge_id") or "")
@@ -528,6 +531,15 @@ class StudyEngine:
             if vt:
                 parts.append(f"附件视频 {vd}/{vt}{'✓' if vd >= vt else '✗'}")
                 need_video += max(0, vt - vd)
+            if at:
+                parts.append(f"附件音频 {ad}/{at}{'✓' if ad >= at else '✗'}")
+                need_audio += max(0, at - ad)
+            if bt:
+                parts.append(f"附件讨论 {bd}/{bt}{'✓' if bd >= bt else '✗'}")
+                need_disc += max(0, bt - bd)
+            if ot:
+                parts.append(f"附件其他 {od}/{ot}{'✓' if od >= ot else '✗'}")
+                need_other += max(0, ot - od)
             if dt:
                 parts.append(f"附件PPT {dd}/{dt}{'✓' if dd >= dt else '✗'}")
                 need_doc += max(0, dt - dd)
@@ -557,30 +569,32 @@ class StudyEngine:
             server_left = sum(v for v in pending_by_kid.values() if isinstance(v, int))
             suffix = f"；服务端合计 {server_left} 个任务点" if pending_by_kid else ""
             emit_log("INFO", MODULE,
-                     f"──── 本地待处理附件：视频 {need_video} 个 / PPT {need_doc} 个 / "
-                     f"作答 {need_quiz} 个{suffix}（✓ 的不会再刷）────", acc)
+                     f"──── 本地待处理附件：视频 {need_video} 个 / 音频 {need_audio} 个 / 讨论 {need_disc} 个 / 其他 {need_other} 个 / "
+                     f"PPT {need_doc} 个 / 作答 {need_quiz} 个{suffix}（✓ 的不会再刷）────", acc)
             return
         # 新口径：直接数「本轮真正要跑的任务」（precheck 卡片核对后的队列），
         # 不再拿本地任务表的未完成条数冒充待办（那里面混着服务端已通过/永久跳过的记录）。
         q = list(queue_tasks)
-        qv = sum(1 for t in q if t.get("task_type") in ("video", "audio"))
+        qv = sum(1 for t in q if t.get("task_type") == "video")
+        qa = sum(1 for t in q if t.get("task_type") == "audio")
+        qd = sum(1 for t in q if t.get("task_type") == "discussion")
         qdoc = sum(1 for t in q if t.get("task_type") in ("document", "ppt"))
         qq = sum(1 for t in q if t.get("task_type") in ("quiz", "homework"))
-        qother = len(q) - qv - qdoc - qq
+        qother = len(q) - qv - qa - qd - qdoc - qq
         srv = ""
         try:
             if server and int(server[1]) >= 0:
                 srv = f"；服务端进度 {int(server[0])}/{int(server[1])} 个任务点"
         except (TypeError, ValueError, IndexError):
             srv = ""
-        local_left = need_video + need_doc + need_quiz
+        local_left = need_video + need_audio + need_disc + need_other + need_doc + need_quiz
         stale = ""
         if local_left > len(q):
             stale = (f"；本地记录另有 {local_left - len(q)} 个未标完成"
                      f"（服务端已通过或已永久跳过，本轮不处理）")
         extra = f" / 其它 {qother}" if qother else ""
         emit_log("INFO", MODULE,
-                 f"──── 本轮待处理 {len(q)} 个任务：视频 {qv} / PPT {qdoc} / 作答 {qq}{extra}"
+                 f"──── 本轮待处理 {len(q)} 个任务：视频 {qv} / 音频 {qa} / 讨论 {qd} / PPT {qdoc} / 作答 {qq}{extra}"
                  f"{srv}{stale} ────", acc)
 
     def run_course(self, course_ref: int) -> dict:
