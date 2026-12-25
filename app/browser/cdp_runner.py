@@ -287,7 +287,7 @@ PROBE_JS = r"""
   const pool = (TARGET && targeted.length) ? targeted : entries;
   let found = null, scope = '';
   for (let i = 0; i < pool.length && !found; i++) {
-    let vs = []; try { vs = pool[i].doc.querySelectorAll('video'); } catch (e) { continue; }
+    let vs = []; try { vs = pool[i].doc.querySelectorAll('video, audio'); } catch (e) { continue; }
     for (const v of vs) {
       const src = v.currentSrc || v.src || '';
       if (src.indexOf('http') !== 0) continue;
@@ -379,7 +379,7 @@ CLICK_JS = r"""
   for (const d of docs) {
     let v = null;
     try {
-      for (const x of d.querySelectorAll('video')) {
+      for (const x of d.querySelectorAll('video, audio')) {
         const src = x.currentSrc || x.src || '';
         if (src.indexOf('http') !== 0) continue;
         if (!v || (x.duration || 0) > (v.duration || 0)) v = x;
@@ -395,7 +395,7 @@ CLICK_JS = r"""
   }
   // 兜底：点视频区域中心（仅在视频处于暂停时才值得点）
   for (const d of docs) {
-    let vs = []; try { vs = d.querySelectorAll('video'); } catch (e) {}
+    let vs = []; try { vs = d.querySelectorAll('video, audio'); } catch (e) {}
     for (const v of vs) {
       const src = v.currentSrc || v.src || '';
       if (src.indexOf('http') !== 0) continue;
@@ -432,7 +432,7 @@ PLAY_JS = r"""
   const docs = playPool.map(e => e.doc);
   let best = null;
   for (const d of docs) {
-    let vs = []; try { vs = d.querySelectorAll('video'); } catch (e) {}
+    let vs = []; try { vs = d.querySelectorAll('video, audio'); } catch (e) {}
     for (const v of vs) {
       const src = v.currentSrc || v.src || '';
       if (src.indexOf('http') !== 0) continue;
@@ -472,7 +472,7 @@ RESUME_JS = r"""
   for (const d of docs) {
     let v = null;
     try {
-      for (const x of d.querySelectorAll('video')) {
+      for (const x of d.querySelectorAll('video, audio')) {
         const src = x.currentSrc || x.src || '';
         if (src.indexOf('http') !== 0) continue;
         // 与 PROBE_JS/CLICK_JS 保持同一目标（时长最大的视频），
@@ -1983,7 +1983,7 @@ class CdpPlaybackRunner:
 
   // ② 直接设 playbackRate + 必要时拉起播放；并延迟重申几次压过播放器的瞬时重置
   for (const d of docs) {
-    let vs = []; try { vs = d.querySelectorAll('video'); } catch (e) {}
+    let vs = []; try { vs = d.querySelectorAll('video, audio'); } catch (e) {}
     for (const v of vs) {
       try {
         if (Math.abs((v.playbackRate || 1) - SPEED) > 0.01) v.playbackRate = SPEED;
