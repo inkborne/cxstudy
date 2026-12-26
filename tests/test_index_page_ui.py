@@ -58,12 +58,12 @@ def test_lookup_page_light_theme_and_student_panel_features():
     """第三轮审查：浅色跟随系统 / 新鲜度 / 手动回源刷新 / 二维码分享 / 记住设备 / 变化对比 / 下一章高亮。"""
     for marker in ("@media (prefers-color-scheme: light)", "--bg:#F2F3F5",
                    "prefers-reduced-transparency: reduce",
-                   'id="btn-refresh"', 'id="btnShare"', 'id="shareQr"', 'id="btn-summary"',
+                   'id="btnShare"', 'id="shareQr"', 'id="btn-summary"',
                    "freshLabel(", "fresh-tag", "数据更新于 ",
                    "localStorage.getItem(LS_LAST)", "cx_last_account",
                    "readSnapshot(", "saveSnapshot(", "delta up", "chap-next", "下一章：",
                    "桌面端刷课中", "unsynced: '未同步'", "未同步",
-                   "async function doRefresh(silent, auto)", "/api/refresh?account_id=", "rate_limited",
+                   "async function doRefresh()", "/api/refresh?account_id=", "rate_limited",
                    'id="runBanner"', "正在刷课：", "5 * 60 * 1000", "renderRunningBanner",
                    "location.origin + location.pathname", "reloadAccount(",
                    "/api/qr.png"):
@@ -71,6 +71,7 @@ def test_lookup_page_light_theme_and_student_panel_features():
     # 轮询不再以「有网页端重刷在跑」为前提
     assert "if (!Object.keys(_running).length || !_account) return;" not in HTML
     assert "if (!_account || _pollBusy || document.hidden) return;" in HTML
+    assert 'id="btn-refresh"' not in HTML and "刷新进度" not in HTML.split("<script>")[0]
 
 
 def test_admin_page_console_and_light_theme_markers():

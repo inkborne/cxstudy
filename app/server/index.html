@@ -316,7 +316,7 @@
     </div>
     <section class="hero">
       <h2>查课程进度</h2>
-      <p>输入学号或账号，查看每门课的任务点完成情况。数据来自学习通服务端，可手动回源刷新；同一设备会记住上次查询的学号。</p>
+      <p>输入学号或账号，查看每门课的任务点完成情况。页面自动实时刷新，默认每 5 分钟自动向学习通回源刷新；同一设备会记住上次查询的学号。</p>
     </section>
 
     <section class="card search-card">
@@ -328,7 +328,6 @@
           <input id="account" placeholder="输入学号 / 账号…" autocomplete="off" aria-label="学号或账号" spellcheck="false">
         </div>
         <button class="primary" id="btn-query">查询</button>
-        <button class="ghost" id="btn-refresh" type="button" disabled title="向学习通回源刷新进度（每账号 60 秒一次）">刷新进度</button>
         <button class="ghost" id="btn-copy">复制地址</button>
       </div>
     </section>
@@ -361,8 +360,6 @@ let _expanded = new Set();   // 展开的课程 id（轮询重绘后保持展开
 let _chars = {};             // course_ref -> 章节数据缓存
 let _queried = false;
 let _prevSnapshot = null;    // 上次查询时各课程的 done 数（localStorage），用于显示本次变化
-let _refreshUntil = 0;       // 手动刷新冷却截止时间（毫秒）
-let _refreshTimer = null;
 let _pollBusy = false;
 const LS_LAST = 'cx_last_account';
 const snapKey = (k) => 'cx_snap_' + k;
@@ -422,7 +419,6 @@ async function doQuery() {
   if (!key) { tip('请输入学号或账号', true); $('account').focus(); return; }
   $('btn-query').disabled = true;
   $('btn-query').innerHTML = '<span class="spin"></span>查询中…';
-  $('btn-refresh').disabled = true;
   $('result').classList.add('loading');
   try {
     const r = await jget('/api/lookup?account=' + encodeURIComponent(key));
@@ -443,8 +439,6 @@ async function doQuery() {
     renderResult();
     renderRunningBanner();
     saveSnapshot(key);
-    if (Date.now() < _refreshUntil) setRefreshCooldown(_refreshUntil);
-    else { $('btn-refresh').disabled = false; $('btn-refresh').textContent = '刷新进度'; }
     tip('查询成功', false, true);
   } catch (e) {
     tip('查询失败：' + e.message, true);
@@ -454,7 +448,6 @@ async function doQuery() {
     $('btn-query').disabled = false;
     $('btn-query').textContent = '查询';
     $('result').classList.remove('loading');
-    if (!_account) { $('btn-refresh').disabled = true; $('btn-refresh').textContent = '刷新进度'; }
   }
 }
 
@@ -488,7 +481,7 @@ function renderResult() {
     '<span class="avatar" aria-hidden="true">' + esc((_account.name || '?').slice(0, 1)) + '</span>' +
     '<div class="acc-main"><div class="acc-name">' + esc(_account.name || '') + '</div>' +
     '<div class="acc-meta">' + (_account.uname ? '学号 ' + esc(_account.uname) + ' ' : '') +
-      '<span class="fresh-tag' + (fresh.stale ? ' stale' : '') + '" id="freshTag" title="课程数据最后写入时间；超过 30 分钟标黄，可点「刷新进度」回源">' + esc(fresh.text) + '</span></div></div>';
+      '<span class="fresh-tag' + (fresh.stale ? ' stale' : '') + '" id="freshTag" title="课程数据最后写入时间；超过 30 分钟标黄，页面每 5 分钟自动向学习通回源刷新">' + esc(fresh.text) + '</span></div></div>';
   if (courses.length) {
     const finished = courses.filter(c => c.status === 'finished').length;
     const running = courses.filter(c => c.status === 'brushing' || c.status === 'running' || elapsedOf(c.id) != null).length;
@@ -668,49 +661,23 @@ function copySummary() {
   copyText(parts.join(' / '), '摘要已复制：', '复制失败，请手动复制：');
 }
 
-/* ------------------------------------------------------------ 回源刷新（按账号 60 秒冷却，服务端强制） */
-function setRefreshCooldown(untilMs) {
-  _refreshUntil = untilMs;
-  const btn = $('btn-refresh');
-  if (_refreshTimer) { clearInterval(_refreshTimer); _refreshTimer = null; }
-  const tick = () => {
-    const left = Math.ceil((_refreshUntil - Date.now()) / 1000);
-    if (left <= 0) {
-      if (_refreshTimer) { clearInterval(_refreshTimer); _refreshTimer = null; }
-      if (_account) btn.disabled = false;
-      btn.textContent = '刷新进度';
-      return;
-    }
-    btn.disabled = true;
-    btn.textContent = left + ' 秒后可刷新';
-  };
-  tick();
-  if (_refreshUntil > Date.now()) _refreshTimer = setInterval(tick, 500);
-}
-async function doRefresh(silent, auto) {
-  if (!_account || !_scope || _refreshBusy) return;
-  if (silent === true && document.hidden) return;
+/* ------------------------------------------------------------ 自动回源刷新（页面无按钮，默认每 5 分钟静默回源；服务端仍有 60 秒冷却） */
+async function doRefresh() {
+  if (!_account || !_scope || _refreshBusy || document.hidden) return;
   _refreshBusy = true;
-  const btn = $('btn-refresh');
-  if (!silent) { btn.disabled = true; btn.textContent = '正在回源刷新…'; }
   try {
     const r = await jpost('/api/refresh?account_id=' + encodeURIComponent(_account.account_id) + '&scope=' + encodeURIComponent(_scope));
     if (!r || r.ok === false) throw Object.assign(new Error((r && (r.message || r.error)) || '刷新失败'), { data: r || {} });
     _lastAutoRefreshAt = Date.now();
-    if (!silent) tip('已回源刷新：更新 ' + (r.updated || 0) + ' 门课程' + (r.errors ? ('，' + r.errors + ' 门失败') : ''), !!r.errors, !r.errors);
     await reloadAccount(true);
-    setRefreshCooldown(Date.now() + 60000);
   } catch (e) {
     if (e.code === 'rate_limited' || e.status === 429) {
       const remain = Number((e.data && e.data.remain) || 60);
-      if (!silent) tip('刷新太频繁，请 ' + remain + ' 秒后再试', true);
-      setRefreshCooldown(Date.now() + remain * 1000);
-    } else if (!silent) {
-      tip('刷新失败：' + (e.message || '未知错误'), true);
+      // 服务端冷却中：按剩余时间顺延下一次自动回源，不在页面提示/打断用户
+      _lastAutoRefreshAt = Date.now() - (5 * 60 * 1000) + remain * 1000;
     }
   } finally {
     _refreshBusy = false;
-    if (!silent) { btn.disabled = false; btn.textContent = '刷新进度'; }
   }
 }
 async function reloadAccount(silent) {
@@ -752,7 +719,6 @@ function toggleShare(force) {
 $('btn-query').addEventListener('click', doQuery);
 $('account').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) doQuery(); });
 $('btn-copy').addEventListener('click', copyAddr);
-$('btn-refresh').addEventListener('click', () => doRefresh(false));
 $('btnShare').addEventListener('click', () => toggleShare());
 $('btnShareClose').addEventListener('click', () => toggleShare(false));
 $('result').addEventListener('click', (e) => {
@@ -781,7 +747,7 @@ setInterval(async () => {
 setInterval(() => {
   if (!_account || !_scope || _refreshBusy || document.hidden) return;
   if (Date.now() - _lastAutoRefreshAt >= 5 * 60 * 1000) {
-    doRefresh(true, true);
+    doRefresh();
   }
 }, 30000);
 
