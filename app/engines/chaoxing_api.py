@@ -823,6 +823,11 @@ class ChaoxingAPI:
         # 早先我用节点数覆盖 total，结果把「0 个任务点」的课报成 3/14、11/11，
         # 让用户以为还有东西没刷。所以这里**不再覆盖**任务点数字，只额外返回
         # 节点统计给界面参考。
+        # 2026-11 起页面不再输出汇总「已完成任务点 X/Y」，只保留章节节点
+        # 完成图标。此时用节点统计兜底（调用方仍可据此判断课程是否推进），
+        # 但必须用 task_counts_known=False 告诉调用方：done/total 是节点数，
+        # 不是任务点数，不能当作任务点总数写入课程进度。
+        task_counts_known = bool(match)
         if total < 0 and node_count:
             done, total = completed_nodes, node_count
         return {
@@ -832,6 +837,8 @@ class ChaoxingAPI:
             "pending_by_kid": pending_by_kid,
             "node_done": completed_nodes,
             "node_total": node_count,
+            "task_counts_known": task_counts_known,
+            "counts_source": "summary" if task_counts_known else ("nodes" if node_count else "unknown"),
             "len": len(html),
         }
 

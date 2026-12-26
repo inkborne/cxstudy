@@ -1151,7 +1151,7 @@ def _refresh(account_id: int) -> dict:
             for c in courses:
                 try:
                     sp = session.api.get_server_progress(c["course_id"], c["clazz_id"])
-                    if sp.get("ok"):
+                    if sp.get("ok") and sp.get("task_counts_known") is not False:
                         CourseRepo.set_counts(
                             c["id"], int(sp["total"]), int(sp["done"]))
                         updated += 1

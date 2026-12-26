@@ -1,4 +1,4 @@
-﻿"""CxStudy MCP Server（方案 A）：本机 Streamable HTTP 读写工具服务（写操作含调度器控制/IP 名单）。
+"""CxStudy MCP Server（方案 A）：本机 Streamable HTTP 读写工具服务（写操作含调度器控制/IP 名单）。
 - 默认关闭，由配置 mcp.enabled=1 开启；只监听 127.0.0.1，默认端口 8765，路径 /mcp。
 - 支持 MCP 2025-03-26 JSON-RPC：initialize / notifications/initialized / ping /
   tools/list / tools/call / resources/list / resources/read。
@@ -647,6 +647,9 @@ _WRITE_TOOLS = {
     "start_brushing", "sync_courses_detail",
 }
 
+#: MCP 请求体上限（字节）；与 HTTP 服务的 _body_json 上限保持同一量级。
+MAX_BODY_BYTES = 1_000_000
+
 
 def _write_allowed() -> bool:
     try:
@@ -733,7 +736,12 @@ class _McpHandler(BaseHTTPRequestHandler):
         if not self._authorized():
             return self._send(401, {"jsonrpc": "2.0", "id": None, "error": {"code": -32001, "message": "unauthorized"}}, {"WWW-Authenticate": "Bearer"})
         try:
-            n = int(self.headers.get("Content-Length") or 0)
+            raw_len = self.headers.get("Content-Length")
+            n = int(raw_len) if raw_len not in (None, "") else 0
+            if n < 0:
+                return self._send(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "invalid Content-Length"}})
+            if n > MAX_BODY_BYTES:
+                return self._send(413, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "request body too large"}})
             raw = self.rfile.read(n) if n > 0 else b"{}"
             req = json.loads(raw.decode("utf-8"))
         except Exception:  # noqa: BLE001
@@ -775,7 +783,9 @@ class _McpHandler(BaseHTTPRequestHandler):
                 return self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": f"unknown tool: {name}"}], "isError": True}})
             if name in _WRITE_TOOLS and not _write_allowed():
                 return self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": json.dumps({"ok": False, "error": "write_disabled", "message": "MCP 写入未开启：请在 CxStudy 配置中心「MCP 服务」勾选「允许写入」"}, ensure_ascii=False)}], "isError": True}})
-            if name in _DELETE_TOOLS and not _delete_allowed():
+            if name in _DELETE_TOOLS and not (_write_allowed() and _delete_allowed()):
+                if not _write_allowed():
+                    return self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": json.dumps({"ok": False, "error": "write_disabled", "message": "MCP 写入未开启：请在 CxStudy 配置中心「MCP 服务」勾选「允许写入」"}, ensure_ascii=False)}], "isError": True}})
                 return self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": json.dumps({"ok": False, "error": "delete_disabled", "message": "MCP 删除未开启：请在 CxStudy 配置中心「MCP 服务」勾选「允许删除」"}, ensure_ascii=False)}], "isError": True}})
             try:
                 out = fn(arguments)

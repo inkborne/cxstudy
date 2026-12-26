@@ -907,8 +907,8 @@ class WebSettingsPage(QWidget):
         if info.get("banned"):
             QMessageBox.information(self, "提示", f"IP {ip} 当前已在黑名单中；如需解除请点「移出黑名单」。")
             return
-        if not self._ask("永久封禁 IP", f"确定永久封禁 IP {ip}？\n封禁后该 IP 访问查课端口会被直接跳转到封禁提示页面"
-                                       "「您的IP已被永久封禁，如有问题请联系管理员」，直到你点击「解禁」为止；后台端口不受影响。"):
+        if not self._ask("加入黑名单", f"确定将 IP {ip} 加入黑名单？\n加入后该 IP 访问查课端口会被直接跳转到黑名单提示页面"
+                                       "「您的IP已被列入黑名单，如有问题请联系管理员」，直到你点击「移出黑名单」为止；后台端口不受影响。"):
             return
         if self._do_ban(ip):
             self.ban_ip_input.clear()

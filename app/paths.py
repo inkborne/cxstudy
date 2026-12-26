@@ -95,7 +95,8 @@ def cleanup_orphan_profiles(active_uids: set[str]) -> int:
         candidates = list(PROFILE_DIR.iterdir())
     except OSError:
         return 0
-    active = {str(uid) for uid in active_uids if uid}
+    active = {profile_dirname(str(uid)) for uid in active_uids if uid}
+    active |= {str(uid) for uid in active_uids if uid}
     for path in candidates:
         if not path.is_dir() or path.name in active:
             continue
@@ -144,9 +145,23 @@ def cleanup_stale_runtime_extracts(min_age_seconds: int = 7 * 24 * 3600) -> int:
     return removed
 
 
+def profile_dirname(account_uid: str) -> str:
+    """uid → 目录名（单射）。``a/b`` 与 ``ab``、空串与 ``..`` 不得落到同一目录。"""
+    import hashlib
+
+    raw = str(account_uid or "")
+    safe = "".join(ch for ch in raw if ch.isalnum() or ch in "-_") or "default"
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+    return f"{safe}_{digest}"
+
+
 def profile_dir(account_uid: str) -> Path:
-    """单账号浏览器 Profile 目录——会话物理隔离的落盘依据。"""
-    safe = "".join(ch for ch in (account_uid or "") if ch.isalnum() or ch in "-_") or "default"
-    d = PROFILE_DIR / safe
+    """单账号浏览器 Profile 目录——会话物理隔离的落盘依据。
+
+    目录名必须对原始 uid 单射：``a/b`` 与 ``ab``、空串与 ``..`` 不能落到同一
+    个目录，否则两个账号会共用 Cookie/LocalStorage，删账号时还会误删对方的
+    Profile。这里在可读前缀后追加 uid 的稳定短哈希。
+    """
+    d = PROFILE_DIR / profile_dirname(account_uid)
     d.mkdir(parents=True, exist_ok=True)
     return d

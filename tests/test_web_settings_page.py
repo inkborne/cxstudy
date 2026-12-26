@@ -169,14 +169,14 @@ def test_web_settings_dashboard_access_statistics(tmp_path):
         page._refresh_visits()
         assert page.stat_ban_value.text() == "1"
         assert page.stat_ban_value.objectName() == "statTileValueWarn"
-        assert "含永久封禁与自动封禁" in page.stat_ban_hint.text()
+        assert "含黑名单与自动封禁" in page.stat_ban_hint.text()
         ip_map = {page.ip_table.item(r, 0).text(): [page.ip_table.item(r, c).text() for c in range(6)] for r in range(page.ip_table.rowCount())}
         assert ip_map["10.0.0.9"][5].startswith("封禁中 · 剩余 ")
         assert ip_map["10.0.0.5"][5] == "正常"
         # 自动封禁行的操作按钮显示「解禁」
         idx9 = [page.ip_table.item(r, 0).text() for r in range(page.ip_table.rowCount())].index("10.0.0.9")
         assert page.ip_table.item(idx9, 6).text() == "解禁"
-        assert page.stat_ban_hint.text() == "含永久封禁与自动封禁 · 可在下方解禁"
+        assert page.stat_ban_hint.text() == "含黑名单与自动封禁 · 可在下方解禁"
         # 行内「解禁」：清掉自动封禁，立即恢复
         with mock.patch.object(page, "_ask", return_value=True):
             idx_click = [page.ip_table.item(r, 0).text() for r in range(page.ip_table.rowCount())].index("10.0.0.9")
@@ -184,9 +184,9 @@ def test_web_settings_dashboard_access_statistics(tmp_path):
         assert http_server._ip_ban_info("10.0.0.9")["banned"] is False
         assert page.stat_ban_value.text() == "0" and page.stat_ban_value.objectName() == "statTileValue"
         idx9 = [page.ip_table.item(r, 0).text() for r in range(page.ip_table.rowCount())].index("10.0.0.9")
-        assert page.ip_table.item(idx9, 5).text() == "正常" and page.ip_table.item(idx9, 6).text() == "永久封禁"
-        assert "已解禁 IP 10.0.0.9" in page.action_hint.text()
-        assert page.visit_table.item(0, 2).text() == "手动解禁 IP"
+        assert page.ip_table.item(idx9, 5).text() == "正常" and page.ip_table.item(idx9, 6).text() == "加入黑名单"
+        assert "移出黑名单" in page.action_hint.text()
+        assert page.visit_table.item(0, 2).text() == "移出黑名单"
 
         # ---- 行内「封禁」：正常 IP → 手动封禁（直到解禁，持久化 portal_ban）----
         with mock.patch.object(page, "_ask", return_value=True) as ask:
@@ -197,40 +197,38 @@ def test_web_settings_dashboard_access_statistics(tmp_path):
             assert ask.called
         info = http_server._ip_ban_info("10.0.0.9")
         assert info["banned"] and info["manual"] and info["indefinite"]
-        assert "已永久封禁 IP 10.0.0.9" in page.action_hint.text() and "跳转" in page.action_hint.text()
+        assert "10.0.0.9 加入黑名单" in page.action_hint.text() and "跳转" in page.action_hint.text()
         idx9 = [page.ip_table.item(r, 0).text() for r in range(page.ip_table.rowCount())].index("10.0.0.9")
-        assert page.ip_table.item(idx9, 5).text() == "永久封禁"
-        assert page.ip_table.item(idx9, 6).text() == "解禁"
+        assert page.ip_table.item(idx9, 5).text() == "黑名单（禁止访问）"
+        assert page.ip_table.item(idx9, 6).text() == "移出黑名单"
         assert page.stat_ban_value.text() == "1" and page.stat_ban_value.objectName() == "statTileValueWarn"
-        row0 = [page.visit_table.item(0, c).text() for c in range(6)]
-        assert row0[1] == "10.0.0.9" and row0[2] == "永久封禁 IP" and row0[3] == "永久（直到手动解禁）"
-        assert db.query_one("SELECT ip FROM portal_ban WHERE ip='10.0.0.9'") is not None
-        # 已正常 IP 的操作列仍为「永久封禁」
+        assert db.query_one("SELECT ip FROM ip_blacklist WHERE ip='10.0.0.9'") is not None
+        # 已正常 IP 的操作列为「加入黑名单」
         idx5 = [page.ip_table.item(r, 0).text() for r in range(page.ip_table.rowCount())].index("10.0.0.5")
-        assert page.ip_table.item(idx5, 6).text() == "永久封禁"
+        assert page.ip_table.item(idx5, 6).text() == "加入黑名单"
         # 再点行内按钮 → 确认解禁
         with mock.patch.object(page, "_ask", return_value=True):
             idx_click = [page.ip_table.item(r, 0).text() for r in range(page.ip_table.rowCount())].index("10.0.0.9")
             page._on_ip_cell_clicked(idx_click, 6)
         assert not http_server._ip_ban_info("10.0.0.9")["banned"]
-        assert "已解禁 IP 10.0.0.9" in page.action_hint.text()
+        assert "移出黑名单" in page.action_hint.text()
         idx9 = [page.ip_table.item(r, 0).text() for r in range(page.ip_table.rowCount())].index("10.0.0.9")
-        assert page.ip_table.item(idx9, 5).text() == "正常" and page.ip_table.item(idx9, 6).text() == "永久封禁"
-        assert page.visit_table.item(0, 2).text() == "手动解禁 IP"
+        assert page.ip_table.item(idx9, 5).text() == "正常" and page.ip_table.item(idx9, 6).text() == "加入黑名单"
+        assert page.visit_table.item(0, 2).text() == "移出黑名单"
 
         # ---- 输入框封禁不在访问记录里的 IP（任意合法 IP 都可封）----
         with mock.patch.object(page, "_ask", return_value=True):
             page.ban_ip_input.setText("10.0.0.200")
             page._ban_from_input()
         assert http_server._ip_ban_info("10.0.0.200")["banned"] is True and page.ban_ip_input.text() == ""
-        prow = db.query_one("SELECT ip, banned_until, actor FROM portal_ban WHERE ip='10.0.0.200'")
-        assert prow is not None and float(prow["banned_until"]) == 0.0 and prow["actor"] == "桌面端"
+        brow = db.query_one("SELECT ip, actor FROM ip_blacklist WHERE ip='10.0.0.200'")
+        assert brow is not None and brow["actor"] == "桌面端"
         assert page.stat_ban_value.text() == "1"
         with mock.patch.object(page, "_ask", return_value=True):
             page.ban_ip_input.setText("10.0.0.200")
             page._unban_from_input()
         assert not http_server._ip_ban_info("10.0.0.200")["banned"] and page.ban_ip_input.text() == ""
-        assert db.query_one("SELECT ip FROM portal_ban WHERE ip='10.0.0.200'") is None
+        assert db.query_one("SELECT ip FROM ip_blacklist WHERE ip='10.0.0.200'") is None
         assert page.stat_ban_value.text() == "0"
 
         # ---- 取消确认不生效 ----

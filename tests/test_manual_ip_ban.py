@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """管理员手动封禁 / 解禁 IP：持久化（重启仍生效）、解除自动封禁、后台管理员 API 与审计。"""
 
 from __future__ import annotations

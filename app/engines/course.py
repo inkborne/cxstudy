@@ -23,6 +23,10 @@ from .chaoxing_api import ChaoxingAPI
 MODULE = "course"
 
 
+class _CountsUnknown(Exception):
+    """服务端只给出章节节点统计、没有任务点汇总数字。"""
+
+
 class CourseSync:
     def __init__(self, session: AccountSession):
         self.session = session
@@ -112,6 +116,7 @@ class CourseSync:
 
         total_tasks = 0
         empty_chapters: list[str] = []
+        fetch_failed = 0
         session_expired = False
         if to_fetch:
             workers = int(ConfigRepo.get("sync.concurrency", "4") or 4)
@@ -138,6 +143,8 @@ class CourseSync:
                         # 刷新任务点 0」在日志里毫无原因，只能靠猜。
                         reason = str(fetched.get("error") or "未知原因")
                         empty_chapters.append(f"{ch['name'][:18]}（{reason}）")
+                        if not fetched.get("ok"):
+                            fetch_failed += 1
                         if "会话已过期" in reason:
                             session_expired = True
                     try:
@@ -176,6 +183,25 @@ class CourseSync:
             return {"ok": False, "error": "会话已过期，请重新登录",
                     "chapters": len(target), "tasks": total_tasks}
 
+        # 所有章节的卡片都没抓到时不能继续往下走：后面的「写统计/清理已删除
+        # 章节/判空课程」会拿 0 覆盖原有进度。只有服务端明确给出 0 个任务点
+        # 才算真没内容；其余一律按抓取失败处理并保留原进度。
+        server = {}
+        try:
+            server = self.api.get_server_progress(course["course_id"], course["clazz_id"]) or {}
+        except Exception as exc:
+            emit_log("WARN", MODULE, f"读取服务端进度失败：{exc}", self.session.account_id)
+        server_authoritative_empty = bool(
+            isinstance(server, dict) and server.get("ok")
+            and int(server.get("total") or 0) == 0)
+        if total_tasks == 0 and fetch_failed and not server_authoritative_empty:
+            emit_log("WARN", MODULE,
+                     f"课程「{course['name']}」章节任务点全部抓取失败（{fetch_failed} 章），原进度已保留",
+                     self.session.account_id)
+            return {"ok": False, "error": "章节任务点抓取失败（原进度已保留）",
+                    "chapters": len(target), "tasks": 0,
+                    "empty_chapters": len(empty_chapters), "skipped": 0}
+
         counts = self._update_counts(course_ref, write=False)
 
         # 服务端已删除的章节：级联清掉本地残留（含其任务），否则残留 pending
@@ -192,12 +218,20 @@ class CourseSync:
             except Exception as exc:
                 emit_log("WARN", MODULE, f"清理残留章节失败：{exc}", self.session.account_id)
 
-        # 以服务端数字覆盖本地统计：本地把任务标 done 不代表学习通认账
+        # 以服务端数字覆盖本地统计：本地把任务标 done 不代表学习通认账。
+        # 新章节页只有章节节点图标、没有任务点汇总数字时，API 返回的
+        # done/total 是节点数而非任务点数，不能写进课程的 total_points；
+        # 此时退回本地任务条数口径，保持页面进度可用。
         server_total: int | None = None
-        server: dict = {}
-        try:
-            server = self.api.get_server_progress(course["course_id"], course["clazz_id"])
-            if server.get("ok"):
+        if isinstance(server, dict) and server.get("ok"):
+            try:
+                if server.get("task_counts_known") is False:
+                    emit_log("INFO", MODULE,
+                             f"课程「{course['name']}」服务端仅返回章节节点统计 "
+                             f"{server.get('node_done', 0)}/{server.get('node_total', 0)}，"
+                             "不作为任务点总数写入课程进度",
+                             self.session.account_id)
+                    raise _CountsUnknown()
                 local_done = counts["done"]
                 server_total = int(server.get("total") or 0)
                 # 状态必须跟着服务端数字走：本地曾经把 66 条任务都标 done 写过
@@ -223,10 +257,14 @@ class CourseSync:
                              f"本地 {local_done} 条完成 vs 服务端 {server['done']} 个任务点："
                              f"章节需视频+PPT+测验全部完成才计 1 点，差额属正常，不回滚",
                              self.session.account_id)
-            else:
-                self._update_counts(course_ref, write=True)
-        except Exception as exc:
-            emit_log("WARN", MODULE, f"读取服务端进度失败：{exc}", self.session.account_id)
+            except _CountsUnknown:
+                server_total = None
+                server = {}
+            except Exception as exc:
+                emit_log("WARN", MODULE, f"读取服务端进度失败：{exc}", self.session.account_id)
+                server_total = None
+                server = {}
+        if not isinstance(server, dict) or not server.get("ok"):
             # 服务端不可达时才用本地任务条数兜底写入，口径注明是本地统计。
             self._update_counts(course_ref, write=True)
         bus.emit(EV_SYNC, {
@@ -238,7 +276,7 @@ class CourseSync:
         # 这种情况和「同步失败」必须分开报：否则用户看到满屏
         # 「N 章没抓到任务点」会以为同步坏了，其实是这门课没有任务点。
         no_points = (server_total == 0 and total_tasks == 0) if server_total is not None \
-            else (total_tasks == 0 and bool(empty_chapters))
+            else (total_tasks == 0 and bool(empty_chapters) and not fetch_failed)
         if no_points:
             try:
                 CourseRepo.set_counts(course_ref, 0, 0, "empty")
@@ -377,17 +415,17 @@ class CourseSync:
 
 
 def _is_explicit_empty_course(diag: dict) -> bool:
-    """区分「明确的空课程提示」与「网络/状态码/解析失败」。"""
+    """区分「明确的空课程提示」与「网络/状态码/解析失败」。
+
+    只有页面出现明确的「暂无章节/未发布章节」等空课程文案时才算真空课；
+    HTTP 200 的空壳页（风控/系统繁忙/页面改版）不能当空课程，否则会把
+    已有进度清成 0/0/empty。
+    """
     if not isinstance(diag, dict):
         return False
-    if diag.get("explicit_empty"):
-        return True
-    statuses = []
-    for key in ("mooc2_status", "mooc1_status"):
-        val = diag.get(key)
-        if val is not None:
-            statuses.append(str(val))
-    return bool(statuses) and all(s == "200" for s in statuses) and not diag.get("expired")
+    if diag.get("expired"):
+        return False
+    return bool(diag.get("explicit_empty"))
 
 
 def classify_task_type(name: str, type_field: str) -> str:

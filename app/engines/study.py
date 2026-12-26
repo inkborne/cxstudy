@@ -346,6 +346,19 @@ class StudyEngine:
         todo_kids = {str(t.get("knowledge_id") or "") for t in pending}
         todo_kids -= complete_kids
         todo_kids.discard("")
+        # 服务端汇总未满时，本地标 done 的任务也必须回查：新章节页可能不再
+        # 输出 pending_by_kid（只有 done/total 汇总），只回查本地待办会让
+        # 假完成的视频/文档永久跳过。测验/作业不回查，避免已交卷被重交。
+        server_done = int(prog.get("done") or 0)
+        server_total = int(prog.get("total") or 0)
+        if server_total > 0 and server_done < server_total:
+            todo_kids |= {
+                str(t.get("knowledge_id") or "") for t in tasks
+                if t.get("status") == TaskState.DONE.value
+                and t.get("task_type") not in (TaskType.QUIZ.value, TaskType.HOMEWORK.value)
+            }
+        todo_kids -= complete_kids
+        todo_kids.discard("")
         incomplete_kids = {
             str(kid) for kid, left in (prog.get("pending_by_kid") or {}).items()
             if isinstance(left, int) and left > 0
@@ -1811,6 +1824,9 @@ class StudyEngine:
             return
         if not prog.get("ok"):
             return
+        if prog.get("task_counts_known") is False:
+            # 章节节点统计不是任务点总数，不能写进课程 total_points。
+            return
         total = int(prog.get("total") or 0)
         done = int(prog.get("done") or 0)
         status = "finished" if total and done >= total else None
@@ -1834,14 +1850,30 @@ class StudyEngine:
 
 
 def _media_passed(res) -> bool:
-    """学习通媒体上报成功判定：``isPassed`` 或 200 + 简短文本。"""
-    data = res.json
+    """学习通媒体上报成功判定：HTTP 2xx 且明确isPassed 为真。
+
+    不接受错误页里出现的 ``isPassed`` 字样（例如 ``isPassed:false``），也
+    不接受 HTTP 4xx/5xx 的 JSON 成功标记：调用方随后会据此推进续播点并标完成。
+    """
+    try:
+        status = int(getattr(res, "status", 0) or 0)
+    except (TypeError, ValueError):
+        return False
+    if status < 200 or status >= 400:
+        return False
+    if not getattr(res, "ok", True):
+        return False
+    data = getattr(res, "json", None)
     if isinstance(data, dict):
         for key in ("isPassed", "passed", "success", "result"):
             if key in data:
-                return str(data[key]).lower() in ("true", "1", "success")
-    text = (res.text or "").strip().lower()
-    return res.status == 200 and (text in ("true", "success", "1") or "ispassed" in text)
+                value = data[key]
+                if isinstance(value, bool):
+                    return value
+                return str(value).strip().lower() in ("true", "1", "success")
+        return False
+    text = (getattr(res, "text", "") or "").strip().lower()
+    return text in ("true", "1")
 
 
 def _submit_response_ok(res) -> bool:
