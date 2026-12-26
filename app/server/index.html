@@ -771,12 +771,8 @@ setInterval(() => {
   });
   renderRunningBanner();
 }, 1000);
-/* 实时刷新：每 5 秒静默重查本地进度 + 已展开章节 + 运行状态（无需点刷新按钮） */
-setInterval(async () => {
-  if (!_account || _pollBusy || document.hidden) return;
-  _pollBusy = true;
-  try { await reloadAccount(true); } catch (e) { /* 忽略 */ } finally { _pollBusy = false; }
-}, 5000);
+/* 页面不再每 5 秒自动刷新本地进度：本地进度只在【手动点「刷新进度」】或【每 5 分钟自动回源完成】后更新；
+   运行秒数/顶部蓝色状态框仍由上面的 1 秒定时器本地递增。 */
 /* 自动回源刷新：默认每 5 分钟未刷新时自动向学习通回源一次（静默，不打扰用户） */
 setInterval(() => {
   if (!_account || !_scope || _refreshBusy || document.hidden) return;

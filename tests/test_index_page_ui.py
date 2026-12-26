@@ -70,7 +70,8 @@ def test_lookup_page_light_theme_and_student_panel_features():
         assert marker in HTML, marker
     # 轮询不再以「有网页端重刷在跑」为前提
     assert "if (!Object.keys(_running).length || !_account) return;" not in HTML
-    assert "if (!_account || _pollBusy || document.hidden) return;" in HTML
+    assert "页面不再每 5 秒自动刷新本地进度" in HTML
+    assert "}, 5000);" not in HTML
 
 
 def test_admin_page_console_and_light_theme_markers():
