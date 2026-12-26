@@ -53,7 +53,7 @@ TOOLS = [
     {"name": "set_course_enabled", "description": "写操作：勾选/取消勾选单门课程（是否参与刷课）。", "annotations": {"readOnlyHint": False}, "inputSchema": {"type": "object", "properties": {"course_ref": {"type": "integer"}, "enabled": {"type": "boolean", "default": True}}, "required": ["course_ref"]}},
     {"name": "start_brushing", "description": "写操作：按筛选条件自动执行刷课：同步课程列表（可选同步详情）、勾选匹配的未完成课程并提交到桌面端调度器。", "annotations": {"readOnlyHint": False, "destructiveHint": True}, "inputSchema": {"type": "object", "properties": {"account_id": {"type": "integer"}, "keyword": {"type": "string"}, "status": {"type": "string"}, "unfinished_only": {"type": "boolean", "default": True}, "course_refs": {"type": "array", "items": {"type": "integer"}}, "sync_first": {"type": "boolean", "default": True}, "sync_detail": {"type": "boolean", "default": False}, "clear_others": {"type": "boolean", "default": False}, "priority": {"type": "integer", "default": 0}}, "required": ["account_id"]}},
     {"name": "get_logs", "description": "只读：查看日志（可按账号、级别过滤），等同于 get_recent_logs 的账号过滤版本。", "inputSchema": {"type": "object", "properties": {"account_id": {"type": "integer"}, "level": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}}}},
-    {"name": "sync_courses_detail", "description": "写操作：批量同步某账号多门课程的章节与任务点详情（内部并发，默认 concurrency=4，可传 course_refs 或只同步所有 total=0 的未同步课程）。", "annotations": {"readOnlyHint": False}, "inputSchema": {"type": "object", "properties": {"account_id": {"type": "integer"}, "course_refs": {"type": "array", "items": {"type": "integer"}}, "only_unsynced": {"type": "boolean", "default": False}, "concurrency": {"type": "integer", "minimum": 1, "maximum": 8, "default": 4}}, "required": ["account_id"]}},
+    {"name": "sync_courses_detail", "description": "写操作：批量同步某账号多门课程的章节与任务点详情（内部并发，默认 concurrency=4，可传 course_refs 或只同步所有 total=0 的未同步课程）。", "annotations": {"readOnlyHint": False}, "inputSchema": {"type": "object", "properties": {"account_id": {"type": "integer"}, "course_refs": {"type": "array", "items": {"type": "integer"}}, "only_unsynced": {"type": "boolean", "default": False}, "concurrency": {"type": "integer", "minimum": 1, "maximum": 6, "default": 4}, "timeout_seconds": {"type": "integer", "minimum": 30, "maximum": 1800, "default": 300}}, "required": ["account_id"]}},
     {"name": "delete_account", "description": "删除操作（需同时开启允许写入+允许删除）：删除本地账号及其课程数据。", "annotations": {"readOnlyHint": False, "destructiveHint": True}, "inputSchema": {"type": "object", "properties": {"account_id": {"type": "integer"}}, "required": ["account_id"]}},
     {"name": "delete_course", "description": "删除操作（需同时开启允许写入+允许删除）：删除一门本地课程及其章节/任务数据。", "annotations": {"readOnlyHint": False, "destructiveHint": True}, "inputSchema": {"type": "object", "properties": {"course_ref": {"type": "integer"}}, "required": ["course_ref"]}},
     {"name": "delete_logs", "description": "删除操作（需同时开启允许写入+允许删除）：删除 N 天前的运行日志（可指定 account_id）；days=0 表示删除全部。", "annotations": {"readOnlyHint": False, "destructiveHint": True}, "inputSchema": {"type": "object", "properties": {"days": {"type": "integer", "minimum": 0, "default": 30}, "account_id": {"type": "integer"}}}},
@@ -463,12 +463,7 @@ def _tool_start_brushing(args: dict) -> dict:
     need = [c for c in cand if force_detail or int(c.get("total") or 0) == 0]
     details = []
     if need:
-        from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
-        def _one(c):
-            r = _tool_sync_course({"account_id": aid, "course_ref": int(c["id"])})
-            return {"course_ref": int(c["id"]), "name": c.get("name") or "", "ok": bool(r.get("ok")), "error": r.get("error") or ""}
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            details = list(pool.map(_one, need))
+        details, _timed_out = _parallel_sync_details(aid, need, workers=4, timeout=300)
     # 详情同步后重新读取并筛选
     all_after = _course_rows(aid)
     unfinished_only = bool(args.get("unfinished_only", True))
@@ -532,6 +527,37 @@ def _delete_allowed() -> bool:
         return False
 
 
+def _parallel_sync_details(aid: int, rows: list[dict], workers: int = 4, timeout: int = 300) -> tuple[list[dict], int]:
+    """有界并发同步课程详情，带总超时与未完成取消（写库由 db._write_lock 串行化）。"""
+    from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError as FTimeout  # noqa: PLC0415
+    workers = max(1, min(6, int(workers or 4)))
+    results: list[dict] = []
+    timed_out = 0
+    pool = ThreadPoolExecutor(max_workers=workers)
+    try:
+        futs = {pool.submit(_tool_sync_course, {"account_id": aid, "course_ref": int(c["id"])}): c for c in rows}
+        done_count = 0
+        try:
+            for fut in as_completed(futs, timeout=timeout):
+                c = futs[fut]
+                done_count += 1
+                try:
+                    r = fut.result()
+                    results.append({"course_ref": int(c["id"]), "name": c.get("name") or "", "ok": bool(r.get("ok")), "error": r.get("error") or (r.get("result") or {}).get("error") or ""})
+                except Exception as exc:  # noqa: BLE001
+                    results.append({"course_ref": int(c["id"]), "name": c.get("name") or "", "ok": False, "error": str(exc)})
+        except FTimeout:
+            pass
+        for fut, c in futs.items():
+            if not fut.done():
+                timed_out += 1
+                fut.cancel()
+                results.append({"course_ref": int(c["id"]), "name": c.get("name") or "", "ok": False, "error": "timeout_or_cancelled"})
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return results, timed_out
+
+
 def _tool_sync_courses_detail(args: dict) -> dict:
     try:
         aid = int(args.get("account_id") or 0)
@@ -550,22 +576,13 @@ def _tool_sync_courses_detail(args: dict) -> dict:
     elif bool(args.get("only_unsynced", False)):
         rows = [c for c in rows if int(c.get("total") or 0) == 0]
     try:
-        workers = max(1, min(8, int(args.get("concurrency") or 4)))
+        workers = max(1, min(6, int(args.get("concurrency") or 4)))
+        timeout = max(30, min(1800, int(args.get("timeout_seconds") or 300)))
     except (TypeError, ValueError):
-        workers = 4
-    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
-
-    def one(c):
-        cid = int(c["id"])
-        try:
-            r = _tool_sync_course({"account_id": aid, "course_ref": cid})
-            return {"course_ref": cid, "name": c.get("name") or "", "ok": bool(r.get("ok")), "error": r.get("error") or (r.get("result") or {}).get("error") or ""}
-        except Exception as exc:  # noqa: BLE001
-            return {"course_ref": cid, "name": c.get("name") or "", "ok": False, "error": str(exc)}
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(one, rows))
+        workers, timeout = 4, 300
+    results, timed_out = _parallel_sync_details(aid, rows, workers=workers, timeout=timeout)
     return {"ok": True, "account_id": aid, "count": len(results),
-            "succeeded": sum(1 for x in results if x.get("ok")), "results": results}
+            "succeeded": sum(1 for x in results if x.get("ok")), "timed_out": timed_out, "results": results}
 
 
 def _tool_delete_account(args: dict) -> dict:

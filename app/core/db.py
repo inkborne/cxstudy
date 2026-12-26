@@ -201,6 +201,9 @@ CREATE TABLE IF NOT EXISTS ip_whitelist (
 
 
 _local = threading.local()
+# 全局写锁：WAL 允许读写并发，但 SQLite 同一时刻只能一个写事务；
+# 应用层串行化写，避免多线程（MCP 批量同步/并发 HTTP）触发 database is locked。
+_write_lock = threading.RLock()
 _db_path: Path = paths.DB_PATH
 
 
@@ -404,9 +407,14 @@ def transaction():
     c = conn()
     depth = getattr(_local, "tx_depth", 0)
     if depth == 0:
-        if c.in_transaction:      # 理论上不该有（execute 都 commit），保险
-            c.commit()
-        c.execute("BEGIN IMMEDIATE")
+        _write_lock.acquire()
+        try:
+            if c.in_transaction:      # 理论上不该有（execute 都 commit），保险
+                c.commit()
+            c.execute("BEGIN IMMEDIATE")
+        except BaseException:
+            _write_lock.release()
+            raise
     _local.tx_depth = depth + 1
     try:
         yield c
@@ -422,13 +430,16 @@ def transaction():
             c.commit()
     finally:
         _local.tx_depth = depth
+        if depth == 0:
+            _write_lock.release()
 
 
 def execute(sql: str, params: Iterable[Any] = ()) -> int:
-    c = conn()
-    cur = c.execute(sql, tuple(params))
-    if not _in_transaction():
-        c.commit()
+    with _write_lock:
+        c = conn()
+        cur = c.execute(sql, tuple(params))
+        if not _in_transaction():
+            c.commit()
     head = sql.lstrip().split(None, 1)[0].upper() if sql.strip() else ""
     if head in ("INSERT", "REPLACE"):
         return cur.lastrowid or cur.rowcount
@@ -438,10 +449,11 @@ def execute(sql: str, params: Iterable[Any] = ()) -> int:
 
 
 def executemany(sql: str, seq: Iterable[Iterable[Any]]) -> None:
-    c = conn()
-    c.executemany(sql, seq)
-    if not _in_transaction():
-        c.commit()
+    with _write_lock:
+        c = conn()
+        c.executemany(sql, seq)
+        if not _in_transaction():
+            c.commit()
 
 
 def now() -> str:
