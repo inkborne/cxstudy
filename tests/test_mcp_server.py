@@ -23,7 +23,7 @@ def test_mcp_server_initialize_tools_and_resources(tmp_path):
     aid = AccountRepo.upsert(uid="uidMCP", phone="13800009999", extra={"name": "测试同学", "uname": "2025999999"}, state="online")
     cref = CourseRepo.upsert(aid, "cid", "clz", "测试课程", status="running")
     port = _free_port()
-    ConfigRepo.set("mcp.enabled", "1"); ConfigRepo.set("mcp.port", str(port)); ConfigRepo.set("mcp.token", "tok123")
+    ConfigRepo.set("mcp.enabled", "1"); ConfigRepo.set("mcp.port", str(port)); ConfigRepo.set("mcp.token", "tok123"); ConfigRepo.set("mcp.allow_write", "0")
     try:
         st = mcp_server.apply_config()
         assert st["ok"] if "ok" in st else st["enabled"] is True
@@ -38,6 +38,18 @@ def test_mcp_server_initialize_tools_and_resources(tmp_path):
         assert tc["result"]["isError"] is False
         payload = json.loads(tc["result"]["content"][0]["text"])
         assert payload["ok"] and payload["account"]["name"] == "测试同学"
+        wd = _post(url, {"jsonrpc": "2.0", "id": 30, "method": "tools/call", "params": {"name": "ip_whitelist_add", "arguments": {"ip": "203.0.113.76", "note": "blocked"}}}, "tok123")
+        assert wd["result"]["isError"] is True and "write_disabled" in wd["result"]["content"][0]["text"]
+        ConfigRepo.set("mcp.allow_write", "1")
+        wl = _post(url, {"jsonrpc": "2.0", "id": 31, "method": "tools/call", "params": {"name": "ip_whitelist_add", "arguments": {"ip": "203.0.113.77", "note": "mcp-test"}}}, "tok123")
+        assert json.loads(wl["result"]["content"][0]["text"])["ok"] is True
+        assert __import__("app.server.http_server", fromlist=["_ip_in_table"])._ip_in_table("ip_whitelist", "203.0.113.77")
+        bl = _post(url, {"jsonrpc": "2.0", "id": 32, "method": "tools/call", "params": {"name": "ip_blacklist_add", "arguments": {"ip": "203.0.113.77"}}}, "tok123")
+        assert json.loads(bl["result"]["content"][0]["text"])["ok"] is True
+        assert __import__("app.server.http_server", fromlist=["_ip_in_table"])._ip_in_table("ip_blacklist", "203.0.113.77")
+        rm = _post(url, {"jsonrpc": "2.0", "id": 33, "method": "tools/call", "params": {"name": "ip_blacklist_remove", "arguments": {"ip": "203.0.113.77"}}}, "tok123")
+        assert json.loads(rm["result"]["content"][0]["text"])["ok"] is True
+        assert any(t["name"] == "start_course" and t["annotations"]["readOnlyHint"] is False for t in tl["result"]["tools"])
         rl = _post(url, {"jsonrpc": "2.0", "id": 4, "method": "resources/list"}, "tok123")
         assert any(x["uri"] == "cxstudy://courses" for x in rl["result"]["resources"])
         # 未带 token 401
@@ -48,4 +60,4 @@ def test_mcp_server_initialize_tools_and_resources(tmp_path):
             assert e.code == 401
     finally:
         mcp_server.stop()
-        ConfigRepo.set("mcp.enabled", "0")
+        ConfigRepo.set("mcp.enabled", "0"); ConfigRepo.set("mcp.allow_write", "0")

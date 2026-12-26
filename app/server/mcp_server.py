@@ -1,8 +1,8 @@
-﻿"""CxStudy MCP Server（方案 A）：本机 Streamable HTTP 只读工具服务。
+﻿"""CxStudy MCP Server（方案 A）：本机 Streamable HTTP 读写工具服务（写操作含调度器控制/IP 名单）。
 - 默认关闭，由配置 mcp.enabled=1 开启；只监听 127.0.0.1，默认端口 8765，路径 /mcp。
 - 支持 MCP 2025-03-26 JSON-RPC：initialize / notifications/initialized / ping /
   tools/list / tools/call / resources/list / resources/read。
-- 不依赖外部 SDK，独立线程 ThreadingHTTPServer；所有工具只读，不修改账号/任务。
+- 不依赖外部 SDK，独立线程 ThreadingHTTPServer；读工具 + 写工具（start/pause/resume/stop 调度器、IP 黑名单/白名单）；默认关闭、仅本机、可选 Bearer token。
 """
 from __future__ import annotations
 
@@ -35,6 +35,16 @@ TOOLS = [
     {"name": "get_recent_logs", "description": "读取最近的运行日志（可按 level 过滤）。", "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 200}, "level": {"type": "string"}}}},
     {"name": "get_ip_lists", "description": "查看 IP 黑名单和白名单。", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "get_task_summary", "description": "按任务类型/状态汇总某门课程的任务点数量。", "inputSchema": {"type": "object", "properties": {"course_ref": {"type": "integer"}}, "required": ["course_ref"]}},
+    {"name": "get_queue", "description": "查看桌面端调度器队列/正在运行/最近完成单元及 unit_id，供写工具控制。", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "start_course", "description": "写操作：向桌面端调度器提交一个账号的课程刷课任务。", "annotations": {"readOnlyHint": False, "destructiveHint": True}, "inputSchema": {"type": "object", "properties": {"account_id": {"type": "integer"}, "course_ref": {"type": "integer"}, "priority": {"type": "integer", "minimum": 0, "maximum": 9, "default": 0}}, "required": ["account_id", "course_ref"]}},
+    {"name": "pause_unit", "description": "写操作：暂停指定 unit_id 的运行/排队任务。", "annotations": {"readOnlyHint": False}, "inputSchema": {"type": "object", "properties": {"unit_id": {"type": "string"}}, "required": ["unit_id"]}},
+    {"name": "resume_unit", "description": "写操作：继续指定 unit_id 的已暂停任务。", "annotations": {"readOnlyHint": False}, "inputSchema": {"type": "object", "properties": {"unit_id": {"type": "string"}}, "required": ["unit_id"]}},
+    {"name": "stop_unit", "description": "写操作：停止/取消指定 unit_id 的任务。", "annotations": {"readOnlyHint": False, "destructiveHint": True}, "inputSchema": {"type": "object", "properties": {"unit_id": {"type": "string"}}, "required": ["unit_id"]}},
+    {"name": "stop_all_tasks", "description": "写操作：停止桌面端调度器全部排队/运行任务（等同桌面端「全部停止」）。", "annotations": {"readOnlyHint": False, "destructiveHint": True}, "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "ip_blacklist_add", "description": "写操作：将 IP 加入黑名单（移出白名单）。", "annotations": {"readOnlyHint": False, "destructiveHint": True}, "inputSchema": {"type": "object", "properties": {"ip": {"type": "string"}, "note": {"type": "string"}}, "required": ["ip"]}},
+    {"name": "ip_blacklist_remove", "description": "写操作：将 IP 移出黑名单。", "annotations": {"readOnlyHint": False}, "inputSchema": {"type": "object", "properties": {"ip": {"type": "string"}}, "required": ["ip"]}},
+    {"name": "ip_whitelist_add", "description": "写操作：将 IP 加入白名单（移出黑名单，免限速/自动封禁）。", "annotations": {"readOnlyHint": False}, "inputSchema": {"type": "object", "properties": {"ip": {"type": "string"}, "note": {"type": "string"}}, "required": ["ip"]}},
+    {"name": "ip_whitelist_remove", "description": "写操作：将 IP 移出白名单。", "annotations": {"readOnlyHint": False}, "inputSchema": {"type": "object", "properties": {"ip": {"type": "string"}}, "required": ["ip"]}},
 ]
 
 RESOURCES = [
@@ -157,11 +167,130 @@ def _tool_get_task_summary(args: dict) -> dict:
     return {"course_ref": cref, "counts": [dict(r) for r in rows]}
 
 
+def _scheduler():
+    from ..scheduler import scheduler as sched_mod  # noqa: PLC0415
+    s = getattr(sched_mod, "_live_scheduler", None)
+    if s is None:
+        raise RuntimeError("desktop_scheduler_unavailable（桌面端调度器未启动）")
+    return s
+
+
+def _tool_get_queue(_args: dict) -> dict:
+    try:
+        return {"ok": True, "queue": _scheduler().snapshot()}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc), "queue": {"queued": [], "running": [], "finished": []}}
+
+
+def _tool_start_course(args: dict) -> dict:
+    try:
+        aid = int(args.get("account_id") or 0); cref = int(args.get("course_ref") or 0)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "bad_id", "message": "account_id/course_ref 必须是整数"}
+    acc = AccountRepo.get(aid); course = CourseRepo.get(cref)
+    if not acc:
+        return {"ok": False, "error": "account_not_found"}
+    if not course:
+        return {"ok": False, "error": "course_not_found"}
+    if int(course.get("account_id") or 0) != aid:
+        return {"ok": False, "error": "course_not_belong_to_account"}
+    try:
+        s = _scheduler()
+        extra = acc.get("extra") or {}
+        name = extra.get("name") or acc.get("remark") or acc.get("uid") or str(aid) if isinstance(extra, dict) else str(aid)
+        unit = s.submit(aid, cref, course_name=str(course.get("name") or ""), account_label=str(name), priority=int(args.get("priority") or 0))
+        return {"ok": True, "unit_id": getattr(unit, "unit_id", ""), "account_id": aid, "course_ref": cref, "state": str(getattr(getattr(unit, "state", None), "value", getattr(unit, "state", "")))}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
+def _unit_action(action: str, args: dict) -> dict:
+    uid = str(args.get("unit_id") or "").strip()
+    if not uid:
+        return {"ok": False, "error": "unit_id_required"}
+    try:
+        s = _scheduler()
+        fn = {"pause": s.pause, "resume": s.resume, "stop": s.stop}[action]
+        ok = bool(fn(uid))
+        return {"ok": ok, "unit_id": uid, "action": action} if ok else {"ok": False, "error": "unit_not_found_or_action_invalid", "unit_id": uid, "action": action}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
+def _tool_pause_unit(args: dict) -> dict:
+    return _unit_action("pause", args)
+
+
+def _tool_resume_unit(args: dict) -> dict:
+    return _unit_action("resume", args)
+
+
+def _tool_stop_unit(args: dict) -> dict:
+    return _unit_action("stop", args)
+
+
+def _tool_stop_all_tasks(_args: dict) -> dict:
+    try:
+        _scheduler().stop_all()
+        return {"ok": True, "action": "stop_all"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
+def _ip_write(kind: str, args: dict) -> dict:
+    from . import http_server  # noqa: PLC0415
+    ip = str(args.get("ip") or "").strip()
+    if not ip:
+        return {"ok": False, "error": "ip_required"}
+    fn = {"blacklist_add": http_server.blacklist_add, "blacklist_remove": http_server.blacklist_remove,
+          "whitelist_add": http_server.whitelist_add, "whitelist_remove": http_server.whitelist_remove}[kind]
+    if kind.endswith("_add"):
+        res = fn(ip, actor="mcp", note=str(args.get("note") or "")[:120])
+    else:
+        res = fn(ip, actor="mcp")
+    res = dict(res or {}); res["action"] = kind
+    return res
+
+
+def _tool_ip_blacklist_add(args: dict) -> dict:
+    return _ip_write("blacklist_add", args)
+
+
+def _tool_ip_blacklist_remove(args: dict) -> dict:
+    return _ip_write("blacklist_remove", args)
+
+
+def _tool_ip_whitelist_add(args: dict) -> dict:
+    return _ip_write("whitelist_add", args)
+
+
+def _tool_ip_whitelist_remove(args: dict) -> dict:
+    return _ip_write("whitelist_remove", args)
+
+
+_WRITE_TOOLS = {
+    "start_course", "pause_unit", "resume_unit", "stop_unit", "stop_all_tasks",
+    "ip_blacklist_add", "ip_blacklist_remove", "ip_whitelist_add", "ip_whitelist_remove",
+}
+
+
+def _write_allowed() -> bool:
+    try:
+        return str(ConfigRepo.get("mcp.allow_write", "0") or "0") in ("1", "true", "True")
+    except Exception:  # noqa: BLE001
+        return False
+
+
 _HANDLERS = {
     "get_server_status": _tool_get_server_status, "list_accounts": _tool_list_accounts,
     "lookup_account": _tool_lookup_account, "list_courses": _tool_list_courses,
     "get_running": _tool_get_running, "get_recent_logs": _tool_get_recent_logs,
     "get_ip_lists": _tool_get_ip_lists, "get_task_summary": _tool_get_task_summary,
+    "get_queue": _tool_get_queue, "start_course": _tool_start_course,
+    "pause_unit": _tool_pause_unit, "resume_unit": _tool_resume_unit,
+    "stop_unit": _tool_stop_unit, "stop_all_tasks": _tool_stop_all_tasks,
+    "ip_blacklist_add": _tool_ip_blacklist_add, "ip_blacklist_remove": _tool_ip_blacklist_remove,
+    "ip_whitelist_add": _tool_ip_whitelist_add, "ip_whitelist_remove": _tool_ip_whitelist_remove,
 }
 
 
@@ -263,6 +392,8 @@ class _McpHandler(BaseHTTPRequestHandler):
             fn = _HANDLERS.get(name)
             if fn is None:
                 return self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": f"unknown tool: {name}"}], "isError": True}})
+            if name in _WRITE_TOOLS and not _write_allowed():
+                return self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": json.dumps({"ok": False, "error": "write_disabled", "message": "MCP 写入未开启：请在 CxStudy 配置中心「MCP 服务」勾选「允许写入」"}, ensure_ascii=False)}], "isError": True}})
             try:
                 out = fn(arguments)
                 return self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}], "isError": False}})
@@ -278,7 +409,7 @@ def status() -> dict:
         running = _server is not None
         return {"enabled": running, "host": "127.0.0.1", "port": int(_bound_port or 0),
                 "endpoint": f"http://127.0.0.1:{int(_bound_port or 0)}/mcp" if running else "",
-                "auth": bool(_bound_token)}
+                "auth": bool(_bound_token), "allow_write": _write_allowed()}
 
 
 def stop() -> None:
@@ -347,7 +478,7 @@ def apply_config() -> dict:
         _thread = t
         try:
             from ..core.bus import emit_log  # noqa: PLC0415
-            emit_log("INFO", MODULE, f"MCP 服务已启动：http://127.0.0.1:{_bound_port}/mcp（Streamable HTTP，只读工具）")
+            emit_log("INFO", MODULE, f"MCP 服务已启动：http://127.0.0.1:{_bound_port}/mcp（Streamable HTTP，读写工具）")
         except Exception:  # noqa: BLE001
             pass
         return status()

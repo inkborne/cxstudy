@@ -123,16 +123,24 @@ class SettingsPage(QWidget):
 
         mcp, mcp_body = self._card(
             "MCP 服务（AI 客户端接入）",
-            "把 CxStudy 作为本机 MCP Server（Streamable HTTP，只读工具），供 Claude/Cursor 等支持 MCP 的 AI 客户端调用查询。",
+            "把 CxStudy 作为本机 MCP Server（Streamable HTTP，读写工具），供 Claude/Cursor 等支持 MCP 的 AI 客户端调用查询。",
         )
         self.mcp_enabled = self._check("mcp.enabled", "开启 MCP 服务（本机 Streamable HTTP）")
         self.mcp_enabled.setToolTip(
             "默认关闭。勾选后立即在 127.0.0.1 上启动 MCP 服务；只监听本机回环地址，不暴露到局域网/公网。"
-            "支持 initialize / tools/list / tools/call / resources/list。")
+            "支持 initialize / tools/list / tools/call / resources/list；写工具可启动/暂停/继续/停止任务及管理 IP 名单。")
         self._add_setting(
             mcp_body, "启用 MCP 服务",
             "开启后 AI 客户端可连接 http://127.0.0.1:<端口>/mcp 查询账号、课程、运行状态、日志和 IP 名单。",
             self.mcp_enabled,
+        )
+        self.mcp_allow_write = self._check("mcp.allow_write", "允许写入（启动/暂停/继续/停止任务、管理 IP 名单）")
+        self.mcp_allow_write.setToolTip(
+            "默认关闭：关闭时所有写工具都返回 write_disabled，仅允许查询；开启后 AI 客户端可控制刷课任务和 IP 黑名单/白名单。")
+        self._add_setting(
+            mcp_body, "允许写入",
+            "默认关闭。开启后 MCP 客户端可调用写工具：start_course / pause_unit / resume_unit / stop_unit / stop_all_tasks / IP 名单增删。",
+            self.mcp_allow_write,
         )
         self._add_setting(
             mcp_body, "MCP 端口",
@@ -144,7 +152,7 @@ class SettingsPage(QWidget):
             "留空则仅本机任意客户端可连；填写后客户端需带 Authorization: Bearer <token>。",
             self._line("mcp.token", ""), last=True,
         )
-        self.mcp_hint = QLabel("当前 MCP：默认关闭。端点 http://127.0.0.1:8765/mcp（保存/勾选后生效）。")
+        self.mcp_hint = QLabel("当前 MCP：默认关闭；默认禁止写入（仅查询）。端点 http://127.0.0.1:8765/mcp（保存/勾选后生效）。")
         self.mcp_hint.setObjectName("dashHint")
         self.mcp_hint.setWordWrap(True)
         mcp_body.addWidget(self.mcp_hint)
@@ -688,7 +696,7 @@ class SettingsPage(QWidget):
                          "至少需要保留一个答题来源，本次关闭操作已撤销")
                 return
         ConfigRepo.set(key, "1" if checked else "0")
-        if key in ("mcp.enabled", "mcp.port", "mcp.token"):
+        if key in ("mcp.enabled", "mcp.port", "mcp.token", "mcp.allow_write"):
             self._apply_mcp()
 
     def _apply_mcp(self) -> None:
@@ -700,7 +708,8 @@ class SettingsPage(QWidget):
                 if st.get("enabled"):
                     self.mcp_hint.setText(
                         f"当前 MCP：已开启 · 端点 {st.get('endpoint') or ('http://127.0.0.1:' + str(st.get('port')) + '/mcp')}"
-                        + (" · 需要 Bearer Token 鉴权" if st.get("auth") else " · 无 Token（仅本机）"))
+                        + (" · 需要 Bearer Token 鉴权" if st.get("auth") else " · 无 Token（仅本机）")
+                        + (" · 写入：允许" if st.get("allow_write") else " · 写入：禁止（仅查询）"))
                 else:
                     err = st.get("error")
                     self.mcp_hint.setText("当前 MCP：未开启" + (f"（启动失败：{err}）" if err else " · 勾选「启用 MCP 服务」即可启动"))
