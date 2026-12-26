@@ -53,6 +53,10 @@ TOOLS = [
     {"name": "set_course_enabled", "description": "写操作：勾选/取消勾选单门课程（是否参与刷课）。", "annotations": {"readOnlyHint": False}, "inputSchema": {"type": "object", "properties": {"course_ref": {"type": "integer"}, "enabled": {"type": "boolean", "default": True}}, "required": ["course_ref"]}},
     {"name": "start_brushing", "description": "写操作：按筛选条件自动执行刷课：同步课程列表（可选同步详情）、勾选匹配的未完成课程并提交到桌面端调度器。", "annotations": {"readOnlyHint": False, "destructiveHint": True}, "inputSchema": {"type": "object", "properties": {"account_id": {"type": "integer"}, "keyword": {"type": "string"}, "status": {"type": "string"}, "unfinished_only": {"type": "boolean", "default": True}, "course_refs": {"type": "array", "items": {"type": "integer"}}, "sync_first": {"type": "boolean", "default": True}, "sync_detail": {"type": "boolean", "default": False}, "clear_others": {"type": "boolean", "default": False}, "priority": {"type": "integer", "default": 0}}, "required": ["account_id"]}},
     {"name": "get_logs", "description": "只读：查看日志（可按账号、级别过滤），等同于 get_recent_logs 的账号过滤版本。", "inputSchema": {"type": "object", "properties": {"account_id": {"type": "integer"}, "level": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}}}},
+    {"name": "delete_account", "description": "删除操作（需同时开启允许写入+允许删除）：删除本地账号及其课程数据。", "annotations": {"readOnlyHint": False, "destructiveHint": True}, "inputSchema": {"type": "object", "properties": {"account_id": {"type": "integer"}}, "required": ["account_id"]}},
+    {"name": "delete_course", "description": "删除操作（需同时开启允许写入+允许删除）：删除一门本地课程及其章节/任务数据。", "annotations": {"readOnlyHint": False, "destructiveHint": True}, "inputSchema": {"type": "object", "properties": {"course_ref": {"type": "integer"}}, "required": ["course_ref"]}},
+    {"name": "delete_logs", "description": "删除操作（需同时开启允许写入+允许删除）：删除 N 天前的运行日志（可指定 account_id）；days=0 表示删除全部。", "annotations": {"readOnlyHint": False, "destructiveHint": True}, "inputSchema": {"type": "object", "properties": {"days": {"type": "integer", "minimum": 0, "default": 30}, "account_id": {"type": "integer"}}}},
+    {"name": "delete_ip_visit_logs", "description": "删除操作（需同时开启允许写入+允许删除）：删除访问记录（可指定 ip，不指定则全部删除）。", "annotations": {"readOnlyHint": False, "destructiveHint": True}, "inputSchema": {"type": "object", "properties": {"ip": {"type": "string"}}}},
 ]
 
 RESOURCES = [
@@ -284,7 +288,8 @@ def _tool_login_account(args: dict) -> dict:
         return {"ok": False, "error": "phone_password_required", "message": "仅支持学习通账号/手机号 + 密码登录"}
     try:
         from ..engines.account import account_manager  # noqa: PLC0415
-        res = account_manager.login_with_password(phone, password, remark=remark)
+        # 始终以学习通返回的真实姓名作为 remark，避免备注覆盖姓名显示（如“MCP登录”）
+        res = account_manager.login_with_password(phone, password, remark="")
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)}
     if not res.get("ok"):
@@ -472,6 +477,85 @@ def _tool_get_logs(args: dict) -> dict:
     return out
 
 
+def _delete_allowed() -> bool:
+    try:
+        return str(ConfigRepo.get("mcp.allow_delete", "0") or "0") in ("1", "true", "True")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _tool_delete_account(args: dict) -> dict:
+    try:
+        aid = int(args.get("account_id") or 0)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "account_id_required"}
+    if not AccountRepo.get(aid):
+        return {"ok": False, "error": "account_not_found"}
+    try:
+        from ..engines.account import account_manager  # noqa: PLC0415
+        try:
+            account_manager.remove(aid)
+        except Exception:  # noqa: BLE001
+            pass
+        db.execute("DELETE FROM account WHERE id=?", (aid,))
+        return {"ok": True, "account_id": aid, "deleted": True}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
+def _tool_delete_course(args: dict) -> dict:
+    try:
+        cref = int(args.get("course_ref") or 0)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "course_ref_required"}
+    c = CourseRepo.get(cref)
+    if not c:
+        return {"ok": False, "error": "course_not_found"}
+    try:
+        db.execute("DELETE FROM task WHERE course_ref=?", (cref,))
+        db.execute("DELETE FROM chapter WHERE course_ref=?", (cref,))
+        db.execute("DELETE FROM course WHERE id=?", (cref,))
+        return {"ok": True, "course_ref": cref, "name": c.get("name") or "", "deleted": True}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
+def _tool_delete_logs(args: dict) -> dict:
+    try:
+        days = max(0, int(args.get("days", 30)))
+    except (TypeError, ValueError):
+        days = 30
+    aid = args.get("account_id")
+    params: list = []
+    sql = "DELETE FROM run_log WHERE 1=1"
+    if days > 0:
+        sql += " AND created_at < datetime('now','localtime', ?)"; params.append(f"-{days} days")
+    if aid not in (None, ""):
+        try:
+            sql += " AND account_id=?"; params.append(int(aid))
+        except (TypeError, ValueError):
+            pass
+    try:
+        db.execute(sql, tuple(params))
+        return {"ok": True, "days": days, "account_id": aid}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
+def _tool_delete_ip_visit_logs(args: dict) -> dict:
+    ip = str(args.get("ip") or "").strip()
+    try:
+        if ip:
+            db.execute("DELETE FROM portal_visit WHERE ip=?", (ip,))
+        else:
+            db.execute("DELETE FROM portal_visit")
+        return {"ok": True, "ip": ip, "deleted": True}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
+_DELETE_TOOLS = {"delete_account", "delete_course", "delete_logs", "delete_ip_visit_logs"}
+
 _WRITE_TOOLS = {
     "start_course", "pause_unit", "resume_unit", "stop_unit", "stop_all_tasks",
     "ip_blacklist_add", "ip_blacklist_remove", "ip_whitelist_add", "ip_whitelist_remove",
@@ -501,6 +585,8 @@ _HANDLERS = {
     "sync_course": _tool_sync_course, "filter_courses": _tool_filter_courses,
     "select_courses": _tool_select_courses, "set_course_enabled": _tool_set_course_enabled,
     "start_brushing": _tool_start_brushing, "get_logs": _tool_get_logs,
+    "delete_account": _tool_delete_account, "delete_course": _tool_delete_course,
+    "delete_logs": _tool_delete_logs, "delete_ip_visit_logs": _tool_delete_ip_visit_logs,
 }
 
 
@@ -604,6 +690,8 @@ class _McpHandler(BaseHTTPRequestHandler):
                 return self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": f"unknown tool: {name}"}], "isError": True}})
             if name in _WRITE_TOOLS and not _write_allowed():
                 return self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": json.dumps({"ok": False, "error": "write_disabled", "message": "MCP 写入未开启：请在 CxStudy 配置中心「MCP 服务」勾选「允许写入」"}, ensure_ascii=False)}], "isError": True}})
+            if name in _DELETE_TOOLS and not _delete_allowed():
+                return self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": json.dumps({"ok": False, "error": "delete_disabled", "message": "MCP 删除未开启：请在 CxStudy 配置中心「MCP 服务」勾选「允许删除」"}, ensure_ascii=False)}], "isError": True}})
             try:
                 out = fn(arguments)
                 return self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}], "isError": False}})
@@ -619,7 +707,7 @@ def status() -> dict:
         running = _server is not None
         return {"enabled": running, "host": "127.0.0.1", "port": int(_bound_port or 0),
                 "endpoint": f"http://127.0.0.1:{int(_bound_port or 0)}/mcp" if running else "",
-                "auth": bool(_bound_token), "allow_write": _write_allowed()}
+                "auth": bool(_bound_token), "allow_write": _write_allowed(), "allow_delete": _delete_allowed()}
 
 
 def stop() -> None:

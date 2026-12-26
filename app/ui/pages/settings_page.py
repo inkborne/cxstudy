@@ -142,6 +142,14 @@ class SettingsPage(QWidget):
             "默认关闭。开启后 MCP 客户端可调用写工具：账号密码登录、同步/筛选/勾选课程、开始刷课、暂停/继续/停止任务、IP 名单增删。",
             self.mcp_allow_write,
         )
+        self.mcp_allow_delete = self._check("mcp.allow_delete", "允许删除（删除账号/课程/日志/访问记录）")
+        self.mcp_allow_delete.setToolTip(
+            "默认关闭：删除工具需要同时开启「允许写入」和「允许删除」。开启后 MCP 可删除本地账号、课程、旧日志与 IP 访问记录，请谨慎。")
+        self._add_setting(
+            mcp_body, "允许删除",
+            "默认关闭；需同时开启「允许写入」。开启后 delete_account / delete_course / delete_logs / delete_ip_visit_logs 可用。",
+            self.mcp_allow_delete,
+        )
         self._add_setting(
             mcp_body, "MCP 端口",
             "默认 8765；修改端口后点「保存配置」重启 MCP 服务。",
@@ -152,7 +160,7 @@ class SettingsPage(QWidget):
             "留空则仅本机任意客户端可连；填写后客户端需带 Authorization: Bearer <token>。",
             self._line("mcp.token", ""), last=True,
         )
-        self.mcp_hint = QLabel("当前 MCP：默认关闭；默认禁止写入（仅查询）。端点 http://127.0.0.1:8765/mcp（保存/勾选后生效）。")
+        self.mcp_hint = QLabel("当前 MCP：默认关闭；默认禁止写入/删除（仅查询）。端点 http://127.0.0.1:8765/mcp（保存/勾选后生效）。")
         self.mcp_hint.setObjectName("dashHint")
         self.mcp_hint.setWordWrap(True)
         mcp_body.addWidget(self.mcp_hint)
@@ -696,7 +704,7 @@ class SettingsPage(QWidget):
                          "至少需要保留一个答题来源，本次关闭操作已撤销")
                 return
         ConfigRepo.set(key, "1" if checked else "0")
-        if key in ("mcp.enabled", "mcp.port", "mcp.token", "mcp.allow_write"):
+        if key in ("mcp.enabled", "mcp.port", "mcp.token", "mcp.allow_write", "mcp.allow_delete"):
             self._apply_mcp()
 
     def _apply_mcp(self) -> None:
@@ -709,7 +717,8 @@ class SettingsPage(QWidget):
                     self.mcp_hint.setText(
                         f"当前 MCP：已开启 · 端点 {st.get('endpoint') or ('http://127.0.0.1:' + str(st.get('port')) + '/mcp')}"
                         + (" · 需要 Bearer Token 鉴权" if st.get("auth") else " · 无 Token（仅本机）")
-                        + (" · 写入：允许" if st.get("allow_write") else " · 写入：禁止（仅查询）"))
+                        + (" · 写入：允许" if st.get("allow_write") else " · 写入：禁止（仅查询）")
+                        + (" · 删除：允许" if st.get("allow_delete") else " · 删除：禁止"))
                 else:
                     err = st.get("error")
                     self.mcp_hint.setText("当前 MCP：未开启" + (f"（启动失败：{err}）" if err else " · 勾选「启用 MCP 服务」即可启动"))

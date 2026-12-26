@@ -23,7 +23,7 @@ def test_mcp_server_initialize_tools_and_resources(tmp_path):
     aid = AccountRepo.upsert(uid="uidMCP", phone="13800009999", extra={"name": "测试同学", "uname": "2025999999"}, state="online")
     cref = CourseRepo.upsert(aid, "cid", "clz", "测试课程", status="running")
     port = _free_port()
-    ConfigRepo.set("mcp.enabled", "1"); ConfigRepo.set("mcp.port", str(port)); ConfigRepo.set("mcp.token", "tok123"); ConfigRepo.set("mcp.allow_write", "0")
+    ConfigRepo.set("mcp.enabled", "1"); ConfigRepo.set("mcp.port", str(port)); ConfigRepo.set("mcp.token", "tok123"); ConfigRepo.set("mcp.allow_write", "0"); ConfigRepo.set("mcp.allow_delete", "0")
     try:
         st = mcp_server.apply_config()
         assert st["ok"] if "ok" in st else st["enabled"] is True
@@ -41,6 +41,12 @@ def test_mcp_server_initialize_tools_and_resources(tmp_path):
         wd = _post(url, {"jsonrpc": "2.0", "id": 30, "method": "tools/call", "params": {"name": "ip_whitelist_add", "arguments": {"ip": "203.0.113.76", "note": "blocked"}}}, "tok123")
         assert wd["result"]["isError"] is True and "write_disabled" in wd["result"]["content"][0]["text"]
         ConfigRepo.set("mcp.allow_write", "1")
+        dd = _post(url, {"jsonrpc": "2.0", "id": 301, "method": "tools/call", "params": {"name": "delete_logs", "arguments": {"days": 0}}}, "tok123")
+        assert dd["result"]["isError"] is True and "delete_disabled" in dd["result"]["content"][0]["text"]
+        ConfigRepo.set("mcp.allow_delete", "1")
+        dl = _post(url, {"jsonrpc": "2.0", "id": 302, "method": "tools/call", "params": {"name": "delete_ip_visit_logs", "arguments": {"ip": "203.0.113.250"}}}, "tok123")
+        assert json.loads(dl["result"]["content"][0]["text"])["ok"] is True
+        assert {"delete_account", "delete_course", "delete_logs", "delete_ip_visit_logs"} <= names
         wl = _post(url, {"jsonrpc": "2.0", "id": 31, "method": "tools/call", "params": {"name": "ip_whitelist_add", "arguments": {"ip": "203.0.113.77", "note": "mcp-test"}}}, "tok123")
         assert json.loads(wl["result"]["content"][0]["text"])["ok"] is True
         assert __import__("app.server.http_server", fromlist=["_ip_in_table"])._ip_in_table("ip_whitelist", "203.0.113.77")
@@ -70,4 +76,4 @@ def test_mcp_server_initialize_tools_and_resources(tmp_path):
             assert e.code == 401
     finally:
         mcp_server.stop()
-        ConfigRepo.set("mcp.enabled", "0"); ConfigRepo.set("mcp.allow_write", "0")
+        ConfigRepo.set("mcp.enabled", "0"); ConfigRepo.set("mcp.allow_write", "0"); ConfigRepo.set("mcp.allow_delete", "0")
