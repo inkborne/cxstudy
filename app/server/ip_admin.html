@@ -65,12 +65,12 @@
     $('statToday').textContent=data.visits_today||0;$('statIps').textContent=data.distinct_ips||0;$('statBanned').textContent=((data.blacklist||[]).length)+' / '+((data.whitelist||[]).length);
     var w=$('tableWrap');var h='';
     if(tab==='visits'){
-      h='<table><thead><tr><th>时间</th><th>IP</th><th>行为</th><th>学号/账号</th><th>状态</th><th>User-Agent</th></tr></thead><tbody>';
-      (data.visits||[]).forEach(function(v){h+='<tr><td>'+esc(v.created_at)+'</td><td>'+esc(v.ip)+'</td><td>'+esc(v.kind||v.path)+'</td><td>'+esc(v.query_key||'—')+'</td><td>'+esc(v.status)+'</td><td class="small muted">'+esc((v.ua||'').slice(0,100))+'</td></tr>';});
+      h='<table><thead><tr><th>时间</th><th>IP</th><th>行为</th><th>学号/账号</th><th>状态</th><th>User-Agent</th><th>操作</th></tr></thead><tbody>';
+      (data.visits||[]).forEach(function(v){h+='<tr><td>'+esc(v.created_at)+'</td><td>'+esc(v.ip)+'</td><td>'+esc(v.kind||v.path)+'</td><td>'+esc(v.query_key||'—')+'</td><td>'+esc(v.status)+'</td><td class="small muted">'+esc((v.ua||'').slice(0,100))+'</td><td class="nowrap"><button class="sm ghost" data-ip="'+esc(v.ip)+'" data-act="whitelist_add">加入白名单</button> <button class="sm danger" data-ip="'+esc(v.ip)+'" data-act="blacklist_add">拉入黑名单</button> <button class="sm ghost" data-id="'+esc(v.id)+'" data-act="visit_del">删除</button></td></tr>';});
       h+='</tbody></table>';
     }else if(tab==='ips'){
       h='<table><thead><tr><th>IP</th><th>访问次数</th><th>学号查询</th><th>首次访问</th><th>最近访问</th><th>当前状态</th><th>操作</th></tr></thead><tbody>';
-      (data.ips||[]).forEach(function(x){var b=x.ban||{};var bl=b.permanent,wl=b.whitelisted;h+='<tr><td>'+esc(x.ip)+'</td><td>'+esc(x.hits)+'</td><td>'+esc(x.lookups)+'</td><td>'+esc(x.first_seen)+'</td><td>'+esc(x.last_seen)+'</td><td>'+esc(statusText(b))+'</td><td><button class="sm '+(bl?'ghost':'danger')+'" data-ip="'+esc(x.ip)+'" data-act="'+(bl?'blacklist_remove':'blacklist_add')+'">'+(bl?'移出黑名单':'加入黑名单')+'</button> <button class="sm ghost" data-ip="'+esc(x.ip)+'" data-act="'+(wl?'whitelist_remove':'whitelist_add')+'">'+(wl?'移出白名单':'加入白名单')+'</button></td></tr>';});
+      (data.ips||[]).forEach(function(x){var b=x.ban||{};var bl=b.permanent,wl=b.whitelisted;h+='<tr><td>'+esc(x.ip)+'</td><td>'+esc(x.hits)+'</td><td>'+esc(x.lookups)+'</td><td>'+esc(x.first_seen)+'</td><td>'+esc(x.last_seen)+'</td><td>'+esc(statusText(b))+'</td><td><button class="sm '+(bl?'ghost':'danger')+'" data-ip="'+esc(x.ip)+'" data-act="'+(bl?'blacklist_remove':'blacklist_add')+'">'+(bl?'移出黑名单':'加入黑名单')+'</button> <button class="sm ghost" data-ip="'+esc(x.ip)+'" data-act="'+(wl?'whitelist_remove':'whitelist_add')+'">'+(wl?'移出白名单':'加入白名单')+'</button> <button class="sm ghost" data-ip="'+esc(x.ip)+'" data-act="visit_del_ip">删除记录</button></td></tr>';});
       h+='</tbody></table>';
     }else{
       h='<table><thead><tr><th>日期</th><th>访问量</th><th>独立 IP</th><th>学号查询</th></tr></thead><tbody>';
@@ -78,7 +78,7 @@
       h+='</tbody></table>';
     }
     w.innerHTML=h;
-    w.querySelectorAll('button[data-act]').forEach(function(b){b.addEventListener('click',function(){action(b.dataset.act,b.dataset.ip);});});
+    w.querySelectorAll('button[data-act]').forEach(function(b){b.addEventListener('click',function(){action(b.dataset.act,b.dataset.ip,b.dataset.id);});});
   }
   function load(){
     var ip=tab==='visits'?($('filterIp').value||'').trim():'';
@@ -88,12 +88,12 @@
       data=r;render();
     });
   }
-  function action(act,ip){
-    var names={blacklist_add:'加入黑名单',blacklist_remove:'移出黑名单',whitelist_add:'加入白名单',whitelist_remove:'移出白名单'};
+  function action(act,ip,id){
+    var names={blacklist_add:'拉入黑名单',blacklist_remove:'移出黑名单',whitelist_add:'加入白名单',whitelist_remove:'移出白名单',visit_del:'删除该条访问记录',visit_del_ip:'删除该 IP 的全部访问记录'};
     if(!names[act]){msg('未知操作','err');return;}
-    var urls={blacklist_add:'/api/ipadmin/blacklist/add',blacklist_remove:'/api/ipadmin/blacklist/remove',whitelist_add:'/api/ipadmin/whitelist/add',whitelist_remove:'/api/ipadmin/whitelist/remove'};
-    if(!window.confirm(names[act]+' IP '+ip+'？'))return;
-    post(urls[act],{ip:ip}).then(function(r){if(r.data&&r.data.ok){msg('操作成功：'+names[act]+' '+ip,'ok');load();}else{msg((r.data&&(r.data.message||r.data.error))||'操作失败','err');}});
+    var urls={blacklist_add:'/api/ipadmin/blacklist/add',blacklist_remove:'/api/ipadmin/blacklist/remove',whitelist_add:'/api/ipadmin/whitelist/add',whitelist_remove:'/api/ipadmin/whitelist/remove',visit_del:'/api/ipadmin/visit/delete',visit_del_ip:'/api/ipadmin/visit/delete_ip'};
+    if(!window.confirm(names[act]+(act==='visit_del'?'？':' IP '+ip+'？')))return;
+    post(urls[act],{ip:ip,id:id}).then(function(r){if(r.data&&r.data.ok){msg('操作成功：'+names[act]+(act==='visit_del'?'':' '+ip),'ok');load();}else{msg((r.data&&(r.data.message||r.data.error))||'操作失败','err');}});
   }
   function showLogin(){$('loginCard').className='card';$('main').className='hidden';}
   function showMain(user){$('loginCard').className='card hidden';$('main').className='';$('who').textContent='当前管理员：'+(user&&user.username||'');load();}

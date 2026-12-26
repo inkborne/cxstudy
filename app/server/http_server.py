@@ -2436,6 +2436,23 @@ class Handler(BaseHTTPRequestHandler):
         actor = str(cur.get("username") or "admin")
         target = str(body.get("ip") or "").strip()
         note = str(body.get("note") or "").strip()[:120]
+        if path == "/api/ipadmin/visit/delete":
+            try:
+                vid = int(body.get("id") or 0)
+                db.execute("DELETE FROM portal_visit WHERE id=?", (vid,))
+                _audit(actor, "删除访问记录", f"记录#{vid}", ip=ip)
+                return self._json({"ok": True, "id": vid})
+            except Exception as exc:  # noqa: BLE001
+                return self._json({"ok": False, "error": "db_error", "message": str(exc)}, 400)
+        if path == "/api/ipadmin/visit/delete_ip":
+            if not _valid_ip(target):
+                return self._json({"ok": False, "error": "bad_ip", "message": "IP 地址格式不正确"})
+            try:
+                db.execute("DELETE FROM portal_visit WHERE ip=?", (target,))
+                _audit(actor, "删除该 IP 的访问记录", target, ip=ip)
+                return self._json({"ok": True, "ip": target})
+            except Exception as exc:  # noqa: BLE001
+                return self._json({"ok": False, "error": "db_error", "message": str(exc)}, 400)
         if path in ("/api/ipadmin/blacklist/add", "/api/ipadmin/ban"):
             res = blacklist_add(target, actor=actor, note=note)
             if res.get("ok"):
