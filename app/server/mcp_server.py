@@ -53,6 +53,7 @@ TOOLS = [
     {"name": "set_course_enabled", "description": "写操作：勾选/取消勾选单门课程（是否参与刷课）。", "annotations": {"readOnlyHint": False}, "inputSchema": {"type": "object", "properties": {"course_ref": {"type": "integer"}, "enabled": {"type": "boolean", "default": True}}, "required": ["course_ref"]}},
     {"name": "start_brushing", "description": "写操作：按筛选条件自动执行刷课：同步课程列表（可选同步详情）、勾选匹配的未完成课程并提交到桌面端调度器。", "annotations": {"readOnlyHint": False, "destructiveHint": True}, "inputSchema": {"type": "object", "properties": {"account_id": {"type": "integer"}, "keyword": {"type": "string"}, "status": {"type": "string"}, "unfinished_only": {"type": "boolean", "default": True}, "course_refs": {"type": "array", "items": {"type": "integer"}}, "sync_first": {"type": "boolean", "default": True}, "sync_detail": {"type": "boolean", "default": False}, "clear_others": {"type": "boolean", "default": False}, "priority": {"type": "integer", "default": 0}}, "required": ["account_id"]}},
     {"name": "get_logs", "description": "只读：查看日志（可按账号、级别过滤），等同于 get_recent_logs 的账号过滤版本。", "inputSchema": {"type": "object", "properties": {"account_id": {"type": "integer"}, "level": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}}}},
+    {"name": "sync_courses_detail", "description": "写操作：批量同步某账号多门课程的章节与任务点详情（内部并发，默认 concurrency=4，可传 course_refs 或只同步所有 total=0 的未同步课程）。", "annotations": {"readOnlyHint": False}, "inputSchema": {"type": "object", "properties": {"account_id": {"type": "integer"}, "course_refs": {"type": "array", "items": {"type": "integer"}}, "only_unsynced": {"type": "boolean", "default": False}, "concurrency": {"type": "integer", "minimum": 1, "maximum": 8, "default": 4}}, "required": ["account_id"]}},
     {"name": "delete_account", "description": "删除操作（需同时开启允许写入+允许删除）：删除本地账号及其课程数据。", "annotations": {"readOnlyHint": False, "destructiveHint": True}, "inputSchema": {"type": "object", "properties": {"account_id": {"type": "integer"}}, "required": ["account_id"]}},
     {"name": "delete_course", "description": "删除操作（需同时开启允许写入+允许删除）：删除一门本地课程及其章节/任务数据。", "annotations": {"readOnlyHint": False, "destructiveHint": True}, "inputSchema": {"type": "object", "properties": {"course_ref": {"type": "integer"}}, "required": ["course_ref"]}},
     {"name": "delete_logs", "description": "删除操作（需同时开启允许写入+允许删除）：删除 N 天前的运行日志（可指定 account_id）；days=0 表示删除全部。", "annotations": {"readOnlyHint": False, "destructiveHint": True}, "inputSchema": {"type": "object", "properties": {"days": {"type": "integer", "minimum": 0, "default": 30}, "account_id": {"type": "integer"}}}},
@@ -137,6 +138,15 @@ def _tool_list_courses(args: dict) -> dict:
         aid_i = int(aid) if aid not in (None, "") else None
     except (TypeError, ValueError):
         aid_i = None
+    if aid_i is None:
+        # 不传 account_id：汇总所有本地账号的课程（原先调用不存在的 CourseRepo.list_all 返回空）
+        rows: list[dict] = []
+        for a in AccountRepo.list_public():
+            try:
+                rows.extend(_course_rows(int(a["id"])))
+            except Exception:  # noqa: BLE001
+                continue
+        return {"courses": rows}
     return {"courses": _course_rows(aid_i)}
 
 
@@ -211,7 +221,20 @@ def _tool_start_course(args: dict) -> dict:
         extra = acc.get("extra") or {}
         name = extra.get("name") or acc.get("remark") or acc.get("uid") or str(aid) if isinstance(extra, dict) else str(aid)
         unit = s.submit(aid, cref, course_name=str(course.get("name") or ""), account_label=str(name), priority=int(args.get("priority") or 0))
-        return {"ok": True, "unit_id": getattr(unit, "unit_id", ""), "account_id": aid, "course_ref": cref, "state": str(getattr(getattr(unit, "state", None), "value", getattr(unit, "state", "")))}
+        counts = {"total_tasks": 0, "pending_tasks": 0}
+        try:
+            rr = db.query("SELECT status, COUNT(*) AS n FROM task WHERE course_ref=? GROUP BY status", (cref,))
+            for x in rr:
+                n = int(x["n"] or 0); counts["total_tasks"] += n
+                if str(x["status"] or "") != "done":
+                    counts["pending_tasks"] += n
+        except Exception:  # noqa: BLE001
+            pass
+        out = {"ok": True, "unit_id": getattr(unit, "unit_id", ""), "account_id": aid, "course_ref": cref,
+               "state": str(getattr(getattr(unit, "state", None), "value", getattr(unit, "state", ""))), **counts}
+        if counts["pending_tasks"] == 0:
+            out["note"] = "no_pending_tasks（本地无待完成任务点，启动后可能立即结束）"
+        return out
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)}
 
@@ -428,25 +451,49 @@ def _tool_start_brushing(args: dict) -> dict:
         sync_info["sync_courses"] = r
         if not r.get("ok"):
             return {"ok": False, "error": "sync_courses_failed", "detail": r}
-    matches = _filter_course_rows(aid, args.get("keyword", ""), args.get("status", ""), bool(args.get("unfinished_only", True)))
     try:
         refs = {int(x) for x in (args.get("course_refs") or [])}
     except (TypeError, ValueError):
         return {"ok": False, "error": "bad_course_refs"}
+    # 先按关键词/状态/指定 refs 选候选；未同步(total=0)课程若在候选内自动补拉详情（可用 sync_detail=true 全量刷新）
+    cand = _filter_course_rows(aid, args.get("keyword", ""), args.get("status", ""), False)
     if refs:
-        matches = [c for c in matches if int(c["id"]) in refs]
-    # 可选同步详情（拿到 done/total 更准确；默认关闭避免一次调用过慢）
+        cand = [c for c in cand if int(c["id"]) in refs]
+    force_detail = bool(args.get("sync_detail", False))
+    need = [c for c in cand if force_detail or int(c.get("total") or 0) == 0]
     details = []
-    if bool(args.get("sync_detail", False)):
-        for c in list(matches):
-            dr = _tool_sync_course({"account_id": aid, "course_ref": c["id"]})
-            details.append({"course_ref": c["id"], "ok": dr.get("ok")})
-        matches = _filter_course_rows(aid, args.get("keyword", ""), args.get("status", ""), bool(args.get("unfinished_only", True)))
-        if refs:
-            matches = [c for c in matches if int(c["id"]) in refs]
+    if need:
+        from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+        def _one(c):
+            r = _tool_sync_course({"account_id": aid, "course_ref": int(c["id"])})
+            return {"course_ref": int(c["id"]), "name": c.get("name") or "", "ok": bool(r.get("ok")), "error": r.get("error") or ""}
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            details = list(pool.map(_one, need))
+    # 详情同步后重新读取并筛选
+    all_after = _course_rows(aid)
+    unfinished_only = bool(args.get("unfinished_only", True))
+    matches = []
+    skipped_empty = []
+    for c in all_after:
+        cid = int(c["id"])
+        if refs and cid not in refs:
+            continue
+        kw = str(args.get("keyword") or "").strip().lower(); st = str(args.get("status") or "").strip().lower()
+        if kw and kw not in str(c.get("name") or "").lower():
+            continue
+        if st and st not in str(c.get("status") or "").lower():
+            continue
+        total = int(c.get("total") or 0); done = int(c.get("done") or 0)
+        if unfinished_only:
+            if total <= 0:
+                skipped_empty.append({"course_ref": cid, "name": c.get("name") or "", "reason": "no_task_points(total=0)"})
+                continue
+            if done >= total:
+                continue
+        matches.append(c)
     if args.get("clear_others"):
         allowed = {int(c["id"]) for c in matches}
-        for c in _course_rows(aid):
+        for c in all_after:
             if int(c["id"]) not in allowed:
                 CourseRepo.set_enabled(int(c["id"]), False)
     submitted = []
@@ -456,12 +503,13 @@ def _tool_start_brushing(args: dict) -> dict:
         try:
             rr = _tool_start_course({"account_id": aid, "course_ref": cref, "priority": args.get("priority", 0)})
             if rr.get("ok"):
-                submitted.append({"course_ref": cref, "name": c.get("name") or "", "unit_id": rr.get("unit_id") or ""})
+                submitted.append({"course_ref": cref, "name": c.get("name") or "", "unit_id": rr.get("unit_id") or "", "pending_tasks": rr.get("pending_tasks")})
             else:
                 submitted.append({"course_ref": cref, "name": c.get("name") or "", "error": rr.get("error") or "submit_failed"})
         except Exception as exc:  # noqa: BLE001
             submitted.append({"course_ref": cref, "error": str(exc)})
-    return {"ok": True, "account_id": aid, "submitted": submitted, "count": len(submitted), "sync": sync_info, "details": details}
+    return {"ok": True, "account_id": aid, "submitted": submitted, "count": len(submitted),
+            "skipped_empty": skipped_empty, "sync": sync_info, "details": details}
 
 
 def _tool_get_logs(args: dict) -> dict:
@@ -482,6 +530,42 @@ def _delete_allowed() -> bool:
         return str(ConfigRepo.get("mcp.allow_delete", "0") or "0") in ("1", "true", "True")
     except Exception:  # noqa: BLE001
         return False
+
+
+def _tool_sync_courses_detail(args: dict) -> dict:
+    try:
+        aid = int(args.get("account_id") or 0)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "account_id_required"}
+    if not AccountRepo.get(aid):
+        return {"ok": False, "error": "account_not_found"}
+    rows = _course_rows(aid)
+    refs = args.get("course_refs")
+    if refs:
+        try:
+            wanted = {int(x) for x in refs}
+            rows = [c for c in rows if int(c["id"]) in wanted]
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "bad_course_refs"}
+    elif bool(args.get("only_unsynced", False)):
+        rows = [c for c in rows if int(c.get("total") or 0) == 0]
+    try:
+        workers = max(1, min(8, int(args.get("concurrency") or 4)))
+    except (TypeError, ValueError):
+        workers = 4
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+    def one(c):
+        cid = int(c["id"])
+        try:
+            r = _tool_sync_course({"account_id": aid, "course_ref": cid})
+            return {"course_ref": cid, "name": c.get("name") or "", "ok": bool(r.get("ok")), "error": r.get("error") or (r.get("result") or {}).get("error") or ""}
+        except Exception as exc:  # noqa: BLE001
+            return {"course_ref": cid, "name": c.get("name") or "", "ok": False, "error": str(exc)}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(one, rows))
+    return {"ok": True, "account_id": aid, "count": len(results),
+            "succeeded": sum(1 for x in results if x.get("ok")), "results": results}
 
 
 def _tool_delete_account(args: dict) -> dict:
@@ -560,7 +644,7 @@ _WRITE_TOOLS = {
     "start_course", "pause_unit", "resume_unit", "stop_unit", "stop_all_tasks",
     "ip_blacklist_add", "ip_blacklist_remove", "ip_whitelist_add", "ip_whitelist_remove",
     "login_account", "sync_courses", "sync_course", "select_courses", "set_course_enabled",
-    "start_brushing",
+    "start_brushing", "sync_courses_detail",
 }
 
 
@@ -585,6 +669,7 @@ _HANDLERS = {
     "sync_course": _tool_sync_course, "filter_courses": _tool_filter_courses,
     "select_courses": _tool_select_courses, "set_course_enabled": _tool_set_course_enabled,
     "start_brushing": _tool_start_brushing, "get_logs": _tool_get_logs,
+    "sync_courses_detail": _tool_sync_courses_detail,
     "delete_account": _tool_delete_account, "delete_course": _tool_delete_course,
     "delete_logs": _tool_delete_logs, "delete_ip_visit_logs": _tool_delete_ip_visit_logs,
 }

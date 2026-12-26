@@ -56,7 +56,11 @@ def test_mcp_server_initialize_tools_and_resources(tmp_path):
         rm = _post(url, {"jsonrpc": "2.0", "id": 33, "method": "tools/call", "params": {"name": "ip_blacklist_remove", "arguments": {"ip": "203.0.113.77"}}}, "tok123")
         assert json.loads(rm["result"]["content"][0]["text"])["ok"] is True
         assert any(t["name"] == "start_course" and t["annotations"]["readOnlyHint"] is False for t in tl["result"]["tools"])
-        assert {"login_account", "sync_courses", "sync_course", "filter_courses", "select_courses", "start_brushing", "get_logs"} <= names
+        assert {"login_account", "sync_courses", "sync_course", "sync_courses_detail", "filter_courses", "select_courses", "start_brushing", "get_logs"} <= names
+        la = _post(url, {"jsonrpc": "2.0", "id": 38, "method": "tools/call", "params": {"name": "list_courses", "arguments": {}}}, "tok123")
+        assert len(json.loads(la["result"]["content"][0]["text"])["courses"]) == 1
+        bs = _post(url, {"jsonrpc": "2.0", "id": 39, "method": "tools/call", "params": {"name": "sync_courses_detail", "arguments": {"account_id": aid, "course_refs": [cref], "concurrency": 2}}}, "tok123")
+        assert json.loads(bs["result"]["content"][0]["text"])["count"] == 1
         flt = _post(url, {"jsonrpc": "2.0", "id": 34, "method": "tools/call", "params": {"name": "filter_courses", "arguments": {"account_id": aid, "keyword": "测试"}}}, "tok123")
         assert json.loads(flt["result"]["content"][0]["text"])["count"] == 1
         sel = _post(url, {"jsonrpc": "2.0", "id": 35, "method": "tools/call", "params": {"name": "select_courses", "arguments": {"account_id": aid, "keyword": "测试", "clear_others": True}}}, "tok123")
