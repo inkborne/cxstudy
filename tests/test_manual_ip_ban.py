@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """管理员手动封禁 / 解禁 IP：持久化（重启仍生效）、解除自动封禁、后台管理员 API 与审计。"""
 
 from __future__ import annotations
@@ -222,7 +222,7 @@ def test_manual_ban_persists_across_restart_and_blocks_student_port(tmp_path):
         st, _, body = _get(anon, sbase2 + "/api/lookup?account=2025400401")
         assert st == 200 and json.loads(body.decode("utf-8"))["found"] is True
         st, headers, _ = _get(plain, nbase2 + "/")
-        assert st == 302 and headers.get("Location") == sbase + "/"
+        assert st == 302 and headers.get("Location") == sbase2 + "/"
         assert db.query_one("SELECT ip FROM portal_ban WHERE ip='127.0.0.1'") is None
     finally:
         http_server._rate_limit_reset()
