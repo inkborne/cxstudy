@@ -197,11 +197,11 @@ def test_manual_ban_persists_across_restart_and_blocks_student_port(tmp_path):
         st, headers, body = _get(anon, sbase + "/")
         assert st == 200
         html = body.decode("utf-8")
-        assert "您的IP已被永久封禁，如有问题请联系管理员" in html
+        assert "您的IP已被列入黑名单，如有问题请联系管理员" in html
         assert "来源 IP" in html and "127.0.0.1" in html
         # 提示端口是独立端口，直接访问也能看到提示页面（该 IP 处于永久封禁中）
         st, _, body2 = _get(anon, nbase + "/")
-        assert st == 200 and "您的IP已被永久封禁，如有问题请联系管理员" in body2.decode("utf-8")
+        assert st == 200 and "您的IP已被列入黑名单，如有问题请联系管理员" in body2.decode("utf-8")
         # 同一 IP 的后台端口不受影响
         assert _get(anon, f"http://127.0.0.1:{aport}/api/admin/me?token=T")[0] == 200
 
@@ -214,7 +214,7 @@ def test_manual_ban_persists_across_restart_and_blocks_student_port(tmp_path):
         st, headers, _ = _get(plain, sbase2 + "/api/summary")
         assert st == 302 and headers.get("Location") == nbase2 + "/"
         st, _, body = _get(anon, nbase2 + "/")
-        assert st == 200 and "您的IP已被永久封禁，如有问题请联系管理员" in body.decode("utf-8")
+        assert st == 200 and "您的IP已被列入黑名单，如有问题请联系管理员" in body.decode("utf-8")
 
         # 管理员解禁：立即恢复，且 portal_ban 行删除；提示端口对非封禁访问者 302 回查课页
         r = http_server.manual_unban_ip("127.0.0.1", actor="管理员A")

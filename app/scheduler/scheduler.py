@@ -158,6 +158,11 @@ class Scheduler(QObject if HAS_QT else object):  # type: ignore[misc]
                 stat["done"] = 0
                 stat["failed"] = 0
                 stat["skipped"] = 0
+                stat["current_task"] = ""
+            elif state == "running":
+                t = str(payload.get("title") or "").strip()
+                if t:
+                    stat["current_task"] = t
             elif state == "done":
                 stat["done"] = int(stat.get("done", 0)) + 1
                 stat.setdefault("total", stat["done"])
@@ -476,6 +481,7 @@ def live_scheduler_units() -> list[dict]:
                 "elapsed": round(float(u.elapsed_seconds(now)), 1),
                 "done": int((u.stat or {}).get("done") or 0),
                 "total": int((u.stat or {}).get("total") or 0),
+                "current_task": str((u.stat or {}).get("current_task") or ""),
                 "failed": int((u.stat or {}).get("failed") or 0),
                 "skipped": int((u.stat or {}).get("skipped") or 0),
             } for u in units]

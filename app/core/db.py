@@ -183,6 +183,20 @@ CREATE TABLE IF NOT EXISTS study_order (
 );
 CREATE INDEX IF NOT EXISTS idx_order_status ON study_order(status, id DESC);
 CREATE INDEX IF NOT EXISTS idx_order_account ON study_order(account_id, id DESC);
+
+-- IP 黑名单 / 白名单（替代原永久封禁）
+CREATE TABLE IF NOT EXISTS ip_blacklist (
+    ip         TEXT PRIMARY KEY,
+    note       TEXT NOT NULL DEFAULT '',
+    actor      TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS ip_whitelist (
+    ip         TEXT PRIMARY KEY,
+    note       TEXT NOT NULL DEFAULT '',
+    actor      TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
 """
 
 
@@ -245,6 +259,13 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
     if version < SCHEMA_VERSION:
         _migrate(c, version)
         c.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+    # 历史永久封禁（banned_until=0）迁移到 IP 黑名单；portal_ban 仅保留自动/定时封禁
+    try:
+        c.execute("INSERT OR IGNORE INTO ip_blacklist(ip,note,actor,created_at) "
+                  "SELECT ip, reason, actor, created_at FROM portal_ban WHERE banned_until=0")
+        c.execute("DELETE FROM portal_ban WHERE banned_until=0")
+    except sqlite3.Error:
+        pass
     # 任务类型回填：历史数据中 insertaudio 被存成 video、insertbbs 被存成 unknown，启动时自动拆分
     try:
         c.execute("UPDATE task SET task_type='audio' WHERE task_type!='audio' AND "

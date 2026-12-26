@@ -62,9 +62,9 @@ def test_lookup_page_light_theme_and_student_panel_features():
                    "freshLabel(", "fresh-tag", "数据更新于 ",
                    "localStorage.getItem(LS_LAST)", "cx_last_account",
                    "readSnapshot(", "saveSnapshot(", "delta up", "chap-next", "下一章：",
-                   "桌面端刷课中", "unsynced: '未同步'", "未同步",
+                   "unsynced: '未同步'", "未同步",
                    "async function doRefresh(silent, auto)", "/api/refresh?account_id=", "rate_limited",
-                   'id="runBanner"', "正在刷课：", "5 * 60 * 1000", "renderRunningBanner",
+                   'id="runBanner"', "正在刷：", "run-sub", "5 * 60 * 1000", "renderRunningBanner",
                    "location.origin + location.pathname", "reloadAccount(",
                    "/api/qr.png"):
         assert marker in HTML, marker

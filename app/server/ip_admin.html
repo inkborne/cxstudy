@@ -22,7 +22,7 @@
 </head>
 <body>
 <div class="wrap">
-  <header><div class="logo">IP</div><div><h1>IP 访问管理系统</h1><div class="sub">独立系统（默认端口 8602）· 查课访问记录 / IP 统计 / 自动限速封禁 / 永久封禁 / 封禁提示页</div></div></header>
+  <header><div class="logo">IP</div><div><h1>IP 访问管理系统</h1><div class="sub">独立系统（默认端口 8602）· 查课访问记录 / IP 统计 / 自动限速封禁 / 黑名单 / 白名单 / 提示页</div></div></header>
 
   <div class="card" id="loginCard">
     <h2>管理员登录</h2>
@@ -37,14 +37,14 @@
       <div class="stats" style="margin-top:12px">
         <div class="stat"><b id="statToday">0</b><span>今日访问量</span></div>
         <div class="stat"><b id="statIps">0</b><span>独立 IP 数</span></div>
-        <div class="stat"><b id="statBanned">0</b><span>当前封禁 IP（含永久与自动）</span></div>
+        <div class="stat"><b id="statBanned">0 / 0</b><span>黑名单 / 白名单 IP</span></div>
       </div>
-      <div class="row"><input id="banIp" placeholder="输入要永久封禁 / 解禁的 IP（IPv4 / IPv6）" style="min-width:300px;flex:1"><button class="danger" id="btnBan">永久封禁此 IP</button></div>
-      <div class="hint">永久封禁直到手动解禁（重启仍生效）；被永久封禁的 IP 访问查课端口会 302 跳转到本系统的提示页（显示「您的IP已被永久封禁，如有问题请联系管理员」）。自动封禁：查课端口同一 IP 限速额度耗尽后 120 秒内 5 次高强度访问 → 封禁 10 分钟。</div>
+      <div class="row"><input id="banIp" placeholder="输入要加入黑名单 / 白名单的 IP（IPv4 / IPv6）" style="min-width:300px;flex:1"><button class="danger" id="btnBan">加入黑名单</button><button id="btnWhite">加入白名单</button></div>
+      <div class="hint">黑名单：访问查课端口 302 跳转到本系统提示页「您的IP已被列入黑名单，如有问题请联系管理员」，重启仍生效，移出立即恢复。白名单：不受查课端口限速与自动封禁影响。自动封禁：同一 IP 限速额度耗尽后 120 秒内 5 次高强度访问 → 封禁 10 分钟。</div>
       <div class="msg" id="msg"></div>
     </div>
     <div class="card">
-      <div class="tabs"><button data-t="visits" class="active">最近访问记录</button><button data-t="ips">IP 统计 / 封禁</button><button data-t="daily">每日访问量</button></div>
+      <div class="tabs"><button data-t="visits" class="active">最近访问记录</button><button data-t="ips">IP 统计 / 名单</button><button data-t="daily">每日访问量</button></div>
       <div class="row" id="visitFilter" style="margin-bottom:8px"><input id="filterIp" placeholder="按 IP 筛选…" style="width:200px"><button class="ghost sm" id="btnFilter">筛选</button></div>
       <div class="table-wrap" id="tableWrap"></div>
     </div>
@@ -59,10 +59,10 @@
   function jget(url){return fetch(url,{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json().catch(function(){return {};});});}
   function post(url,body){return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(body||{})}).then(function(r){return r.json().catch(function(){return {};}).then(function(j){return {status:r.status,data:j};});});}
   function msg(text,kind){var n=$('msg');n.className='msg'+(text?' show '+(kind||'err'):'');n.textContent=text||'';}
-  function statusText(b){if(!b.banned)return '正常';if(b.permanent)return '永久封禁';if(b.manual)return '手动封禁 · 剩余 '+b.remaining+' 秒';return '自动封禁 · 剩余 '+b.remaining+' 秒';}
+  function statusText(b){if(b.whitelisted)return '白名单（不限速/不自动封禁）';if(b.permanent)return '黑名单（禁止访问）';if(!b.banned)return '正常';if(b.manual)return '手动封禁 · 剩余 '+b.remaining+' 秒';return '自动封禁 · 剩余 '+b.remaining+' 秒';}
   function render(){
     if(!data)return;
-    $('statToday').textContent=data.visits_today||0;$('statIps').textContent=data.distinct_ips||0;$('statBanned').textContent=data.banned_ips||0;
+    $('statToday').textContent=data.visits_today||0;$('statIps').textContent=data.distinct_ips||0;$('statBanned').textContent=((data.blacklist||[]).length)+' / '+((data.whitelist||[]).length);
     var w=$('tableWrap');var h='';
     if(tab==='visits'){
       h='<table><thead><tr><th>时间</th><th>IP</th><th>行为</th><th>学号/账号</th><th>状态</th><th>User-Agent</th></tr></thead><tbody>';
@@ -70,7 +70,7 @@
       h+='</tbody></table>';
     }else if(tab==='ips'){
       h='<table><thead><tr><th>IP</th><th>访问次数</th><th>学号查询</th><th>首次访问</th><th>最近访问</th><th>当前状态</th><th>操作</th></tr></thead><tbody>';
-      (data.ips||[]).forEach(function(x){var bid='b_'+encodeURIComponent(x.ip);h+='<tr><td>'+esc(x.ip)+'</td><td>'+esc(x.hits)+'</td><td>'+esc(x.lookups)+'</td><td>'+esc(x.first_seen)+'</td><td>'+esc(x.last_seen)+'</td><td>'+esc(statusText(x.ban||{}))+'</td><td><button class="sm '+(x.ban&&x.ban.banned?'ghost':'danger')+'" data-ip="'+esc(x.ip)+'" data-act="'+(x.ban&&x.ban.banned?'unban':'ban')+'">'+(x.ban&&x.ban.banned?'解禁':'永久封禁')+'</button></td></tr>';});
+      (data.ips||[]).forEach(function(x){var b=x.ban||{};var bl=b.permanent,wl=b.whitelisted;h+='<tr><td>'+esc(x.ip)+'</td><td>'+esc(x.hits)+'</td><td>'+esc(x.lookups)+'</td><td>'+esc(x.first_seen)+'</td><td>'+esc(x.last_seen)+'</td><td>'+esc(statusText(b))+'</td><td><button class="sm '+(bl?'ghost':'danger')+'" data-ip="'+esc(x.ip)+'" data-act="'+(bl?'blacklist_remove':'blacklist_add')+'">'+(bl?'移出黑名单':'加入黑名单')+'</button> <button class="sm ghost" data-ip="'+esc(x.ip)+'" data-act="'+(wl?'whitelist_remove':'whitelist_add')+'">'+(wl?'移出白名单':'加入白名单')+'</button></td></tr>';});
       h+='</tbody></table>';
     }else{
       h='<table><thead><tr><th>日期</th><th>访问量</th><th>独立 IP</th><th>学号查询</th></tr></thead><tbody>';
@@ -89,9 +89,11 @@
     });
   }
   function action(act,ip){
-    var url=act==='unban'?'/api/ipadmin/unban':'/api/ipadmin/ban';
-    if(!window.confirm((act==='unban'?'解禁':'永久封禁')+' IP '+ip+'？'))return;
-    post(url,{ip:ip}).then(function(r){if(r.data&&r.data.ok){msg('操作成功：'+ip,'ok');load();}else{msg((r.data&&(r.data.message||r.data.error))||'操作失败','err');}});
+    var names={blacklist_add:'加入黑名单',blacklist_remove:'移出黑名单',whitelist_add:'加入白名单',whitelist_remove:'移出白名单'};
+    if(!names[act]){msg('未知操作','err');return;}
+    var urls={blacklist_add:'/api/ipadmin/blacklist/add',blacklist_remove:'/api/ipadmin/blacklist/remove',whitelist_add:'/api/ipadmin/whitelist/add',whitelist_remove:'/api/ipadmin/whitelist/remove'};
+    if(!window.confirm(names[act]+' IP '+ip+'？'))return;
+    post(urls[act],{ip:ip}).then(function(r){if(r.data&&r.data.ok){msg('操作成功：'+names[act]+' '+ip,'ok');load();}else{msg((r.data&&(r.data.message||r.data.error))||'操作失败','err');}});
   }
   function showLogin(){$('loginCard').className='card';$('main').className='hidden';}
   function showMain(user){$('loginCard').className='card hidden';$('main').className='';$('who').textContent='当前管理员：'+(user&&user.username||'');load();}
@@ -100,7 +102,8 @@
   $('btnReload').addEventListener('click',load);
   $('btnFilter').addEventListener('click',load);
   $('btnLogout').addEventListener('click',function(){post('/api/ipadmin/logout',{}).then(function(){location.reload();});});
-  $('btnBan').addEventListener('click',function(){var ip=$('banIp').value.trim();if(!ip){msg('请输入 IP 地址','err');return;}action('ban',ip);$('banIp').value='';});
+  $('btnBan').addEventListener('click',function(){var ip=$('banIp').value.trim();if(!ip){msg('请输入 IP 地址','err');return;}action('blacklist_add',ip);$('banIp').value='';});
+  $('btnWhite').addEventListener('click',function(){var ip=$('banIp').value.trim();if(!ip){msg('请输入 IP 地址','err');return;}action('whitelist_add',ip);$('banIp').value='';});
   document.querySelectorAll('.tabs button').forEach(function(b){b.addEventListener('click',function(){tab=b.dataset.t;document.querySelectorAll('.tabs button').forEach(function(x){x.classList.toggle('active',x===b);});$('visitFilter').style.display=tab==='visits'?'':'none';load();});});
   jget('/api/ipadmin/me').then(function(r){if(r&&r.user){showMain(r.user);}else{showLogin();}});
 })();

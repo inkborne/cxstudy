@@ -91,7 +91,9 @@ def firewall_rule_exists(port: int) -> bool:
 
 #: portal_visit.path → 中文行为（与 web 后台「访问记录」一致）
 VISIT_KIND = {"page": "打开查课页", "lookup": "学号查询", "refresh": "手动回源刷新", "ban": "封禁 10 分钟",
-              "manual_ban": "永久封禁 IP", "manual_unban": "手动解禁 IP"}
+              "manual_ban": "加入黑名单", "manual_unban": "移出黑名单",
+              "blacklist_add": "加入黑名单", "blacklist_remove": "移出黑名单",
+              "whitelist_add": "加入白名单", "whitelist_remove": "移出白名单"}
 
 
 class WebSettingsPage(QWidget):
@@ -500,19 +502,19 @@ class WebSettingsPage(QWidget):
         self.ban_ip_input.setPlaceholderText("输入 IP 地址，如 192.168.1.100")
         self.ban_ip_input.setClearButtonEnabled(True)
         self.ban_ip_input.setFixedWidth(230)
-        self.ban_ip_input.setToolTip("输入要永久封禁 / 解禁的 IPv4 或 IPv6 地址；回车即永久封禁")
+        self.ban_ip_input.setToolTip("输入要加入/移出黑名单的 IPv4 或 IPv6 地址；回车即加入黑名单")
         self.ban_ip_input.returnPressed.connect(self._ban_from_input)
-        self.btn_ban_input = MotionButton("永久封禁此 IP")
+        self.btn_ban_input = MotionButton("加入黑名单")
         self.btn_ban_input.setObjectName("ghost")
         self.btn_ban_input.clicked.connect(self._ban_from_input)
-        self.btn_unban_input = MotionButton("解禁此 IP")
+        self.btn_unban_input = MotionButton("移出黑名单")
         self.btn_unban_input.setObjectName("ghost")
         self.btn_unban_input.clicked.connect(self._unban_from_input)
         bar.addWidget(self.ban_ip_input)
         bar.addWidget(self.btn_ban_input)
         bar.addWidget(self.btn_unban_input)
         bar.addSpacing(6)
-        hint = QLabel("永久封禁直到解禁（重启仍生效；被永久封禁访问查课会直接跳转到封禁提示端口）· 自动封禁 10 分钟 · 仅限制查课端口")
+        hint = QLabel("黑名单：访问查课会跳转到黑名单提示页（重启仍生效）· 白名单：不受限速/自动封禁影响 · 自动封禁 10 分钟 · 仅限制查课端口")
         hint.setObjectName("dashHint")
         bar.addWidget(hint, 1)
         lay.addLayout(bar)
@@ -668,7 +670,7 @@ class WebSettingsPage(QWidget):
         if self.stat_ban_value.objectName() != want:
             self.stat_ban_value.setObjectName(want)
             self._repolish(self.stat_ban_value)
-        self.stat_ban_hint.setText("含永久封禁与自动封禁 · 可在下方解禁" if banned else "当前没有被封禁的 IP")
+        self.stat_ban_hint.setText("含黑名单与自动封禁 · 可在下方解禁" if banned else "当前没有被封禁的 IP")
 
         rows = []
         for r in recs:
@@ -683,16 +685,23 @@ class WebSettingsPage(QWidget):
         for r in ips:
             ip_addr = str(r.get("ip") or "")
             info = self._ban_info(ip_addr)
-            if info.get("banned"):
-                if info.get("permanent"):
-                    st = "永久封禁"
-                elif info.get("manual"):
+            if info.get("whitelisted"):
+                st = "白名单（不限速/不自动封禁）"
+            elif info.get("permanent"):
+                st = "黑名单（禁止访问）"
+            elif info.get("banned"):
+                if info.get("manual"):
                     st = f"手动封禁 · 剩余 {int(info.get('remaining') or 0)} 秒"
                 else:
                     st = f"封禁中 · 剩余 {int(info.get('remaining') or 0)} 秒"
             else:
                 st = "正常"
-            action_txt = "解禁" if info.get("banned") else "永久封禁"
+            if info.get("permanent"):
+                action_txt = "移出黑名单"
+            elif info.get("banned"):
+                action_txt = "解禁"
+            else:
+                action_txt = "加入黑名单"
             ip_rows.append((ip_addr, str(int(r.get("hits") or 0)), str(int(r.get("lookups") or 0)),
                             r.get("first_seen") or "", r.get("last_seen") or "", st, action_txt))
         self._fill_table(self.ip_table, ip_rows, stretch_col=5)
@@ -704,11 +713,11 @@ class WebSettingsPage(QWidget):
             it.setTextAlignment(Qt.AlignCenter)
             txt = it.text()
             try:
-                it.setForeground(QBrush(QColor(theme_color("accent" if txt == "解禁" else "danger"))))
+                it.setForeground(QBrush(QColor(theme_color("accent" if txt in ("移出黑名单", "解禁") else "danger"))))
             except Exception:  # noqa: BLE001
                 pass
-            it.setToolTip("点击解除该 IP 的封禁（含永久封禁与自动封禁），立即恢复访问" if txt == "解禁"
-                          else "点击永久封禁该 IP（直到手动解禁；访问查课端口会跳转到封禁提示页面）")
+            it.setToolTip("点击将该 IP 移出黑名单，立即恢复访问" if txt == "移出黑名单"
+                          else "点击将该 IP 加入黑名单（访问查课端口会跳转到黑名单提示页面）")
         self.ip_empty.setVisible(not ip_rows)
 
         day_rows = [(str(r.get("day") or ""), str(int(r.get("hits") or 0)), str(int(r.get("ips") or 0)),
@@ -835,16 +844,16 @@ class WebSettingsPage(QWidget):
         try:
             from ...server import http_server  # noqa: PLC0415
 
-            res = http_server.permanent_ban_ip(ip, actor="桌面端")
+            res = http_server.blacklist_add(ip, actor="桌面端")
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "永久封禁失败", f"封禁 IP 时出错：{exc}")
+            QMessageBox.warning(self, "加入黑名单失败", f"操作 IP 时出错：{exc}")
             return False
         if not res.get("ok"):
-            QMessageBox.warning(self, "永久封禁失败", str(res.get("message") or res.get("error") or "未知错误"))
+            QMessageBox.warning(self, "加入黑名单失败", str(res.get("message") or res.get("error") or "未知错误"))
             return False
         port = http_server.get_notice_port()
         where = f"（提示端口 {port}）" if port else ""
-        self.action_hint.setText(f"已永久封禁 IP {res['ip']}，直到手动解禁；该 IP 访问查课端口会直接跳转到封禁提示页面{where}，后台端口不受影响。")
+        self.action_hint.setText(f"已将 IP {res['ip']} 加入黑名单；该 IP 访问查课端口会直接跳转到黑名单提示页面{where}，后台端口不受影响。")
         self._refresh_visits()
         return True
 
@@ -860,7 +869,7 @@ class WebSettingsPage(QWidget):
             QMessageBox.warning(self, "解禁失败", str(res.get("message") or res.get("error") or "未知错误"))
             return False
         tail = "" if res.get("was_banned") else "（该 IP 当时未被封禁）"
-        self.action_hint.setText(f"已解禁 IP {res['ip']}{tail}，立即恢复访问查课端口。")
+        self.action_hint.setText(f"已将 IP {res['ip']} 移出黑名单{tail}，立即恢复访问查课端口。")
         self._refresh_visits()
         return True
 
@@ -873,16 +882,14 @@ class WebSettingsPage(QWidget):
             self._on_ip_action(it.text())
 
     def _on_ip_action(self, ip: str) -> None:
-        """行内按钮：当前封禁中 → 解禁；正常 → 封禁（均先确认）。"""
+        """行内操作：黑名单→移出黑名单；自动封禁→解禁；否则→加入黑名单（均先确认）。"""
         info = self._ban_info(ip)
-        if info.get("banned"):
-            if not self._ask("解禁 IP", f"确定解禁 IP {ip}？\n解禁后该 IP 立即恢复访问查课端口。\n"
-                                       "（若为自动限速封禁，会同时清空其违规计数与额度。）"):
+        if info.get("permanent") or info.get("banned"):
+            if not self._ask("移出黑名单" if info.get("permanent") else "解禁 IP", f"确定解除 IP {ip} 的名单/封禁状态？\n解禁后该 IP 立即恢复访问查课端口。"):
                 return
             self._do_unban(ip)
         else:
-            if not self._ask("永久封禁 IP", f"确定永久封禁 IP {ip}？\n封禁后该 IP 访问查课端口会被直接跳转到封禁提示页面"
-                                           "「您的IP已被永久封禁，如有问题请联系管理员」，直到你点击「解禁」为止；后台端口不受影响。"):
+            if not self._ask("加入黑名单", f"确定将 IP {ip} 加入黑名单？\n加入后该 IP 访问查课端口会被直接跳转到黑名单提示页面，直至移出黑名单；后台端口不受影响。"):
                 return
             self._do_ban(ip)
 
@@ -891,14 +898,14 @@ class WebSettingsPage(QWidget):
 
         ip = self.ban_ip_input.text().strip()
         if not ip:
-            QMessageBox.information(self, "提示", "请输入要永久封禁的 IP 地址。")
+            QMessageBox.information(self, "提示", "请输入要加入黑名单的 IP 地址。")
             return
         if not http_server._valid_ip(ip):
             QMessageBox.warning(self, "IP 地址格式不正确", "请输入合法的 IPv4 或 IPv6 地址，例如 192.168.1.100。")
             return
         info = self._ban_info(ip)
         if info.get("banned"):
-            QMessageBox.information(self, "提示", f"IP {ip} 当前已在封禁中，无需重复封禁；如需解除请点「解禁此 IP」。")
+            QMessageBox.information(self, "提示", f"IP {ip} 当前已在黑名单中；如需解除请点「移出黑名单」。")
             return
         if not self._ask("永久封禁 IP", f"确定永久封禁 IP {ip}？\n封禁后该 IP 访问查课端口会被直接跳转到封禁提示页面"
                                        "「您的IP已被永久封禁，如有问题请联系管理员」，直到你点击「解禁」为止；后台端口不受影响。"):

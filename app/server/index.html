@@ -283,13 +283,20 @@
     .chap-row.next { background:rgba(169,102,10,.07); }
     @media (prefers-reduced-transparency: reduce) { .topbar { background:var(--chrome); } }
   }
-    .run-banner { display:flex; align-items:center; gap:10px; margin:0 0 14px; padding:12px 16px; border-radius:12px;
+    .run-banner { display:flex; align-items:flex-start; gap:10px; margin:0 0 14px; padding:13px 17px; border-radius:18px;
       background:rgba(31,111,235,.14); border:1px solid rgba(76,141,255,.38); color:var(--text,#e6edf7);
-      font-size:14px; line-height:1.5; box-shadow:0 2px 10px rgba(0,0,0,.08); }
-    .run-banner .run-dot { width:8px; height:8px; border-radius:50%; background:#6b7a90; flex:none; }
+      font-size:14px; line-height:1.5; box-shadow:0 3px 12px rgba(31,111,235,.10); }
+    .run-banner .run-dot { width:8px; height:8px; margin-top:7px; border-radius:50%; background:#6b7a90; flex:none; }
     .run-banner.active .run-dot { background:#4c8dff; box-shadow:0 0 0 4px rgba(76,141,255,.18); animation:runPulse 1.6s ease-in-out infinite; }
-    .run-banner .run-label { font-weight:700; color:#8ab8ff; flex:none; }
+    .run-banner .run-body { flex:1; min-width:0; }
+    .run-banner .run-head { display:flex; align-items:center; gap:8px; margin-bottom:4px; }
+    .run-banner .run-label { display:inline-flex; align-items:center; font-size:12px; font-weight:700; color:#8ab8ff; flex:none;
+      background:rgba(76,141,255,.16); border:1px solid rgba(76,141,255,.28); border-radius:999px; padding:1px 10px; }
     .run-banner #runBannerText { min-width:0; overflow-wrap:anywhere; }
+    .run-banner .run-item { padding:2px 0 4px; }
+    .run-banner .run-item + .run-item { border-top:1px solid rgba(76,141,255,.18); margin-top:4px; }
+    .run-banner .run-main { font-size:14.5px; font-weight:600; color:var(--text,#e6edf7); overflow-wrap:anywhere; }
+    .run-banner .run-sub { font-size:12.5px; color:#7f93b3; margin-top:2px; }
     @keyframes runPulse { 0%,100%{opacity:1} 50%{opacity:.45} }
 </style>
 </head>
@@ -457,6 +464,17 @@ function elapsedOf(ref) {
   if (!(ref in _running)) return null;
   return _running[ref] + (Date.now() - _runningAt) / 1000;
 }
+// 运行耗时显示：秒 → 分钟；超过/达到 60 分钟显示 X 小时 Y 分钟
+function fmtElapsed(sec) {
+  const n = Math.max(0, Number(sec) || 0);
+  if (n < 60) return '<1 分钟';
+  const mins = Math.floor(n / 60);
+  if (mins >= 60) {
+    const h = Math.floor(mins / 60), m = mins % 60;
+    return h + ' 小时' + (m ? ' ' + m + ' 分钟' : '');
+  }
+  return mins + ' 分钟';
+}
 
 function fmtSynced(v) {
   if (!v) return null;
@@ -495,8 +513,8 @@ function renderResult() {
   // 运行状态框放在账号卡片下面（不在页面最顶部）
   html += '<div id="runBanner" class="run-banner" role="status" aria-live="polite">' +
     '<span class="run-dot" aria-hidden="true"></span>' +
-    '<span class="run-label">运行状态</span>' +
-    '<span id="runBannerText">空闲</span></div>';
+    '<div class="run-body"><div class="run-head"><span class="run-label">运行状态</span></div>' +
+    '<div id="runBannerText">空闲</div></div></div>';
   if (!courses.length) {
     html += stateCard(ICON_BOOK, '还没有课程', '这个账号下还没有同步到课程，请先在桌面端同步一次。');
     $('result').innerHTML = html;
@@ -509,13 +527,11 @@ function renderResult() {
     const running = el != null || c.status === 'brushing';
     const src = _runningSource[c.id] || c.running_source || '';
     const cls = running ? 'brushing' : (c.status || 'running');
-    let st;
-    if (running) {
-      const sec = el != null ? Math.round(el) : Math.round(Number(c.desktop_elapsed) || 0);
-      st = '<span class="st brushing">' + (src === 'desktop' ? '桌面端刷课中' : '刷课中') + ' <span class="el">' + sec + 's</span></span>';
-    } else {
+    let st = '';
+    if (!running) {
       st = '<span class="st ' + cls + '">' + (statusText[c.status] || c.status || '—') + '</span>';
     }
+    // 运行中的“正在刷什么课程/已运行多久”只显示在账号卡片下方的运行状态框里，课程卡片不再重复显示
     const uns = c.status === 'unsynced';
     const pct = uns ? 0 : Math.max(0, Math.min(100, Number(c.progress) || 0));
     const done = Number(c.done) || 0, total = Number(c.total) || 0;
@@ -623,18 +639,21 @@ function renderRunningBanner() {
   if (!box || !txt) return;
   if (!_account || !_runningList.length) {
     box.classList.remove('active');
-    txt.textContent = _account ? '空闲' : '空闲（输入学号查询后显示当前账号的运行状态）';
+    txt.innerHTML = '<div class="run-main">空闲</div>';
     return;
   }
   box.classList.add('active');
-  const parts = _runningList.map((r) => {
+  // 不显示账号；主行只显示课程 + 当前正在进行的任务点，已运行/任务点进度放下面一行
+  txt.innerHTML = _runningList.map((r) => {
     const sec = (elapsedOf(r.course_ref) != null ? elapsedOf(r.course_ref) : Number(r.elapsed || 0));
-    const st = r.state === 'paused' ? '已暂停' : '正在刷';
-    const prog = (Number(r.total) > 0 ? ' · ' + (Number(r.done) || 0) + '/' + Number(r.total) + ' 任务点' : '');
-    return (r.account_name ? r.account_name + ' / ' : '') + (r.course_name || ('课程#' + r.course_ref)) +
-      '（' + st + ' · 已运行 ' + Math.round(sec) + 's' + prog + '）';
-  });
-  txt.textContent = '正在刷课：' + parts.join('；');
+    const pu = r.state === 'paused';
+    const course = esc(r.course_name || ('课程#' + r.course_ref));
+    const task = esc(r.current_task || (pu ? '已暂停' : '正在切换任务点…'));
+    const main = course + ' · ' + (pu ? '已暂停：' : '正在刷：') + task;
+    const sub = fmtElapsed(sec) +
+      (Number(r.total) > 0 ? ' · ' + (Number(r.done) || 0) + '/' + Number(r.total) + ' 任务点' : '');
+    return '<div class="run-item"><div class="run-main">' + main + '</div><div class="run-sub">' + esc(sub) + '</div></div>';
+  }).join('');
 }
 
 /* ------------------------------------------------------------ 复制（地址 / 摘要） */
@@ -768,7 +787,7 @@ setInterval(() => {
     const art = el.closest('.course');
     if (!art) return;
     const sec = elapsedOf(parseInt(art.dataset.ref, 10));
-    if (sec != null) el.textContent = Math.round(sec) + 's';
+    if (sec != null) el.textContent = fmtElapsed(sec);
   });
   renderRunningBanner();
 }, 1000);

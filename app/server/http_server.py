@@ -57,7 +57,7 @@ _running_lock = threading.Lock()
 # 当前服务实例与监听参数（网页端改端口时要先停旧的再起新的）。
 _httpd: ThreadingHTTPServer | None = None          # 查课端口（或单端口兼容模式）
 _admin_httpd: ThreadingHTTPServer | None = None    # 后台端口（双端口模式）
-_notice_httpd: ThreadingHTTPServer | None = None   # 永久封禁提示页面端口（第三个监听）
+_notice_httpd: ThreadingHTTPServer | None = None   # 黑名单提示页面端口（第三个监听）
 _order_httpd: ThreadingHTTPServer | None = None    # 自助下单端口（第四个监听，默认 8888）
 _host = "127.0.0.1"
 _port = 8600
@@ -225,7 +225,7 @@ def _load_manual_bans() -> None:
     fresh: dict[str, float] = {}
     for r in rows:
         until = float(r.get("banned_until") or 0.0)
-        if until == 0.0 or until > now:
+        if until > now:
             fresh[str(r.get("ip") or "")] = until
         else:
             try:
@@ -255,6 +255,111 @@ def _valid_ip(ip: str) -> bool:
         return False
 
 
+def _ip_in_table(table: str, ip: str) -> bool:
+    if table not in ("ip_blacklist", "ip_whitelist"):
+        return False
+    try:
+        return db.query_one(f"SELECT 1 AS x FROM {table} WHERE ip=? LIMIT 1", (str(ip or "").strip(),)) is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _ip_list_rows(table: str) -> list[dict]:
+    if table not in ("ip_blacklist", "ip_whitelist"):
+        return []
+    try:
+        return [dict(r) for r in db.query(f"SELECT ip, note, actor, created_at FROM {table} ORDER BY created_at DESC, ip")]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _clear_ip_runtime(ip: str, now: float | None = None) -> None:
+    now = time.time() if now is None else float(now)
+    with _rate_lock:
+        _manual_bans.pop(ip, None)
+        st = _rate_state.get(ip)
+        if st is not None:
+            st["banned_until"] = 0.0
+            st["strikes"] = []
+            st["tokens"] = RATE_BUCKET_CAPACITY
+            st["ts"] = now
+
+
+def _ip_list_change(action: str, ip: str, actor: str = "desktop", note: str = "") -> dict:
+    target = str(ip or "").strip()
+    if not _valid_ip(target):
+        return {"ok": False, "error": "bad_ip", "message": "IP 地址格式不正确"}
+    actor = str(actor or "desktop")[:64]
+    note = str(note or "")[:120]
+    try:
+        if action in ("blacklist_add", "whitelist_add"):
+            add_t, del_t = ("ip_blacklist", "ip_whitelist") if action == "blacklist_add" else ("ip_whitelist", "ip_blacklist")
+            db.execute(f"INSERT INTO {add_t}(ip,note,actor,created_at) VALUES(?,?,?,datetime('now','localtime')) "
+                       "ON CONFLICT(ip) DO UPDATE SET note=excluded.note, actor=excluded.actor, created_at=excluded.created_at",
+                       (target, note, actor))
+            db.execute(f"DELETE FROM {del_t} WHERE ip=?", (target,))
+            if action == "blacklist_add":
+                _clear_ip_runtime(target)  # 黑名单由独立名单接管，清除旧定时/自动状态
+                # 兼容旧表读取：portal_ban 同步写 banned_until=0 的镜像行（重启时迁移会忽略/清理）
+                try:
+                    db.execute("INSERT INTO portal_ban(ip,banned_until,reason,actor,created_at,updated_at) "
+                               "VALUES(?,0,?,?,datetime('now','localtime'),datetime('now','localtime')) "
+                               "ON CONFLICT(ip) DO UPDATE SET banned_until=0, reason=excluded.reason, actor=excluded.actor",
+                               (target, note or "blacklist", actor))
+                except Exception:  # noqa: BLE001
+                    pass
+            else:
+                _clear_ip_runtime(target)
+                db.execute("DELETE FROM portal_ban WHERE ip=?", (target,))
+        elif action == "blacklist_remove":
+            db.execute("DELETE FROM ip_blacklist WHERE ip=?", (target,))
+            db.execute("DELETE FROM portal_ban WHERE ip=?", (target,))
+        elif action == "whitelist_remove":
+            db.execute("DELETE FROM ip_whitelist WHERE ip=?", (target,))
+        else:
+            return {"ok": False, "error": "bad_action"}
+    except Exception:  # noqa: BLE001
+        logger.exception("ip list change failed")
+        return {"ok": False, "error": "db_error", "message": "名单写入数据库失败"}
+    label = {"blacklist_add": "加入黑名单", "blacklist_remove": "移出黑名单", "whitelist_add": "加入白名单", "whitelist_remove": "移出白名单"}[action]
+    try:
+        _vpath = {"blacklist_add": "manual_ban", "blacklist_remove": "manual_unban"}.get(action, action)
+        db.execute("INSERT INTO portal_visit(ip,method,path,query_key,status,ua) VALUES(?,?,?,?,?,?)",
+                   (target, "ADMIN", _vpath, "", 200, actor[:180]))
+        _logmsg = f"管理员 {actor} 将 IP {target} {label}"
+        if action == "blacklist_add":
+            _logmsg = f"管理员 {actor} 手动封禁 IP {target}（加入黑名单）"
+        elif action == "blacklist_remove":
+            _logmsg = f"管理员 {actor} 手动解禁 IP {target}（移出黑名单）"
+        _log_event("WARN" if action.endswith("_add") else "INFO", _logmsg)
+        if action == "blacklist_add":
+            _push_security_notify("CxStudy 安全告警：IP 被加入黑名单",
+                                  f"**查课端口 IP 黑名单**\n\n- IP：{target}\n- 操作者：{actor}\n- 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}")
+    except Exception:  # noqa: BLE001
+        logger.exception("record ip list change failed")
+    return {"ok": True, "ip": target, "action": action, "blacklisted": action == "blacklist_add",
+            "whitelisted": action == "whitelist_add",
+            "manual": action == "blacklist_add", "indefinite": action == "blacklist_add",
+            "permanent": action == "blacklist_add", "banned_until": 0.0,
+            "scope": "黑名单" if action == "blacklist_add" else "白名单" if action == "whitelist_add" else ""}
+
+
+def blacklist_add(ip: str, actor: str = "desktop", note: str = "") -> dict:
+    return _ip_list_change("blacklist_add", ip, actor, note)
+
+
+def blacklist_remove(ip: str, actor: str = "desktop") -> dict:
+    return _ip_list_change("blacklist_remove", ip, actor)
+
+
+def whitelist_add(ip: str, actor: str = "desktop", note: str = "") -> dict:
+    return _ip_list_change("whitelist_add", ip, actor, note)
+
+
+def whitelist_remove(ip: str, actor: str = "desktop") -> dict:
+    return _ip_list_change("whitelist_remove", ip, actor)
+
+
 def _portal_ip_check(ip: str, now: float | None = None) -> tuple[bool, int, int, bool]:
     """查课端口按来源 IP 的限速判定。
 
@@ -265,6 +370,11 @@ def _portal_ip_check(ip: str, now: float | None = None) -> tuple[bool, int, int,
     到期后额度与计数自动重置。返回 (allowed, retry_after_seconds, strikes, just_banned)。
     """
     now = time.time() if now is None else float(now)
+    ip = str(ip or "").strip()
+    if _ip_in_table("ip_whitelist", ip):
+        return True, 0, 0, False
+    if _ip_in_table("ip_blacklist", ip):
+        return False, 3600, 0, False
     with _rate_lock:
         manual = _manual_bans.get(ip)
         if manual is not None:
@@ -312,22 +422,25 @@ def _ip_ban_info(ip: str, now: float | None = None) -> dict:
     - manual=False：自动限速封禁（10 分钟，内存态）。
     """
     now = time.time() if now is None else float(now)
-    ip = str(ip or "")
+    ip = str(ip or "").strip()
+    wl = _ip_in_table("ip_whitelist", ip)
+    bl = _ip_in_table("ip_blacklist", ip)
+    if wl:
+        return {"banned": False, "manual": False, "indefinite": False, "permanent": False,
+                "remaining": 0, "whitelisted": True}
+    if bl:
+        # 兼容旧字段名：permanent=True 现在表示「黑名单」
+        return {"banned": True, "manual": True, "indefinite": True, "permanent": True, "remaining": 0}
     with _rate_lock:
         manual = _manual_bans.get(ip)
-        if manual is not None:
-            if manual == 0.0:
-                # 手动永久封禁：查课端口会直接跳转到独立端口的「永久封禁」提示页面，直到管理员解禁
-                return {"banned": True, "manual": True, "indefinite": True, "permanent": True, "remaining": 0}
-            if manual > now:
-                return {"banned": True, "manual": True, "indefinite": False, "permanent": False,
-                        "remaining": int(manual - now) + 1}
+        if manual is not None and manual > now:
+            return {"banned": True, "manual": True, "indefinite": False, "permanent": False,
+                    "remaining": int(manual - now) + 1}
         st = _rate_state.get(ip)
         if st and st.get("banned_until", 0.0) > now:
             return {"banned": True, "manual": False, "indefinite": False, "permanent": False,
                     "remaining": int(st["banned_until"] - now) + 1}
     return {"banned": False, "manual": False, "indefinite": False, "permanent": False, "remaining": 0}
-
 
 def _banned_ip_count(now: float | None = None) -> int:
     """当前处于封禁状态的 IP 数（自动封禁 + 管理员手动封禁，去重）。"""
@@ -335,7 +448,12 @@ def _banned_ip_count(now: float | None = None) -> int:
     with _rate_lock:
         auto = {ip for ip, st in _rate_state.items() if st.get("banned_until", 0.0) > now}
         manual = {ip for ip, until in _manual_bans.items() if until == 0.0 or until > now}
-    return len(auto | manual)
+    try:
+        bl = {str(r["ip"]) for r in db.query("SELECT ip FROM ip_blacklist")}
+        wl = {str(r["ip"]) for r in db.query("SELECT ip FROM ip_whitelist")}
+    except Exception:  # noqa: BLE001
+        bl, wl = set(), set()
+    return len(((auto | manual) - wl) | bl)
 
 
 def _ip_banned_remaining(ip: str, now: float | None = None) -> int:
@@ -358,7 +476,10 @@ def manual_ban_ip(ip: str, minutes: int | None = None, actor: str = "desktop", r
         mins = int(minutes) if minutes not in (None, "") else 0
     except (TypeError, ValueError):
         mins = 0
-    until = (now + mins * 60.0) if mins > 0 else 0.0
+    if mins <= 0:
+        # 永久封禁功能已改为黑名单：兼容旧调用，直接加入黑名单
+        return blacklist_add(target, actor=actor, note=str(reason or "manual"))
+    until = now + mins * 60.0
     try:
         db.execute(
             "INSERT INTO portal_ban(ip,banned_until,reason,actor,created_at,updated_at) "
@@ -375,13 +496,13 @@ def manual_ban_ip(ip: str, minutes: int | None = None, actor: str = "desktop", r
         st = _rate_state.get(target)
         if st is not None:
             st["strikes"] = []
-    scope = ("永久（直到手动解禁）" if until == 0.0 else f"{mins} 分钟")
+    scope = f"{mins} 分钟"
     try:
         db.execute("INSERT INTO portal_visit(ip,method,path,query_key,status,ua) VALUES(?,?,?,?,?,?)",
                    (target, "ADMIN", "manual_ban", scope, 200, str(actor or "")[:180]))
         _log_event("WARN", f"管理员 {actor} 手动封禁 IP {target}：{scope}")
         _push_security_notify(
-            "CxStudy 安全告警：IP 被永久封禁" if until == 0.0 else "CxStudy 安全告警：IP 被封禁",
+            "CxStudy 安全告警：IP 被封禁",
             f"**查课端口 IP 封禁**\n\n- IP：{target}\n- 范围：{scope}\n- 操作者：{actor}\n- 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}")
     except Exception:  # noqa: BLE001
         logger.exception("record manual ban failed")
@@ -391,14 +512,8 @@ def manual_ban_ip(ip: str, minutes: int | None = None, actor: str = "desktop", r
 
 
 def permanent_ban_ip(ip: str, actor: str = "desktop") -> dict:
-    """永久封禁 IP（直到管理员解禁）。
-
-    被永久封禁的 IP 访问查课端口时，服务端返回 302 跳转到独立的封禁提示端口页面
-    （默认 8602），页面显示「您的IP已被永久封禁，如有问题请联系管理员」。
-    与自动限速封禁（10 分钟，429）和定时手动封禁（minutes>0，429）区分；仅作用于查课端口。
-    """
-    return manual_ban_ip(ip, minutes=None, actor=actor, reason="permanent")
-
+    """兼容旧接口：永久封禁已由 IP 黑名单替代（等同 blacklist_add）。"""
+    return blacklist_add(ip, actor=actor, note="legacy-permanent-ban")
 
 def manual_unban_ip(ip: str, actor: str = "desktop") -> dict:
     """管理员手动解禁 IP：清除手动封禁（portal_ban）并同时解除该 IP 的自动限速封禁。"""
@@ -407,8 +522,10 @@ def manual_unban_ip(ip: str, actor: str = "desktop") -> dict:
         return {"ok": False, "error": "bad_ip", "message": "IP 地址格式不正确"}
     now = time.time()
     was_banned = False
+    was_black = _ip_in_table("ip_blacklist", target)
     try:
         db.execute("DELETE FROM portal_ban WHERE ip=?", (target,))
+        db.execute("DELETE FROM ip_blacklist WHERE ip=?", (target,))
     except Exception:  # noqa: BLE001
         logger.exception("manual unban delete failed")
         return {"ok": False, "error": "db_error", "message": "解禁写入数据库失败"}
@@ -423,7 +540,7 @@ def manual_unban_ip(ip: str, actor: str = "desktop") -> dict:
             st["strikes"] = []
             st["tokens"] = RATE_BUCKET_CAPACITY
             st["ts"] = now
-    was_banned = bool(manual_banned or auto_banned)
+    was_banned = bool(manual_banned or auto_banned or was_black)
     try:
         db.execute("INSERT INTO portal_visit(ip,method,path,query_key,status,ua) VALUES(?,?,?,?,?,?)",
                    (target, "ADMIN", "manual_unban", "", 200, str(actor or "")[:180]))
@@ -792,7 +909,7 @@ def _all_running_payload(refs: set[int] | None = None) -> list[dict]:
         out.append({"course_ref": ref, "course_name": c.get("name") or f"课程#{ref}",
                     "account_id": aid, "account_name": _account_name(aid) if aid else "",
                     "elapsed": round(elapsed, 1), "source": "web", "state": "running",
-                    "done": 0, "total": 0})
+                    "done": 0, "total": 0, "current_task": ""})
     for u in _desktop_units():
         try:
             ref = int(u.get("course_ref") or 0)
@@ -806,7 +923,8 @@ def _all_running_payload(refs: set[int] | None = None) -> list[dict]:
                     "account_id": aid, "account_name": _account_name(aid) if aid else "",
                     "elapsed": round(float(u.get("elapsed") or 0), 1), "source": "desktop",
                     "state": u.get("state") or "running",
-                    "done": int(u.get("done") or 0), "total": int(u.get("total") or 0)})
+                    "done": int(u.get("done") or 0), "total": int(u.get("total") or 0),
+                    "current_task": str(u.get("current_task") or "")})
     return out
 
 
@@ -2094,7 +2212,7 @@ class Handler(BaseHTTPRequestHandler):
             return False
         info = _ip_ban_info(ip)
         if info["banned"] and info.get("permanent") and _notice_httpd is not None:
-            # 永久封禁：直接 302 到独立的封禁提示端口页面（页面显示「您的IP已被永久封禁，如有问题请联系管理员」）
+            # 永久封禁：直接 302 到独立的封禁提示端口页面（页面显示「您的IP已被列入黑名单，如有问题请联系管理员」）
             hostname = _public_host()
             loc = f"http://{hostname}:{_notice_port}/"
             self.send_response(302)
@@ -2234,7 +2352,7 @@ class Handler(BaseHTTPRequestHandler):
                 logger.exception("load blocked.html failed")
                 page = ("<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\"><title>访问受限</title>"
                         "<body style=\"font-family:sans-serif;text-align:center;padding:60px\">"
-                        "<h1>您的IP已被永久封禁，如有问题请联系管理员</h1></body></html>")
+                        "<h1>您的IP已被列入黑名单，如有问题请联系管理员</h1></body></html>")
             return self._html(page.encode("utf-8"))
         # 未封禁访问者：进入独立 IP 访问管理后台
         self.send_response(302)
@@ -2284,6 +2402,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"ok": True, "visits": [dict(r) for r in visits], "ips": ips,
                            "daily": [dict(r) for r in daily], "distinct_ips": distinct,
                            "visits_today": today, "banned_ips": _banned_ip_count(),
+                           "blacklist": _ip_list_rows("ip_blacklist"), "whitelist": _ip_list_rows("ip_whitelist"),
                            "server_time": time.strftime("%Y-%m-%d %H:%M:%S")})
 
     def _ipadmin_post(self, u):
@@ -2316,10 +2435,26 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": "must_change_password", "message": "首次登录需先修改初始密码"}, 403)
         actor = str(cur.get("username") or "admin")
         target = str(body.get("ip") or "").strip()
-        if path == "/api/ipadmin/ban":
-            res = permanent_ban_ip(target, actor=actor)
+        note = str(body.get("note") or "").strip()[:120]
+        if path in ("/api/ipadmin/blacklist/add", "/api/ipadmin/ban"):
+            res = blacklist_add(target, actor=actor, note=note)
             if res.get("ok"):
-                _audit(actor, "IP 管理系统永久封禁", target, ip=ip)
+                _audit(actor, "IP 加入黑名单", target, ip=ip)
+            return self._json(res)
+        if path == "/api/ipadmin/blacklist/remove":
+            res = blacklist_remove(target, actor=actor)
+            if res.get("ok"):
+                _audit(actor, "IP 移出黑名单", target, ip=ip)
+            return self._json(res)
+        if path in ("/api/ipadmin/whitelist/add",):
+            res = whitelist_add(target, actor=actor, note=note)
+            if res.get("ok"):
+                _audit(actor, "IP 加入白名单", target, ip=ip)
+            return self._json(res)
+        if path == "/api/ipadmin/whitelist/remove":
+            res = whitelist_remove(target, actor=actor)
+            if res.get("ok"):
+                _audit(actor, "IP 移出白名单", target, ip=ip)
             return self._json(res)
         if path == "/api/ipadmin/unban":
             res = manual_unban_ip(target, actor=actor)
@@ -2699,7 +2834,7 @@ def get_admin_port() -> int:
 
 
 def get_notice_port() -> int:
-    """永久封禁提示页面端口；单端口兼容模式未启动时返回 0。"""
+    """黑名单提示页面端口；单端口兼容模式未启动时返回 0。"""
     return int(_notice_port) if _notice_httpd is not None else 0
 
 
@@ -2752,7 +2887,7 @@ def main() -> None:
     p.add_argument("--port", type=int, default=8600, help="查课端口（学员页，无口令，记录访问 IP）")
     p.add_argument("--admin-port", type=int, default=8601, help="后台端口（/admin，账号登录 + 可选口令）")
     p.add_argument("--notice-port", type=int, default=8602,
-                   help="永久封禁提示页面端口（被永久封禁的 IP 访问查课端口会 302 跳转到此端口）")
+                   help="黑名单提示页面端口（被列入黑名单的 IP 访问查课端口会 302 跳转到此端口）")
     p.add_argument("--token", default="", help="后台访问口令（非回环监听且不填时自动生成；查课端口不需要）")
     p.add_argument("--db", default="", help="cxstudy.db 路径（默认 data/cxstudy.db）")
     args = p.parse_args()
@@ -2772,7 +2907,7 @@ def main() -> None:
     if effective_token and _admin_require_token():
         admin_url += f"?token={effective_token}"
     print(f"后台管理（账号登录）：{admin_url}")
-    print(f"永久封禁提示页端口：{get_notice_port()}（被永久封禁的 IP 访问查课端口会自动跳转到此端口）")
+    print(f"黑名单提示页端口：{get_notice_port()}（被列入黑名单的 IP 访问查课端口会自动跳转到此端口）")
     if effective_token and effective_token != args.token:
         print("已为非回环监听自动生成后台访问口令（仅保护后台端口，查课页不受影响）。")
     if bootstrap:
