@@ -283,6 +283,14 @@
     .chap-row.next { background:rgba(169,102,10,.07); }
     @media (prefers-reduced-transparency: reduce) { .topbar { background:var(--chrome); } }
   }
+    .run-banner { display:flex; align-items:center; gap:10px; margin:0 0 14px; padding:12px 16px; border-radius:12px;
+      background:rgba(31,111,235,.14); border:1px solid rgba(76,141,255,.38); color:var(--text,#e6edf7);
+      font-size:14px; line-height:1.5; box-shadow:0 2px 10px rgba(0,0,0,.08); }
+    .run-banner .run-dot { width:8px; height:8px; border-radius:50%; background:#6b7a90; flex:none; }
+    .run-banner.active .run-dot { background:#4c8dff; box-shadow:0 0 0 4px rgba(76,141,255,.18); animation:runPulse 1.6s ease-in-out infinite; }
+    .run-banner .run-label { font-weight:700; color:#8ab8ff; flex:none; }
+    .run-banner #runBannerText { min-width:0; overflow-wrap:anywhere; }
+    @keyframes runPulse { 0%,100%{opacity:1} 50%{opacity:.45} }
 </style>
 </head>
 <body>
@@ -301,6 +309,11 @@
   </div>
 
   <main class="wrap">
+    <div id="runBanner" class="run-banner" role="status" aria-live="polite">
+      <span class="run-dot" aria-hidden="true"></span>
+      <span class="run-label">运行状态</span>
+      <span id="runBannerText">空闲</span>
+    </div>
     <section class="hero">
       <h2>查课程进度</h2>
       <p>输入学号或账号，查看每门课的任务点完成情况。数据来自学习通服务端，可手动回源刷新；同一设备会记住上次查询的学号。</p>
@@ -340,7 +353,10 @@ let _scope = '';         // 最近一次 lookup 签发的只读凭证（只能�
 let _queryKey = '';      // 最近一次查询用的学号/账号（轮询兜底）
 let _running = {};       // course_ref -> 已跑秒数（以 _runningAt 为基准；网页端重刷 + 桌面端调度器运行单元）
 let _runningSource = {}; // course_ref -> 'web' | 'desktop'
+let _runningList = [];   // 当前正在刷的课程列表（用于顶部蓝色运行状态框）
 let _runningAt = 0;
+let _refreshBusy = false;       // 回源刷新进行中（防重入）
+let _lastAutoRefreshAt = Date.now(); // 最近一次回源刷新时间（默认每 5 分钟自动刷新）
 let _expanded = new Set();   // 展开的课程 id（轮询重绘后保持展开）
 let _chars = {};             // course_ref -> 章节数据缓存
 let _queried = false;
@@ -420,10 +436,12 @@ async function doQuery() {
     }
     _account = r; _expanded.clear(); _chars = {};
     _scope = r.scope || ''; _queryKey = key;
+    _lastAutoRefreshAt = Date.now();
     _prevSnapshot = readSnapshot(key);
     try { localStorage.setItem(LS_LAST, key); } catch (e) { /* 忽略 */ }
     await loadRunning();
     renderResult();
+    renderRunningBanner();
     saveSnapshot(key);
     if (Date.now() < _refreshUntil) setRefreshCooldown(_refreshUntil);
     else { $('btn-refresh').disabled = false; $('btn-refresh').textContent = '刷新进度'; }
@@ -593,10 +611,29 @@ function toggleChapters(el, course) {
 async function loadRunning() {
   try {
     const list = await jget('/api/running' + (_scope ? '?scope=' + encodeURIComponent(_scope) : ''));
-    _running = {}; _runningSource = {};
-    for (const r of list) { _running[r.course_ref] = r.elapsed; _runningSource[r.course_ref] = r.source || 'web'; }
+    _running = {}; _runningSource = {}; _runningList = Array.isArray(list) ? list : [];
+    for (const r of _runningList) { _running[r.course_ref] = r.elapsed; _runningSource[r.course_ref] = r.source || 'web'; }
     _runningAt = Date.now();
   } catch (e) { /* 忽略 */ }
+  renderRunningBanner();
+}
+function renderRunningBanner() {
+  const box = $('runBanner'), txt = $('runBannerText');
+  if (!box || !txt) return;
+  if (!_account || !_runningList.length) {
+    box.classList.remove('active');
+    txt.textContent = _account ? '空闲' : '空闲（输入学号查询后显示当前账号的运行状态）';
+    return;
+  }
+  box.classList.add('active');
+  const parts = _runningList.map((r) => {
+    const sec = (elapsedOf(r.course_ref) != null ? elapsedOf(r.course_ref) : Number(r.elapsed || 0));
+    const st = r.state === 'paused' ? '已暂停' : '正在刷';
+    const prog = (Number(r.total) > 0 ? ' · ' + (Number(r.done) || 0) + '/' + Number(r.total) + ' 任务点' : '');
+    return (r.account_name ? r.account_name + ' / ' : '') + (r.course_name || ('课程#' + r.course_ref)) +
+      '（' + st + ' · 已运行 ' + Math.round(sec) + 's' + prog + '）';
+  });
+  txt.textContent = '正在刷课：' + parts.join('；');
 }
 
 /* ------------------------------------------------------------ 复制（地址 / 摘要） */
@@ -650,25 +687,30 @@ function setRefreshCooldown(untilMs) {
   tick();
   if (_refreshUntil > Date.now()) _refreshTimer = setInterval(tick, 500);
 }
-async function doRefresh() {
-  if (!_account || !_scope) return;
+async function doRefresh(silent, auto) {
+  if (!_account || !_scope || _refreshBusy) return;
+  if (silent === true && document.hidden) return;
+  _refreshBusy = true;
   const btn = $('btn-refresh');
-  btn.disabled = true; btn.textContent = '正在回源刷新…';
+  if (!silent) { btn.disabled = true; btn.textContent = '正在回源刷新…'; }
   try {
     const r = await jpost('/api/refresh?account_id=' + encodeURIComponent(_account.account_id) + '&scope=' + encodeURIComponent(_scope));
     if (!r || r.ok === false) throw Object.assign(new Error((r && (r.message || r.error)) || '刷新失败'), { data: r || {} });
-    tip('已回源刷新：更新 ' + (r.updated || 0) + ' 门课程' + (r.errors ? ('，' + r.errors + ' 门失败') : ''), !!r.errors, !r.errors);
-    await reloadAccount(false);
+    _lastAutoRefreshAt = Date.now();
+    if (!silent) tip('已回源刷新：更新 ' + (r.updated || 0) + ' 门课程' + (r.errors ? ('，' + r.errors + ' 门失败') : ''), !!r.errors, !r.errors);
+    await reloadAccount(true);
     setRefreshCooldown(Date.now() + 60000);
   } catch (e) {
     if (e.code === 'rate_limited' || e.status === 429) {
       const remain = Number((e.data && e.data.remain) || 60);
-      tip('刷新太频繁，请 ' + remain + ' 秒后再试', true);
+      if (!silent) tip('刷新太频繁，请 ' + remain + ' 秒后再试', true);
       setRefreshCooldown(Date.now() + remain * 1000);
-    } else {
+    } else if (!silent) {
       tip('刷新失败：' + (e.message || '未知错误'), true);
-      btn.disabled = false; btn.textContent = '刷新进度';
     }
+  } finally {
+    _refreshBusy = false;
+    if (!silent) { btn.disabled = false; btn.textContent = '刷新进度'; }
   }
 }
 async function reloadAccount(silent) {
@@ -680,7 +722,17 @@ async function reloadAccount(silent) {
     if (r.found) {
       _account = r; _scope = r.scope || _scope;
       await loadRunning();
+      // 实时刷新所有已展开课程的章节进度（之前 _chars 永久缓存，导致上方总进度变了、下方章节不更新）
+      if (_expanded.size) {
+        await Promise.all(Array.from(_expanded).map(async (ref) => {
+          try {
+            const chs = await jget('/api/chapters?course_ref=' + encodeURIComponent(ref) + '&scope=' + encodeURIComponent(_scope));
+            _chars[ref] = chs || [];
+          } catch (e) { /* 保留上次章节数据 */ }
+        }));
+      }
       renderResult();
+      renderRunningBanner();
     }
   } catch (e) { if (!silent) tip('刷新失败：' + (e.message || '未知错误'), true); }
 }
@@ -700,7 +752,7 @@ function toggleShare(force) {
 $('btn-query').addEventListener('click', doQuery);
 $('account').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) doQuery(); });
 $('btn-copy').addEventListener('click', copyAddr);
-$('btn-refresh').addEventListener('click', doRefresh);
+$('btn-refresh').addEventListener('click', () => doRefresh(false));
 $('btnShare').addEventListener('click', () => toggleShare());
 $('btnShareClose').addEventListener('click', () => toggleShare(false));
 $('result').addEventListener('click', (e) => {
@@ -709,7 +761,7 @@ $('result').addEventListener('click', (e) => {
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && _shareOpen) toggleShare(false); });
 
-/* 刷课中：每 1 秒更新已跑秒数（网页端重刷 + 桌面端调度器运行单元都走这里） */
+/* 刷课中：每 1 秒更新已跑秒数 + 顶部蓝色运行状态框 */
 setInterval(() => {
   document.querySelectorAll('.st.brushing .el').forEach((el) => {
     const art = el.closest('.course');
@@ -717,13 +769,21 @@ setInterval(() => {
     const sec = elapsedOf(parseInt(art.dataset.ref, 10));
     if (sec != null) el.textContent = Math.round(sec) + 's';
   });
+  renderRunningBanner();
 }, 1000);
-/* 数据新鲜度：只要页面上有账号就每 10 秒静默重查（不再只在「网页触发的重刷」时才轮询） */
+/* 实时刷新：每 5 秒静默重查本地进度 + 已展开章节 + 运行状态（无需点刷新按钮） */
 setInterval(async () => {
-  if (!_account || _pollBusy) return;
+  if (!_account || _pollBusy || document.hidden) return;
   _pollBusy = true;
   try { await reloadAccount(true); } catch (e) { /* 忽略 */ } finally { _pollBusy = false; }
-}, 10000);
+}, 5000);
+/* 自动回源刷新：默认每 5 分钟未刷新时自动向学习通回源一次（静默，不打扰用户） */
+setInterval(() => {
+  if (!_account || !_scope || _refreshBusy || document.hidden) return;
+  if (Date.now() - _lastAutoRefreshAt >= 5 * 60 * 1000) {
+    doRefresh(true, true);
+  }
+}, 30000);
 
 /* 首屏占位：告诉用户这里能做什么（还没有查询时） */
 $('result').innerHTML = stateCard(ICON_EMPTY, '输入学号开始查课', '支持学号、手机号或账号；查询后点课程行可展开每章进度。同一设备会记住上次查询的学号。');

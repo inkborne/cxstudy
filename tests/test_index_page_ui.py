@@ -63,13 +63,14 @@ def test_lookup_page_light_theme_and_student_panel_features():
                    "localStorage.getItem(LS_LAST)", "cx_last_account",
                    "readSnapshot(", "saveSnapshot(", "delta up", "chap-next", "下一章：",
                    "桌面端刷课中", "unsynced: '未同步'", "未同步",
-                   "doRefresh()", "/api/refresh?account_id=", "rate_limited",
+                   "async function doRefresh(silent, auto)", "/api/refresh?account_id=", "rate_limited",
+                   'id="runBanner"', "正在刷课：", "5 * 60 * 1000", "renderRunningBanner",
                    "location.origin + location.pathname", "reloadAccount(",
                    "/api/qr.png"):
         assert marker in HTML, marker
     # 轮询不再以「有网页端重刷在跑」为前提
     assert "if (!Object.keys(_running).length || !_account) return;" not in HTML
-    assert "if (!_account || _pollBusy) return;" in HTML
+    assert "if (!_account || _pollBusy || document.hidden) return;" in HTML
 
 
 def test_admin_page_console_and_light_theme_markers():
