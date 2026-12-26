@@ -749,6 +749,11 @@ class ChaoxingAPI:
             if "filed" in remote:
                 return bool(remote.get("filed"))
             return None
+        # 视频/音频：卡片 has_job=True 说明该任务点服务端仍挂着未完成（即使 filed/播放进度看似 true），
+        # 必须判未完成让 precheck 重新排队，否则会出现「本地 done、章节还差 1 个视频」。
+        if remote.get("task_type") in (TaskType.VIDEO.value, TaskType.AUDIO.value):
+            if remote.get("has_job") is True:
+                return False
         if "filed" in remote:
             return bool(remote.get("filed"))
         prop = (remote.get("extra") or {}).get("property") or {}
