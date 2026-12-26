@@ -114,6 +114,9 @@ class AnswerSource(str, Enum):
 
 # ---------------------------------------------------------------- 默认配置
 DEFAULT_CONFIG: dict[str, str] = {
+    "mcp.enabled": "0",
+    "mcp.port": "8765",
+    "mcp.token": "",
     "legal.disclaimer_version": "",
     "study.max_concurrency": "3",          # 线程池并发数 2~5
     "study.speed_mode": "0",              # 1=秒刷（HTTP 直发上报，不开浏览器）

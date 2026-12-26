@@ -365,6 +365,13 @@ def main() -> int:
     # 显式预热 PageRunnerService 单例：必须在 GUI 主线程创建，否则它会在
     # QThreadPool 工作线程被首次创建——QTimer 无事件循环、信号永不派发。
     PageRunnerService.instance(window.profiles())
+    try:
+        from app.server import mcp_server
+
+        mcp_server.apply_config()
+        app.aboutToQuit.connect(mcp_server.stop)
+    except Exception as exc:
+        emit_log("WARN", "app", f"启动 MCP 服务失败：{exc}")
     window.show()
     _trace(f"window shown {window.width()}x{window.height()}")
 

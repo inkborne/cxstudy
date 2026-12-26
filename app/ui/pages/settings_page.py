@@ -121,6 +121,34 @@ class SettingsPage(QWidget):
             last=True,
         )
 
+        mcp, mcp_body = self._card(
+            "MCP 服务（AI 客户端接入）",
+            "把 CxStudy 作为本机 MCP Server（Streamable HTTP，只读工具），供 Claude/Cursor 等支持 MCP 的 AI 客户端调用查询。",
+        )
+        self.mcp_enabled = self._check("mcp.enabled", "开启 MCP 服务（本机 Streamable HTTP）")
+        self.mcp_enabled.setToolTip(
+            "默认关闭。勾选后立即在 127.0.0.1 上启动 MCP 服务；只监听本机回环地址，不暴露到局域网/公网。"
+            "支持 initialize / tools/list / tools/call / resources/list。")
+        self._add_setting(
+            mcp_body, "启用 MCP 服务",
+            "开启后 AI 客户端可连接 http://127.0.0.1:<端口>/mcp 查询账号、课程、运行状态、日志和 IP 名单。",
+            self.mcp_enabled,
+        )
+        self._add_setting(
+            mcp_body, "MCP 端口",
+            "默认 8765；修改端口后点「保存配置」重启 MCP 服务。",
+            self._spin("mcp.port", 1024, 65535),
+        )
+        self._add_setting(
+            mcp_body, "访问 Token（可选）",
+            "留空则仅本机任意客户端可连；填写后客户端需带 Authorization: Bearer <token>。",
+            self._line("mcp.token", ""), last=True,
+        )
+        self.mcp_hint = QLabel("当前 MCP：默认关闭。端点 http://127.0.0.1:8765/mcp（保存/勾选后生效）。")
+        self.mcp_hint.setObjectName("dashHint")
+        self.mcp_hint.setWordWrap(True)
+        mcp_body.addWidget(self.mcp_hint)
+
         media, media_body = self._card(
             "视频与媒体",
             "HTTP 秒刷、页面倍速播放和失败回退分别控制，可自由组合。",
@@ -403,6 +431,7 @@ class SettingsPage(QWidget):
         self.hint.setObjectName("infoBanner")
         self.hint.setWordWrap(True)
         grid.addWidget(self.hint, 6, 0, 1, 2)
+        grid.addWidget(mcp, 7, 0, 1, 2)
 
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
@@ -659,6 +688,25 @@ class SettingsPage(QWidget):
                          "至少需要保留一个答题来源，本次关闭操作已撤销")
                 return
         ConfigRepo.set(key, "1" if checked else "0")
+        if key in ("mcp.enabled", "mcp.port", "mcp.token"):
+            self._apply_mcp()
+
+    def _apply_mcp(self) -> None:
+        """立即应用 MCP 设置（开启/关闭/改端口/改 token 后重启服务）。"""
+        try:
+            from ...server import mcp_server  # noqa: PLC0415
+            st = mcp_server.apply_config()
+            if getattr(self, "mcp_hint", None) is not None:
+                if st.get("enabled"):
+                    self.mcp_hint.setText(
+                        f"当前 MCP：已开启 · 端点 {st.get('endpoint') or ('http://127.0.0.1:' + str(st.get('port')) + '/mcp')}"
+                        + (" · 需要 Bearer Token 鉴权" if st.get("auth") else " · 无 Token（仅本机）"))
+                else:
+                    err = st.get("error")
+                    self.mcp_hint.setText("当前 MCP：未开启" + (f"（启动失败：{err}）" if err else " · 勾选「启用 MCP 服务」即可启动"))
+        except Exception as exc:  # noqa: BLE001
+            if getattr(self, "mcp_hint", None) is not None:
+                self.mcp_hint.setText(f"当前 MCP：应用设置失败：{exc}")
 
     def _line(self, key: str, value: str = "") -> QLineEdit:
         widget = QLineEdit(value)
@@ -739,6 +787,10 @@ class SettingsPage(QWidget):
                 widget.setText(str(value))
         if hasattr(self, "hint"):
             self.hint.setText("已读取本地配置。开关即时保存，其他参数点击“保存配置”后写入。")
+        try:
+            self._apply_mcp()
+        except Exception:  # noqa: BLE001
+            pass
         self._sync_ai_controls(self.use_ai.isChecked())
         self._refresh_daxue_status()
         self._refresh_schedule_state()
@@ -876,6 +928,7 @@ class SettingsPage(QWidget):
         self._refresh_daxue_status()
         self._refresh_schedule_state()
         self._refresh_notify_state()
+        self._apply_mcp()
         emit_log("INFO", "config", "配置已保存")
         self.hint.setText("配置已保存。并发数在下次提交任务时生效，其余参数在下一轮任务开始时生效。")
         self.saved.emit()

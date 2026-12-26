@@ -1,0 +1,51 @@
+import json, socket, urllib.request
+from pathlib import Path
+from app.core import db
+from app.core.repo import ConfigRepo, AccountRepo, CourseRepo
+from app.server import mcp_server
+
+
+def _free_port():
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
+
+
+def _post(url, payload, token=""):
+    data = json.dumps(payload).encode()
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def test_mcp_server_initialize_tools_and_resources(tmp_path):
+    db.init_db(tmp_path / "mcp.db")
+    aid = AccountRepo.upsert(uid="uidMCP", phone="13800009999", extra={"name": "测试同学", "uname": "2025999999"}, state="online")
+    cref = CourseRepo.upsert(aid, "cid", "clz", "测试课程", status="running")
+    port = _free_port()
+    ConfigRepo.set("mcp.enabled", "1"); ConfigRepo.set("mcp.port", str(port)); ConfigRepo.set("mcp.token", "tok123")
+    try:
+        st = mcp_server.apply_config()
+        assert st["ok"] if "ok" in st else st["enabled"] is True
+        assert st["port"] == port and st["auth"] is True
+        url = f"http://127.0.0.1:{port}/mcp"
+        r = _post(url, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}, "tok123")
+        assert r["result"]["serverInfo"]["name"] == "cxstudy"
+        tl = _post(url, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, "tok123")
+        names = {t["name"] for t in tl["result"]["tools"]}
+        assert {"get_server_status", "list_accounts", "list_courses", "get_running", "lookup_account", "get_recent_logs"} <= names
+        tc = _post(url, {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "lookup_account", "arguments": {"query": "2025999999"}}}, "tok123")
+        assert tc["result"]["isError"] is False
+        payload = json.loads(tc["result"]["content"][0]["text"])
+        assert payload["ok"] and payload["account"]["name"] == "测试同学"
+        rl = _post(url, {"jsonrpc": "2.0", "id": 4, "method": "resources/list"}, "tok123")
+        assert any(x["uri"] == "cxstudy://courses" for x in rl["result"]["resources"])
+        # 未带 token 401
+        try:
+            _post(url, {"jsonrpc": "2.0", "id": 5, "method": "tools/list"})
+            raise AssertionError("expected 401")
+        except urllib.error.HTTPError as e:
+            assert e.code == 401
+    finally:
+        mcp_server.stop()
+        ConfigRepo.set("mcp.enabled", "0")
