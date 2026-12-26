@@ -11,7 +11,7 @@
 0.2 **凭据托管责任**：自助下单/账号登录功能会将学员账号密码（加密字段 `pwd_enc`）、Cookie 与会话保存在运营方本地数据库中。运营方必须取得学员明确告知与授权，遵守个人信息保护相关法律，提供删除机制，并自行承担数据泄露、账号争议与平台处罚责任；维护者不承担运营方收集、存储、使用他人账号信息的责任。  
 0.3 **本地加密边界**：`data/secret.key` 与 `data/cxstudy.db` 同目录存放，AES-GCM 仅用于避免数据库中出现可读明文，**不能防御整个 `data/` 目录、本机磁盘、备份或具有同机读取权限的攻击者**；请使用全盘加密、访问控制与安全备份。  
 0.4 **网络暴露风险**：学员查课端口默认无鉴权、后台访问口令以 URL query 传递，默认仅监听 `127.0.0.1`。若改为 `0.0.0.0` 或映射至公网，可能被未授权访问、扫描、枚举与数据泄露；禁止将学员端口直接暴露公网，内网部署亦应做好访问控制。  
-0.5 本条不改变 `LICENSE`（Apache-2.0）对已授予代码权利的效力；商业授权、商标、托管运营与数据合规责任请另行取得书面许可与专业法律意见。
+0.5 本项目代码授权以根目录 `LICENSE`（PolyForm Noncommercial License 1.0.0）为准，仅授予非商业用途权利；商业使用须另行联系版权人取得书面商业授权，并自行承担商标、托管运营与数据合规责任。
 
 ## 1. 定义
 
@@ -33,7 +33,7 @@
 3.2 用户应自行确认使用本项目是否违反所在地法律、学校规章、课程要求、学术诚信规范、平台服务协议、网络使用规则、劳动合同或组织内部制度。  
 3.3 用户不得使用本项目实施未经授权的访问、账号盗用、身份冒充、隐私侵害、数据窃取、网络攻击、绕过访问控制、规避安全验证、考试作弊、代考、代刷、虚假考勤、虚假学习记录或任何其他违法、侵权或违反平台规则的行为。  
 3.4 用户不得使用本项目骚扰、欺骗、伤害或误导他人，不得上传、处理或传播恶意内容、非法内容、他人隐私数据或未经授权的课程材料。  
-3.5 本条属于风险提示和用户责任声明，不应被解释为对 Apache License 2.0 已授予权利的限制；代码授权范围以 `LICENSE` 为准。
+3.5 本条属于风险提示和用户责任声明，与 PolyForm Noncommercial License 1.0.0 的非商业限制共同适用；代码授权范围以 `LICENSE` 为准。
 
 ## 4. 学术诚信与教育合规
 
@@ -124,7 +124,7 @@
 
 ## 14. 知识产权与内容责任
 
-14.1 本项目源代码的授权范围以根目录 `LICENSE` 中的 Apache License 2.0 为准。  
+14.1 本项目源代码的授权范围以根目录 `LICENSE` 中的 PolyForm Noncommercial License 1.0.0 为准，仅限非商业用途；商业授权请联系版权人。  
 14.2 第三方组件、运行时、接口、网页、课程、教材、题目、图片、视频、文档、商标和服务标识归各自权利人所有。  
 14.3 用户使用本项目处理的课程材料、题库、截图、文档、视频、账号数据和其他内容，其权利和授权由用户自行确认。  
 14.4 本免责声明不授予任何第三方平台的商标使用权，也不授予用户复制、传播或商业使用他人课程内容的权利。  
@@ -156,6 +156,6 @@ Course automation may trigger rate limits, account restrictions, identity verifi
 
 The software is provided “AS IS”, without warranties of any kind to the maximum extent permitted by law. To the maximum extent permitted by law, the project contributors disclaim liability for direct, indirect, incidental, special, punitive, exemplary, or consequential damages, including account penalties, academic discipline, data loss, privacy incidents, device damage, loss of profits, or service interruption.
 
-Users are responsible for local data, credentials, cookies, browser profiles, backups, device security, third-party fees, third-party terms, and compliance with applicable law. The Apache License 2.0 in `LICENSE` governs the copyright and patent licenses for this project; this notice provides risk disclosures and does not replace that license.
+Users are responsible for local data, credentials, cookies, browser profiles, backups, device security, third-party fees, third-party terms, and compliance with applicable law. The PolyForm Noncommercial License 1.0.0 in `LICENSE` governs the copyright and patent licenses for this project and limits use to noncommercial purposes; this notice provides risk disclosures and does not replace that license.
 
 If you do not agree with this disclaimer, do not use this project.

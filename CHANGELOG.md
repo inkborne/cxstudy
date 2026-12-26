@@ -2577,7 +2577,7 @@ cookie 不同步失效 → 只验首页会假阳性。
 - 移除诊断脚本中硬编码的 API Key，改为从 `DEEPSEEK_API_KEY` 环境变量读取；
 - README 截图迁入 `docs/screenshots/`，并脱敏真实姓名和 UID；
 - 新增 Chromium 获取脚本、干净 Release 打包脚本和 Windows CI。
-- 项目许可证确定为 Apache License 2.0，并新增 `LICENSE` 与 `NOTICE`。
+- 项目许可证最初采用 Apache License 2.0，并新增 `LICENSE` 与 `NOTICE`；自 2026-12-26 起改为 PolyForm Noncommercial License 1.0.0（仅限非商业用途）。
 - 版本 **0.0.131**。
 
 ---

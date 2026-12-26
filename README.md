@@ -4,7 +4,7 @@
 
 <a href="https://github.com/inkborne/cxstudy/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/inkborne/cxstudy?display_name=tag&label=release&style=flat-square"></a>
 <a href="https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml"><img alt="Windows CI" src="https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml/badge.svg?branch=main"></a>
-<a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/inkborne/cxstudy?style=flat-square&color=16A34A"></a>
+<a href="LICENSE"><img alt="License: PolyForm Noncommercial 1.0.0" src="https://img.shields.io/github/license/inkborne/cxstudy?style=flat-square&color=16A34A"></a>
 <img alt="Version 0.1.2" src="https://img.shields.io/badge/version-0.1.2-2563EB?style=flat-square">
 <br>
 <img alt="Windows 10/11 x64" src="https://img.shields.io/badge/Windows-10%2F11_x64-0078D4?style=flat-square&logo=windows11&logoColor=white">
@@ -342,5 +342,5 @@ A：退出程序后整体复制 `data/` 目录；后台「服务设置」也支�
 
 ## 📄 许可证与声明
 
-- 本项目基于 [Apache License 2.0](LICENSE) 开源；第三方组件许可见 [NOTICE](NOTICE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；
+- 本项目基于 [PolyForm Noncommercial License 1.0.0](LICENSE) 授权，仅限非商业用途；第三方组件许可见 [NOTICE](NOTICE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；
 - 使用本工具前请仔细阅读 [DISCLAIMER.md](DISCLAIMER.md)。本项目仅供学习与技术研究，使用者应自行评估并承担因使用本工具产生的一切后果。

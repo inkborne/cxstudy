@@ -31,4 +31,4 @@ py tools/smoke_gui.py _shots
   diagnostic captures.
 
 By submitting a contribution, you agree that it may be distributed under the
-Apache License 2.0 used by this repository.
+PolyForm Noncommercial License 1.0.0 used by this repository (noncommercial use only; see LICENSE).
