@@ -1,12 +1,95 @@
 # 更新日志 / 修复说明
 
-> 本文件记录本项目历次实质性修复。最近一次为 **2026-12-19**：UI 重设计（语义 token + 深/浅双主题）
+> 本文件记录本项目历次实质性更新与修复。最近一次为 **2026-12-26（v0.1.2）**：刷课引擎稳定性增强、IP 黑/白名单体系、学员查课页实时状态与性能优化、内置本机 MCP 服务（读写/删除分级权限）及安全审计修复。
+>
+> 历史记录（2026-12-19）：UI 重设计（语义 token + 深/浅双主题）
 > → 实机点击测试修「全选」三态失效（0.0.183）→ 全站勾选框换成左右拨动开关（0.0.186）
 > → 按 Taste Skill 2.6 做界面收敛（0.0.187）→ DPI 清晰度审查（0.0.188）→ 撤回切页淡入，改做
 > 按钮悬停 / 右键菜单的过渡动画 + 修「全选」半选看起来亮着（0.0.189）→ 整体代码/UI 审核补漏（0.0.190）
 > → 半选钮不再滑动（0.0.191）→ 半选不再加「–」，直接与「关」同图（0.0.192）→ 全面缺陷审查修复（0.0.193）
 > → UI 细节修复（下拉/菜单/账号操作列）+ 按 Qt 官方 `qt-ui-design` 技能优化（0.0.194）。
 > 0.0.184 的「液态玻璃」尝试实测有重影且无磨砂，已在 0.0.185 撤回。
+
+## 2026-12-26 — v0.1.2 稳定性、MCP 服务与 IP 名单体系更新
+
+> 版本：0.1.2 ｜ 平台：Windows 10/11 x64 ｜ 发布形态：PyInstaller onefile + win64 zip ｜ 基线：`20ef4c5`
+
+### 一、版本概述
+
+本次增量聚焦生产可用性与自动化接入：完善学习通任务类型覆盖与完成判定，重构 IP 访问控制为黑名单/白名单，优化学员查课页的运行状态呈现与刷新策略，内置本机 MCP（Model Context Protocol）Server 供 AI 客户端读写/删除受控调用，并完成一轮安全与稳定性审计修复。
+
+- 构建产物：
+  - `dist/CxStudy.exe`：367,392,857 字节，SHA-256 `7B1DBCD4C4D6B16528858AA5CC509ED8F7B3FB297E763B7FC689D30D7B99FD24`
+  - `release/CxStudy-v0.1.2-win64.zip`：366,003,822 字节，SHA-256 `02F43E6914A3D02AA4C36C333242CEA997A62D1BF392F8DF789EA77CBDDFC835`
+- 验证结论：全量测试 **423 passed / 0 failed / 0 skipped**；审计复现探针 9/9；冻结 exe 与解压包 `--smoke` 自检通过。
+
+### 二、刷课引擎（Study Engine）
+
+- **任务类型精细化**：新增 `discussion`（讨论）独立任务类型；`insertaudio` 强制归类为 `audio`，不再误标为视频；日志与计划按「视频 / 音频 / 讨论 / PPT / 作答 / 其它」分别统计。
+- **讨论题自动回复**：标准课程沿用 `bbscircle/chapter → topicMainDiv → topicUrl → urlToken → addReplys`；对旧版 `topicMainDiv data` 为空的课程，新增 groupweb `getTopicList` 按标题检索 `topic_uuid` 的兜底链路，并以 `course_id` 维度的 `study.bbs_bbsid.<course_id>` 配置圈定 bbsid。
+- **音频任务完成确认**：新增 frame 级完成回调 `_notify_audio_completed()`：通过 CDP `Runtime.enable` 收集 `executionContextCreated`，在音频 iframe 执行上下文调用 `proxy_completed()/ed_complete()`，并在卡片 frame 上下文兜底调用 `JC.completed(window._jobindex)`，解决音频播完后服务端长期 `remote_not_confirmed` 的问题。
+- **视频假完成纠正**：`task_completion()` 对 video/audio 任务优先检查 `has_job`，`has_job=True` 即使 `filed=True`、`play_ms` 已达 100% 仍判未完成并重新入队，避免“本地 done 但服务端进度差 1 个视频”。
+- **媒体上报严格校验**：`_media_passed()` 要求 HTTP 2xx 且 JSON 布尔字段 `isPassed/passed/success/result` 为真；移除非 JSON 响应中的 `"ispassed"` 子串误判。
+- **非任务点清理**：`insertimage`、`insertflash` 且 `has_job=false` 的旧版展示内容在启动迁移时自动从任务表清理，同步解析时不再入库；历史永久封禁/旧任务类型迁移均在 `db.init_db()` 幂等执行。
+- **空课程与抓取失败保护**：空课程仅认服务端明确返回的空课程标记；章节/任务卡片抓取全部失败时保留原课程进度，不再误写 0/0。
+- **预检校准增强**：服务端汇总 `done < total` 但无 `pending_by_kid` 时，仍回查本地 done 的媒体/文档/课件任务，发现远端未完成自动重置 pending 入队。
+- **统计口径修正**：`get_server_progress()` 新增 `task_counts_known/counts_source`；节点统计仅作兜底展示，不再冒充任务点总数写入课程进度。
+- **问卷/投票、签到、文档/电子书、章节测验/作业** 处理链路保留并按任务类型正常分发。
+
+### 三、调度与运行监控
+
+- 调度器 `EV_TASK(running)` 记录当前任务点标题至 `unit.stat.current_task`，通过 `/api/running` 与 MCP `get_queue/get_running` 输出，用于 Web 端运行状态展示。
+- 运行监控状态统一输出：课程名、当前任务点、已运行分钟/小时、done/total；Web 端运行状态框不显示账号名。
+- 新增课程状态筛选、批量并发同步课程详情（MCP `sync_courses_detail`）、启动前自动补拉未同步候选课程详情。
+
+### 四、IP 访问控制（黑名单 / 白名单）
+
+- **移除永久封禁**：新增 `ip_blacklist`、`ip_whitelist` 表；历史 `portal_ban.banned_until=0` 启动时自动迁移进黑名单，`portal_ban` 仅保留自动/定时封禁。
+- **黑名单**：命中 IP 访问查课端口统一 302 至 8602 提示页，页面文案调整为「您的IP已被列入黑名单，如有问题请联系管理员」；重启持久化，移出立即恢复。
+- **白名单**：命中 IP 跳过查课端口限速与自动封禁，且与黑名单互斥（加入其一自动移出另一名单）。
+- **重定向缓存修复**：查课端口与提示端口 302 均带 `Cache-Control: no-store, no-cache, must-revalidate, max-age=0`、`Pragma: no-cache`、`Expires: 0`；未封禁 IP 访问 8602 根路径改为 302 回查课页，修复“移出黑名单后刷新自动跳 /admin”。
+- **管理能力**：桌面端「IP管理系统」与 8602 网页后台统一支持黑/白名单增删、访问记录按行「加入白名单 / 拉入黑名单 / 删除」、IP 统计「删除记录」；新增 `/api/ipadmin/visit/delete`、`/api/ipadmin/visit/delete_ip` 并写审计日志。
+- **桌面端体验**：IP 统计表双击 IP 自动填入上方输入框并全选；IP/状态/操作列按内容自适应宽度，按钮最小宽度与行高加大；8602 操作列 nowrap + 表格横向滚动，文字完整显示。
+- **自动限速保留**：查课端口令牌桶限速与连续高强度访问 10 分钟封禁保持原策略；白名单优先级高于黑名单/限速/自动封禁。
+
+### 五、学员查课页与 Web 性能
+
+- **刷新策略**：保留「刷新进度」按钮（立即回源 + 60 秒冷却）；移除每 5 秒本地进度轮询；默认每 5 分钟静默自动回源刷新；手动/自动回源完成后同步刷新总进度与已展开章节。
+- **章节不更新修复**：修复 `_chars` 章节缓存导致“上方总进度变化、下方章节旧数据”的问题，回源/刷新时同步重拉所有已展开章节。
+- **运行状态框**：位于账号卡片下方、课程列表上方，采用大圆角与胶囊「运行状态」标签；内容仅显示课程与当前任务点，第二行显示「分钟/小时 · done/total 任务点」；不显示账号名；课程卡片不再重复显示「桌面端刷课中」标签。
+- **耗时格式**：运行耗时由秒改为分钟，达到 60 分钟显示 `X 小时 Y 分钟`，不足 1 分钟显示 `<1 分钟`。
+- **查课性能优化**：`_filtered_courses` 取消每次查课全表 `GROUP BY task` 扫描，仅对 `total_points=0` 的课程按索引计数；`_chapters_payload` 改为 SQL 聚合，不再加载 `task.extra` 大字段与逐条 JSON 反序列化，降低网页线程对 SQLite/GIL 的占用，避免桌面端卡顿。
+
+### 六、MCP 服务（Model Context Protocol）
+
+- **服务端实现**：新增 `app/server/mcp_server.py`，本机 Streamable HTTP 端点 `http://127.0.0.1:8765/mcp`（仅监听回环），协议 2025-03-26，支持 `initialize / notifications/initialized / ping / tools/list / tools/call / resources/list / resources/read`；可选 Bearer Token 鉴权；请求体上限 1MB，非法/负 `Content-Length` 返回 400/413。
+- **配置中心卡片**：`mcp.enabled`（默认 0，勾选即时启停）、`mcp.allow_write`（默认 0）、`mcp.allow_delete`（默认 0，删除需同时开启写入）、`mcp.port`、`mcp.token`；状态实时显示端点与写入/删除权限；应用启动自动按配置启动，退出时优雅停止。
+- **工具集（30 个）**：
+  - 只读：`get_server_status`、`list_accounts`、`lookup_account`、`list_courses`（不传账号返回全部账号课程）、`get_running`、`get_queue`、`get_recent_logs`、`get_logs`、`get_ip_lists`、`get_task_summary`、`filter_courses`；
+  - 写入（受 `allow_write` 控制）：`login_account`（仅学习通手机号/账号+密码，保存真实姓名，不支持扫码/Cookie）、`sync_courses`、`sync_course`、`sync_courses_detail`（并发批量）、`select_courses`、`set_course_enabled`、`start_brushing`（自动补拉候选详情、跳过无任务点空课程）、`start_course`、`pause_unit`、`resume_unit`、`stop_unit`、`stop_all_tasks`、`ip_blacklist_add/remove`、`ip_whitelist_add/remove`；
+  - 删除（需同时开启 `allow_write` + `allow_delete`）：`delete_account`、`delete_course`、`delete_logs`、`delete_ip_visit_logs`。
+- **可靠性**：`start_course` 返回 `total_tasks/pending_tasks` 与 `no_pending_tasks` 提示；`start_brushing` 返回 `submitted`、`skipped_empty`、`sync`、`details`；删除工具未授权时分别返回 `write_disabled`/`delete_disabled`；调度器未启动返回明确错误。
+- **资源**：`cxstudy://status`、`cxstudy://courses`、`cxstudy://running`。
+
+### 七、稳定性与安全修复（审计闭环）
+
+对应报告 `docs/audits/FIX_REPORT_2026-12-26_v0.1.2.md`，共 8 项全部处理：
+1. `_media_passed` HTTP/布尔严格判定；
+2. 空课程判定收紧、章节/卡片抓取失败保留原进度；
+3. precheck 无 `pending_by_kid` 时回查本地 done 任务；
+4. MCP 删除双闸门（`allow_write` + `allow_delete`）；
+5. MCP 请求体边界与负 `Content-Length` 校验；
+6. `profile_dir` 按 `uid` 哈希生成，防目录碰撞且兼容旧目录清理；
+7. 节点统计与任务点总数口径分离；
+8. BOM/旧黑名单文案与测试同步。
+
+### 八、测试与构建
+
+- 新增/更新测试：`tests/test_ip_blacklist_whitelist.py`、`tests/test_mcp_server.py`、`tests/test_audit_fixes_2026_12_26.py` 等；审查探针 `docs/audits/repro_audit_2026-12-26.py` 9/9。
+- 全量 pytest：`423 passed / 0 failed / 0 errors / 0 skipped`（98.07s）。
+- PyInstaller onefile 构建通过，冻结 exe `--smoke` exit 0（`frozen=true, db_exists=true, webengine=ok, pil_font=ok, qrcode=ok`）；发布 zip `testzip()` 无坏条目，包内外 exe 字节一致，独立解压 `--smoke` 通过。
+
+---
 
 ## 2026-12-24 — 新增自助下单系统（独立端口默认 8888；账号密码登录、仅同步课程列表、后台审核通过后自动进入刷课）（0.1.2）
 
