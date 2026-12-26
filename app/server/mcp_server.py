@@ -45,6 +45,14 @@ TOOLS = [
     {"name": "ip_blacklist_remove", "description": "写操作：将 IP 移出黑名单。", "annotations": {"readOnlyHint": False}, "inputSchema": {"type": "object", "properties": {"ip": {"type": "string"}}, "required": ["ip"]}},
     {"name": "ip_whitelist_add", "description": "写操作：将 IP 加入白名单（移出黑名单，免限速/自动封禁）。", "annotations": {"readOnlyHint": False}, "inputSchema": {"type": "object", "properties": {"ip": {"type": "string"}, "note": {"type": "string"}}, "required": ["ip"]}},
     {"name": "ip_whitelist_remove", "description": "写操作：将 IP 移出白名单。", "annotations": {"readOnlyHint": False}, "inputSchema": {"type": "object", "properties": {"ip": {"type": "string"}}, "required": ["ip"]}},
+    {"name": "login_account", "description": "写操作：仅使用学习通账号（手机号/账号）和密码登录并保存账号，不支持扫码/Cookie。", "annotations": {"readOnlyHint": False}, "inputSchema": {"type": "object", "properties": {"phone": {"type": "string"}, "password": {"type": "string"}, "remark": {"type": "string"}}, "required": ["phone", "password"]}},
+    {"name": "sync_courses", "description": "写操作：向学习通同步该账号的课程列表并落库。", "annotations": {"readOnlyHint": False}, "inputSchema": {"type": "object", "properties": {"account_id": {"type": "integer"}}, "required": ["account_id"]}},
+    {"name": "sync_course", "description": "写操作：同步某门课程的章节与任务点详情。", "annotations": {"readOnlyHint": False}, "inputSchema": {"type": "object", "properties": {"account_id": {"type": "integer"}, "course_ref": {"type": "integer"}}, "required": ["account_id", "course_ref"]}},
+    {"name": "filter_courses", "description": "只读：按账号/关键词/状态/是否未完成筛选课程，返回 course_ref 列表。", "inputSchema": {"type": "object", "properties": {"account_id": {"type": "integer"}, "keyword": {"type": "string"}, "status": {"type": "string"}, "unfinished_only": {"type": "boolean", "default": True}}}},
+    {"name": "select_courses", "description": "写操作：按筛选条件勾选要刷的课程（enabled=1），可选 clear_others 取消该账号其他课程勾选。", "annotations": {"readOnlyHint": False}, "inputSchema": {"type": "object", "properties": {"account_id": {"type": "integer"}, "keyword": {"type": "string"}, "status": {"type": "string"}, "unfinished_only": {"type": "boolean", "default": True}, "clear_others": {"type": "boolean", "default": False}}, "required": ["account_id"]}},
+    {"name": "set_course_enabled", "description": "写操作：勾选/取消勾选单门课程（是否参与刷课）。", "annotations": {"readOnlyHint": False}, "inputSchema": {"type": "object", "properties": {"course_ref": {"type": "integer"}, "enabled": {"type": "boolean", "default": True}}, "required": ["course_ref"]}},
+    {"name": "start_brushing", "description": "写操作：按筛选条件自动执行刷课：同步课程列表（可选同步详情）、勾选匹配的未完成课程并提交到桌面端调度器。", "annotations": {"readOnlyHint": False, "destructiveHint": True}, "inputSchema": {"type": "object", "properties": {"account_id": {"type": "integer"}, "keyword": {"type": "string"}, "status": {"type": "string"}, "unfinished_only": {"type": "boolean", "default": True}, "course_refs": {"type": "array", "items": {"type": "integer"}}, "sync_first": {"type": "boolean", "default": True}, "sync_detail": {"type": "boolean", "default": False}, "clear_others": {"type": "boolean", "default": False}, "priority": {"type": "integer", "default": 0}}, "required": ["account_id"]}},
+    {"name": "get_logs", "description": "只读：查看日志（可按账号、级别过滤），等同于 get_recent_logs 的账号过滤版本。", "inputSchema": {"type": "object", "properties": {"account_id": {"type": "integer"}, "level": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}}}},
 ]
 
 RESOURCES = [
@@ -268,9 +276,207 @@ def _tool_ip_whitelist_remove(args: dict) -> dict:
     return _ip_write("whitelist_remove", args)
 
 
+def _tool_login_account(args: dict) -> dict:
+    phone = str(args.get("phone") or "").strip()
+    password = str(args.get("password") or "")
+    remark = str(args.get("remark") or "").strip()
+    if not phone or not password:
+        return {"ok": False, "error": "phone_password_required", "message": "仅支持学习通账号/手机号 + 密码登录"}
+    try:
+        from ..engines.account import account_manager  # noqa: PLC0415
+        res = account_manager.login_with_password(phone, password, remark=remark)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+    if not res.get("ok"):
+        return {"ok": False, "error": "login_failed", "message": res.get("message") or "登录失败", "need_captcha": bool(res.get("need_captcha"))}
+    sess = res.get("session")
+    aid = int(getattr(sess, "account_id", 0) or 0)
+    acc = AccountRepo.get(aid) or {}
+    out = _public_account(acc) if acc else {"id": aid}
+    out.update({"ok": True, "message": res.get("message") or "登录成功", "verify": bool(res.get("verify"))})
+    return out
+
+
+def _session_for(account_id: int):
+    """取得账号会话；仅当账号已保存密码时自动重登，绝不使用扫码/Cookie 作为登录方式。"""
+    from ..engines.account import AccountSession, account_manager  # noqa: PLC0415
+    rec = AccountRepo.get(int(account_id))
+    if not rec:
+        raise RuntimeError("account_not_found")
+    sess = account_manager.get(int(account_id))
+    if sess is None:
+        sess = AccountSession(rec)
+    return sess
+
+
+def _tool_sync_courses(args: dict) -> dict:
+    try:
+        aid = int(args.get("account_id") or 0)
+        from ..engines.course import CourseSync  # noqa: PLC0415
+        sess = _session_for(aid)
+        rows = CourseSync(sess).sync_courses()
+        return {"ok": True, "account_id": aid, "count": len(rows), "courses": _course_rows(aid)}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
+def _tool_sync_course(args: dict) -> dict:
+    try:
+        aid = int(args.get("account_id") or 0); cref = int(args.get("course_ref") or 0)
+        c = CourseRepo.get(cref)
+        if not c:
+            return {"ok": False, "error": "course_not_found"}
+        if int(c.get("account_id") or 0) != aid:
+            return {"ok": False, "error": "course_not_belong_to_account"}
+        from ..engines.course import CourseSync  # noqa: PLC0415
+        sess = _session_for(aid)
+        res = CourseSync(sess).sync_course_detail(cref)
+        return {"ok": bool(res.get("ok", False)), "course_ref": cref, "result": res}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
+def _filter_course_rows(aid: int, keyword: str = "", status: str = "", unfinished_only: bool = True) -> list[dict]:
+    kw = str(keyword or "").strip().lower()
+    st = str(status or "").strip().lower()
+    out = []
+    for c in _course_rows(aid):
+        done = int(c.get("done") or 0); total = int(c.get("total") or 0)
+        if kw and kw not in str(c.get("name") or "").lower():
+            continue
+        if st and st not in str(c.get("status") or "").lower():
+            continue
+        if unfinished_only and total > 0 and done >= total:
+            continue
+        if unfinished_only and total == 0:
+            # 未同步课程没有任务点数据，保留（可能刚同步）；调用方可用 sync_first 先同步
+            pass
+        out.append(c)
+    return out
+
+
+def _tool_filter_courses(args: dict) -> dict:
+    try:
+        aid = int(args.get("account_id") or 0)
+    except (TypeError, ValueError):
+        aid = 0
+    rows = _filter_course_rows(aid, args.get("keyword", ""), args.get("status", ""), bool(args.get("unfinished_only", True))) if aid else _filter_course_rows(0, args.get("keyword", ""), args.get("status", ""), bool(args.get("unfinished_only", True)))
+    if not aid:
+        # 无 account_id 时遍历全部课程
+        rows = []
+        for a in AccountRepo.list_public():
+            rows.extend(_filter_course_rows(int(a["id"]), args.get("keyword", ""), args.get("status", ""), bool(args.get("unfinished_only", True))))
+    return {"ok": True, "count": len(rows), "courses": rows}
+
+
+def _tool_set_course_enabled(args: dict) -> dict:
+    try:
+        cref = int(args.get("course_ref") or 0)
+    except (TypeError, ValueError):
+        cref = 0
+    c = CourseRepo.get(cref)
+    if not c:
+        return {"ok": False, "error": "course_not_found"}
+    enabled = bool(args.get("enabled", True))
+    CourseRepo.set_enabled(cref, enabled)
+    return {"ok": True, "course_ref": cref, "enabled": enabled, "name": c.get("name") or ""}
+
+
+def _tool_select_courses(args: dict) -> dict:
+    try:
+        aid = int(args.get("account_id") or 0)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "account_id_required"}
+    if not AccountRepo.get(aid):
+        return {"ok": False, "error": "account_not_found"}
+    matches = _filter_course_rows(aid, args.get("keyword", ""), args.get("status", ""), bool(args.get("unfinished_only", True)))
+    ids = {int(c["id"]) for c in matches}
+    if args.get("course_refs") is not None:
+        try:
+            ids &= {int(x) for x in (args.get("course_refs") or [])}
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "bad_course_refs"}
+    all_rows = _course_rows(aid)
+    for c in all_rows:
+        ref = int(c["id"])
+        if args.get("clear_others") and ref not in ids:
+            CourseRepo.set_enabled(ref, False)
+        elif ref in ids:
+            CourseRepo.set_enabled(ref, True)
+    return {"ok": True, "account_id": aid, "selected": [c for c in matches if int(c["id"]) in ids]}
+
+
+def _tool_start_brushing(args: dict) -> dict:
+    try:
+        aid = int(args.get("account_id") or 0)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "account_id_required"}
+    if not AccountRepo.get(aid):
+        return {"ok": False, "error": "account_not_found"}
+    try:
+        s = _scheduler()
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+    sync_info = {}
+    if bool(args.get("sync_first", True)):
+        r = _tool_sync_courses({"account_id": aid})
+        sync_info["sync_courses"] = r
+        if not r.get("ok"):
+            return {"ok": False, "error": "sync_courses_failed", "detail": r}
+    matches = _filter_course_rows(aid, args.get("keyword", ""), args.get("status", ""), bool(args.get("unfinished_only", True)))
+    try:
+        refs = {int(x) for x in (args.get("course_refs") or [])}
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "bad_course_refs"}
+    if refs:
+        matches = [c for c in matches if int(c["id"]) in refs]
+    # 可选同步详情（拿到 done/total 更准确；默认关闭避免一次调用过慢）
+    details = []
+    if bool(args.get("sync_detail", False)):
+        for c in list(matches):
+            dr = _tool_sync_course({"account_id": aid, "course_ref": c["id"]})
+            details.append({"course_ref": c["id"], "ok": dr.get("ok")})
+        matches = _filter_course_rows(aid, args.get("keyword", ""), args.get("status", ""), bool(args.get("unfinished_only", True)))
+        if refs:
+            matches = [c for c in matches if int(c["id"]) in refs]
+    if args.get("clear_others"):
+        allowed = {int(c["id"]) for c in matches}
+        for c in _course_rows(aid):
+            if int(c["id"]) not in allowed:
+                CourseRepo.set_enabled(int(c["id"]), False)
+    submitted = []
+    for c in matches:
+        cref = int(c["id"])
+        CourseRepo.set_enabled(cref, True)
+        try:
+            rr = _tool_start_course({"account_id": aid, "course_ref": cref, "priority": args.get("priority", 0)})
+            if rr.get("ok"):
+                submitted.append({"course_ref": cref, "name": c.get("name") or "", "unit_id": rr.get("unit_id") or ""})
+            else:
+                submitted.append({"course_ref": cref, "name": c.get("name") or "", "error": rr.get("error") or "submit_failed"})
+        except Exception as exc:  # noqa: BLE001
+            submitted.append({"course_ref": cref, "error": str(exc)})
+    return {"ok": True, "account_id": aid, "submitted": submitted, "count": len(submitted), "sync": sync_info, "details": details}
+
+
+def _tool_get_logs(args: dict) -> dict:
+    out = _tool_get_recent_logs({"limit": args.get("limit", 50), "level": args.get("level", "")})
+    aid = args.get("account_id")
+    if aid not in (None, ""):
+        try:
+            aid_i = int(aid)
+            rows = [r for r in out.get("logs", []) if int(r.get("account_id") or 0) == aid_i]
+            out = {"logs": rows}
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
 _WRITE_TOOLS = {
     "start_course", "pause_unit", "resume_unit", "stop_unit", "stop_all_tasks",
     "ip_blacklist_add", "ip_blacklist_remove", "ip_whitelist_add", "ip_whitelist_remove",
+    "login_account", "sync_courses", "sync_course", "select_courses", "set_course_enabled",
+    "start_brushing",
 }
 
 
@@ -291,6 +497,10 @@ _HANDLERS = {
     "stop_unit": _tool_stop_unit, "stop_all_tasks": _tool_stop_all_tasks,
     "ip_blacklist_add": _tool_ip_blacklist_add, "ip_blacklist_remove": _tool_ip_blacklist_remove,
     "ip_whitelist_add": _tool_ip_whitelist_add, "ip_whitelist_remove": _tool_ip_whitelist_remove,
+    "login_account": _tool_login_account, "sync_courses": _tool_sync_courses,
+    "sync_course": _tool_sync_course, "filter_courses": _tool_filter_courses,
+    "select_courses": _tool_select_courses, "set_course_enabled": _tool_set_course_enabled,
+    "start_brushing": _tool_start_brushing, "get_logs": _tool_get_logs,
 }
 
 

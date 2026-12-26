@@ -139,7 +139,7 @@ class SettingsPage(QWidget):
             "默认关闭：关闭时所有写工具都返回 write_disabled，仅允许查询；开启后 AI 客户端可控制刷课任务和 IP 黑名单/白名单。")
         self._add_setting(
             mcp_body, "允许写入",
-            "默认关闭。开启后 MCP 客户端可调用写工具：start_course / pause_unit / resume_unit / stop_unit / stop_all_tasks / IP 名单增删。",
+            "默认关闭。开启后 MCP 客户端可调用写工具：账号密码登录、同步/筛选/勾选课程、开始刷课、暂停/继续/停止任务、IP 名单增删。",
             self.mcp_allow_write,
         )
         self._add_setting(

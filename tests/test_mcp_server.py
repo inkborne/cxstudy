@@ -50,6 +50,16 @@ def test_mcp_server_initialize_tools_and_resources(tmp_path):
         rm = _post(url, {"jsonrpc": "2.0", "id": 33, "method": "tools/call", "params": {"name": "ip_blacklist_remove", "arguments": {"ip": "203.0.113.77"}}}, "tok123")
         assert json.loads(rm["result"]["content"][0]["text"])["ok"] is True
         assert any(t["name"] == "start_course" and t["annotations"]["readOnlyHint"] is False for t in tl["result"]["tools"])
+        assert {"login_account", "sync_courses", "sync_course", "filter_courses", "select_courses", "start_brushing", "get_logs"} <= names
+        flt = _post(url, {"jsonrpc": "2.0", "id": 34, "method": "tools/call", "params": {"name": "filter_courses", "arguments": {"account_id": aid, "keyword": "测试"}}}, "tok123")
+        assert json.loads(flt["result"]["content"][0]["text"])["count"] == 1
+        sel = _post(url, {"jsonrpc": "2.0", "id": 35, "method": "tools/call", "params": {"name": "select_courses", "arguments": {"account_id": aid, "keyword": "测试", "clear_others": True}}}, "tok123")
+        assert json.loads(sel["result"]["content"][0]["text"])["ok"] is True
+        assert CourseRepo.get(cref)["enabled"] == 1
+        en = _post(url, {"jsonrpc": "2.0", "id": 36, "method": "tools/call", "params": {"name": "set_course_enabled", "arguments": {"course_ref": cref, "enabled": False}}}, "tok123")
+        assert json.loads(en["result"]["content"][0]["text"])["enabled"] is False
+        lg = _post(url, {"jsonrpc": "2.0", "id": 37, "method": "tools/call", "params": {"name": "get_logs", "arguments": {"limit": 3}}}, "tok123")
+        assert "logs" in json.loads(lg["result"]["content"][0]["text"])
         rl = _post(url, {"jsonrpc": "2.0", "id": 4, "method": "resources/list"}, "tok123")
         assert any(x["uri"] == "cxstudy://courses" for x in rl["result"]["resources"])
         # 未带 token 401
