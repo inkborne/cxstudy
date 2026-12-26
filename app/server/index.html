@@ -309,11 +309,6 @@
   </div>
 
   <main class="wrap">
-    <div id="runBanner" class="run-banner" role="status" aria-live="polite">
-      <span class="run-dot" aria-hidden="true"></span>
-      <span class="run-label">运行状态</span>
-      <span id="runBannerText">空闲</span>
-    </div>
     <section class="hero">
       <h2>查课程进度</h2>
       <p>输入学号或账号，查看每门课的任务点完成情况。数据来自学习通服务端，可手动回源刷新；同一设备会记住上次查询的学号。</p>
@@ -497,6 +492,11 @@ function renderResult() {
       '<button class="sm ghost summary-btn" id="btn-summary" type="button" title="复制文字摘要，方便发班群 / 辅导员">复制摘要</button></div>';
   }
   html += '</section>';
+  // 运行状态框放在账号卡片下面（不在页面最顶部）
+  html += '<div id="runBanner" class="run-banner" role="status" aria-live="polite">' +
+    '<span class="run-dot" aria-hidden="true"></span>' +
+    '<span class="run-label">运行状态</span>' +
+    '<span id="runBannerText">空闲</span></div>';
   if (!courses.length) {
     html += stateCard(ICON_BOOK, '还没有课程', '这个账号下还没有同步到课程，请先在桌面端同步一次。');
     $('result').innerHTML = html;
@@ -544,6 +544,7 @@ function renderResult() {
   });
   html += '</div>';
   $('result').innerHTML = html;
+  renderRunningBanner();
 
   $('result').querySelectorAll('.course').forEach((el) => {
     const ref = parseInt(el.dataset.ref, 10);
