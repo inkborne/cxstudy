@@ -101,8 +101,8 @@ User/UI/MCP -> Scheduler.submit(account_id, course_ref)
 
 ## 9. 可维护性与拆分路线（P1）
 
-当前体量：`http_server.py` ~2950 行、`cdp_runner.py` ~2570 行、`study.py` ~1900 行、`quiz.py` ~1450 行。目标拆分：
-- http_server → `routes_student / routes_admin / ip_admin / rate_limit / server_lifecycle / static_store`；
+当前体量（P1 第一步后）：`http_server.py` ~2616 行（已拆出 `ip_access.py` ~390 行，含限速/自动封禁/黑名单白名单/手动封禁）、`cdp_runner.py` ~2570 行、`study.py` ~1900 行、`quiz.py` ~1450 行。后续拆分：
+- http_server → `routes_student / routes_admin / ip_admin / rate_limit / server_lifecycle / static_store`（`ip_access.py` 已完成）；
 - study → `precheck / dispatch / media / document / discussion / quiz_bridge / summary`；
 - cdp_runner → `cdp_session / media_player / audio_hook / doc_reader / selectors`；
 - quiz → `answer_sources / parser / submit / fallback`。

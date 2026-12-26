@@ -29,3 +29,5 @@
 - docs/technical-design.md 重写为完整工程说明（模块边界、时序、状态模型、并发、安全、拆分路线）；
 - 异常兜底收敛：`except Exception: pass/continue` 从 89 处降至 0 处，统一为 debug 日志（`logger.debug(..., exc_info=True)`）；新增 tools/audit_exceptions.py；
 - 新增本摘要；巨型文件物理拆分仍按技术设计 §9 路线分阶段进行。
+
+- P1 拆分第一步：从 `http_server.py` 拆出 `app/server/ip_access.py`（IP 限速、自动封禁、黑/白名单、手动封禁，约 390 行），`http_server` 以 re-export 保持旧接口兼容；所有 IP/MCP/端口测试通过，静默异常保持 0 处。
