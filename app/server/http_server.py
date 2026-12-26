@@ -2216,7 +2216,9 @@ class Handler(BaseHTTPRequestHandler):
             hostname = _public_host()
             loc = f"http://{hostname}:{_notice_port}/"
             self.send_response(302)
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self.send_header("Pragma", "no-cache")
+            self.send_header("Expires", "0")
             self.send_header("Location", loc)
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -2354,10 +2356,18 @@ class Handler(BaseHTTPRequestHandler):
                         "<body style=\"font-family:sans-serif;text-align:center;padding:60px\">"
                         "<h1>您的IP已被列入黑名单，如有问题请联系管理员</h1></body></html>")
             return self._html(page.encode("utf-8"))
-        # 未封禁访问者：进入独立 IP 访问管理后台
+        # 未封禁访问者：返回查课页（避免浏览器缓存旧的 302 后刷新直接跳到 /admin）
+        loc = "/admin"
+        try:
+            if int(_port) > 0:
+                loc = f"http://{_public_host()}:{int(_port)}/"
+        except Exception:  # noqa: BLE001
+            loc = "/admin"
         self.send_response(302)
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Location", "/admin")
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Expires", "0")
+        self.send_header("Location", loc)
         self.send_header("Content-Length", "0")
         self.end_headers()
 

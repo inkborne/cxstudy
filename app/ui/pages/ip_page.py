@@ -103,6 +103,13 @@ class IpManagePage(QWidget):
         self.tabs.addTab(visits_page, "最近访问记录")
         # IP统计
         self.ip_table = self._table(["IP 地址", "访问次数", "学号查询", "首次访问", "最近访问", "当前状态", "操作"])
+        self.ip_table.verticalHeader().setDefaultSectionSize(44)
+        _hh = self.ip_table.horizontalHeader()
+        for _c in (0, 5, 6):
+            _hh.setSectionResizeMode(_c, QHeaderView.ResizeToContents)
+        for _c in (1, 2, 3, 4):
+            _hh.setSectionResizeMode(_c, QHeaderView.Stretch)
+        self.ip_table.cellDoubleClicked.connect(self._on_ip_double_clicked)
         self.tabs.addTab(self.ip_table, "IP 统计 / 名单")
         # 每日
         self.daily_table = self._table(["日期", "访问量", "独立 IP", "学号查询"])
@@ -155,6 +162,15 @@ class IpManagePage(QWidget):
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
         QTimer.singleShot(0, self._refresh)
+
+    def _on_ip_double_clicked(self, row: int, _col: int) -> None:
+        """双击 IP 行：把该行 IP 自动填入上方输入框并选中，方便直接加名单。"""
+        it = self.ip_table.item(row, 0)
+        if not it or not it.text():
+            return
+        self.ban_input.setText(it.text())
+        self.ban_input.setFocus()
+        self.ban_input.selectAll()
 
     def _ban_info(self, ip: str) -> dict:
         try:
@@ -229,11 +245,13 @@ class IpManagePage(QWidget):
             b1 = MotionButton("移出黑名单" if is_bl else "加入黑名单")
             b1.setObjectName("ghost" if is_bl else "danger")
             b1.setMinimumHeight(28)
+            b1.setMinimumWidth(104)
             b1.clicked.connect(lambda _c=False, _ip=ip, _on=is_bl: self._ip_action(_ip, "blacklist_remove" if _on else "blacklist_add"))
             wl.addWidget(b1)
             b2 = MotionButton("移出白名单" if is_wl else "加入白名单")
             b2.setObjectName("ghost")
             b2.setMinimumHeight(28)
+            b2.setMinimumWidth(96)
             b2.clicked.connect(lambda _c=False, _ip=ip, _on=is_wl: self._ip_action(_ip, "whitelist_remove" if _on else "whitelist_add"))
             wl.addWidget(b2)
             it.setCellWidget(r, 6, wrap)
