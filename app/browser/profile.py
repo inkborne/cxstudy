@@ -7,6 +7,9 @@ QtWebEngine 的 ``QWebEngineProfile`` 决定 Cookie / Cache / LocalStorage 落�
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
 import shutil
 
 from PySide6.QtCore import QObject, QTimer
@@ -51,12 +54,12 @@ def seed_profile_cookies(profile: QWebEngineProfile, cookies: dict) -> int:
                 store.setCookie(cookie)   # 旧重载无回调
             count += 1
         except Exception:
-            continue
+            logger.debug("ignored exception (best-effort)", exc_info=True); continue
     # 主动排一次异步队列，降低「灌完立刻 load」的竞态窗口
     try:
         store.loadAllCookies()
     except Exception:
-        pass
+        logger.debug("ignored exception (best-effort)", exc_info=True)
     return count
 
 
@@ -68,7 +71,7 @@ def _cookie_set_callback(name: str):
 
                 emit_log("DEBUG", "browser", f"Cookie 写入被拒绝：{name}")
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
     return _cb
 
 
@@ -138,7 +141,7 @@ class ProfileManager(QObject):
             try:
                 profile.deleteLater()
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
 
     def purge(self, account_uid: str) -> None:
         """Drop a profile and best-effort delete its on-disk login state."""
@@ -170,7 +173,7 @@ def drain_ephemeral_profiles() -> None:
         try:
             profile.deleteLater()
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
 
 
 def close_all() -> None:

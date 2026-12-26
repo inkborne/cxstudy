@@ -14,6 +14,9 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
 import random
 import threading
 import time
@@ -214,7 +217,7 @@ class StudyEngine:
         try:
             self.answer_engine.close()
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
 
     # ============================================================== 课程级
     # ---------------------------------------------------------- 开跑前校对
@@ -821,7 +824,7 @@ class StudyEngine:
             try:
                 TaskRepo.reset_chapter(chapter_ref)
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
         else:
             emit_log("INFO", MODULE, f"章节「{name}」服务端已确认完成",
                      self.session.account_id)
@@ -1401,7 +1404,7 @@ class StudyEngine:
                 try:
                     terminate_process_tree(proc)
                 except Exception:
-                    pass
+                    logger.debug("ignored exception (best-effort)", exc_info=True)
                 cdp = None
                 proc = None
                 continue
@@ -1416,7 +1419,7 @@ class StudyEngine:
                     cdp.call("Network.setCookie", name=str(k), value=str(v),
                              domain=".chaoxing.com", path="/")
                 except Exception:
-                    continue
+                    logger.debug("ignored exception (best-effort)", exc_info=True); continue
             cdp.call("Page.navigate", url=url)
             self._nap(12)
             self._check_stop()
@@ -1475,7 +1478,7 @@ class StudyEngine:
 })()
 """)
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
             self._nap(5)
             state = self._confirm_remote_settled(task, course)
             if state is True:
@@ -1494,11 +1497,11 @@ class StudyEngine:
                 try:
                     cdp.close()
                 except Exception:
-                    pass
+                    logger.debug("ignored exception (best-effort)", exc_info=True)
             try:
                 terminate_process_tree(proc)
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
             release_port(port)
             shutil.rmtree(prof, ignore_errors=True)
 

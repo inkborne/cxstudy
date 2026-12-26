@@ -11,6 +11,9 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
 from PySide6.QtCore import Qt, Signal
 from .theme import color as theme_color
 from PySide6.QtWidgets import (
@@ -170,7 +173,7 @@ class AddAccountDialog(QDialog):
             while QApplication.overrideCursor() is not None:
                 QApplication.restoreOverrideCursor()
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
 
     def reject(self) -> None:  # noqa: N802
         if getattr(self, "_busy", False):

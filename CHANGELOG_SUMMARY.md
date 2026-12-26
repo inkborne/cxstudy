@@ -22,3 +22,10 @@
 ## v0.1.0（2026-12-19）UI 重设计与基础能力
 
 - 深/浅双主题、语义 token、多账号 Profile 隔离、视频/文档/测验处理、本地题库/在线接口/AI/大学搜题酱、运行监控、历史日志与导出、内网查课/后台分端口、管理员分权。
+
+## P1/P2 工程治理（2026-12-26）
+
+- README/DISCLAIMER/GitHub About 标注禁止商用与四项高风险边界；
+- docs/technical-design.md 重写为完整工程说明（模块边界、时序、状态模型、并发、安全、拆分路线）；
+- 异常兜底收敛：`except Exception: pass/continue` 从 89 处降至 0 处，统一为 debug 日志（`logger.debug(..., exc_info=True)`）；新增 tools/audit_exceptions.py；
+- 新增本摘要；巨型文件物理拆分仍按技术设计 §9 路线分阶段进行。

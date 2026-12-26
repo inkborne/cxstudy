@@ -97,7 +97,7 @@ User/UI/MCP -> Scheduler.submit(account_id, course_ref)
 
 - 核心路径禁止把“动作完成”当“服务端完成”；失败要么抛明确异常并写日志，要么返回带 error 的结构。
 - 允许兜底的位置（通知、清理、UI 可选动画、第三方异常响应）可捕获宽异常，但必须记录或注明原因。
-- 审计工具：`py tools/audit_exceptions.py` 列出所有 `except Exception: pass/continue` 静默兜底；`CHANGELOG_SUMMARY` 记录检查基线。当前存在 89 处静默兜底（18 文件），按模块列出供后续收敛；核心引擎新增/修改代码不得新增静默兜底。
+- 审计工具：`py tools/audit_exceptions.py` 列出所有 `except Exception: pass/continue` 静默兜底。2026-12-26 P1 收敛后：全部 app/ 模块静默兜底由 89 处降为 **0 处**，清理/关闭类 best-effort 异常统一改为 `logger.debug(..., exc_info=True)` 保留诊断信息；核心路径新增/修改代码不得新增静默兜底。
 
 ## 9. 可维护性与拆分路线（P1）
 

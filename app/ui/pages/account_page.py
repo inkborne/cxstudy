@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtNetwork import QNetworkCookie
@@ -51,7 +54,7 @@ def seed_profile_cookies(profile, cookies: dict) -> None:
             cookie.setPath("/")
             store.setCookie(cookie)
         except Exception:
-            continue
+            logger.debug("ignored exception (best-effort)", exc_info=True); continue
 
 
 class AccountPage(QWidget):
@@ -400,7 +403,7 @@ class AccountPage(QWidget):
         try:
             self.profiles.purge(str(acc.get("uid") or ""))
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
         emit_log("INFO", "ui", f"账号已删除：uid={acc['uid']}")
         # 与 _edit_remark 同口径发 EV_ACCOUNT（页面自身和主窗口都订阅了它），
         # 只发这一次事件，不再叠加 refresh()/accounts_changed，避免 reload 双跑

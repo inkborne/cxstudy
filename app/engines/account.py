@@ -8,6 +8,9 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
 import threading
 import time
 import shutil
@@ -34,7 +37,7 @@ def _invalidate_browser(uid: str) -> None:
 
         close_for(uid)
     except Exception:
-        pass
+        logger.debug("ignored exception (best-effort)", exc_info=True)
     try:
         from ..browser.page_runner import PageRunnerService
 
@@ -42,7 +45,7 @@ def _invalidate_browser(uid: str) -> None:
         if inst is not None:
             inst.invalidate_seeds(uid)
     except Exception:
-        pass
+        logger.debug("ignored exception (best-effort)", exc_info=True)
 
 
 class AccountSession:
@@ -114,7 +117,7 @@ class AccountSession:
         try:
             self.client.close()
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
 
     # ---------------------------------------------------------- 校验 / 保活
     def verify(self) -> bool:
@@ -198,7 +201,7 @@ class AccountManager:
                 try:
                     s.client.close()
                 except Exception:
-                    pass
+                    logger.debug("ignored exception (best-effort)", exc_info=True)
                 return existing
             self._sessions[int(account_id)] = s
         return s

@@ -7,6 +7,9 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
 import json
 import random
 import re
@@ -323,7 +326,7 @@ class OnlineSearcher:
             try:
                 jar[str(name)] = str(value)
             except Exception:
-                continue
+                logger.debug("ignored exception (best-effort)", exc_info=True); continue
         cookie_str = jar.output(header="", sep=";").strip()
         if cookie_str:
             headers["Cookie"] = cookie_str
@@ -693,7 +696,7 @@ class AnswerEngine:
 
             close_thread_session()
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
         if self._online_saved:
             emit_log(
                 "INFO", MODULE,

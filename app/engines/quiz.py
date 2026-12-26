@@ -21,6 +21,9 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
 import json
 import random
 import re
@@ -628,7 +631,7 @@ class QuizSolver:
                     cdp.call("Network.setCookie", name=str(k), value=str(v),
                              domain=".chaoxing.com", path="/")
                 except Exception:
-                    continue
+                    logger.debug("ignored exception (best-effort)", exc_info=True); continue
             self._check_stop()
             cdp.call("Page.navigate", url=url)
             self._nap(16)
@@ -806,7 +809,7 @@ class QuizSolver:
                     if m:
                         final = "https://mooc1.chaoxing.com/mooc-ans/work/" + m.group(1)
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
             out: dict[str, str] = {}
             # 记下浏览器实际打开的 URL（含重定向后）：在线测试类作业自拼参数
             # 容易缺 enc/cpi 等导致服务端回 909B 空页，_fetch_work_page 直取它更稳。
@@ -847,7 +850,7 @@ class QuizSolver:
                 try:
                     cdp.close()
                 except Exception:
-                    pass
+                    logger.debug("ignored exception (best-effort)", exc_info=True)
             self._cleanup_quiz_browser(proc, port, prof)
 
     @staticmethod
@@ -859,19 +862,19 @@ class QuizSolver:
             try:
                 terminate_process_tree(proc)
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
         if port:
             try:
                 release_port(port)
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
         if prof:
             try:
                 import shutil
 
                 shutil.rmtree(prof, ignore_errors=True)
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
 
     # ---------------------------------------------------------- 拉作业页
     def _fetch_work_page(self, course: dict, task: dict, entry: dict) -> str:

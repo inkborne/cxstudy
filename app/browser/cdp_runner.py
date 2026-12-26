@@ -20,6 +20,9 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
 import base64
 import json
 import os
@@ -48,7 +51,7 @@ def _bundled_candidates() -> list[str]:
             if path.exists():
                 out.append(str(path))
         except Exception:
-            continue
+            logger.debug("ignored exception (best-effort)", exc_info=True); continue
     return out
 
 
@@ -112,7 +115,7 @@ def browser_launch_candidates() -> list[str]:
     try:
         out.append(browser_path())
     except Exception:
-        pass
+        logger.debug("ignored exception (best-effort)", exc_info=True)
     for p in system_browser_candidates():
         if p not in out:
             out.append(p)
@@ -213,11 +216,11 @@ def terminate_process_tree(proc: subprocess.Popen, timeout: float = 8.0) -> None
             proc.wait(timeout=timeout)
             return
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
     try:
         proc.terminate()
     except Exception:
-        pass
+        logger.debug("ignored exception (best-effort)", exc_info=True)
     try:
         proc.wait(timeout=timeout)
     except Exception:
@@ -225,7 +228,7 @@ def terminate_process_tree(proc: subprocess.Popen, timeout: float = 8.0) -> None
             proc.kill()
             proc.wait(timeout=timeout)   # kill 后必须 wait：POSIX 否则留僵尸进程
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
 
 #: 页面要求的完成条件：观看时长 ≥ 总时长 99.5%（0.995）
 # 页面模式只在末尾仍未结束时才交付。受限视频在 92% 就可能被服务端拒绝，
@@ -903,7 +906,7 @@ def _notify_audio_completed(cdp: CDP, account_id=None) -> int:
     try:
         cdp.call("Runtime.enable", timeout=6)
     except Exception:
-        pass
+        logger.debug("ignored exception (best-effort)", exc_info=True)
     time.sleep(0.3)
     contexts = []
     keep = []
@@ -926,7 +929,7 @@ def _notify_audio_completed(cdp: CDP, account_id=None) -> int:
                 walk(ch)
         walk(ft.get("frameTree") or {})
     except Exception:
-        pass
+        logger.debug("ignored exception (best-effort)", exc_info=True)
     # 第一遍：在各 frame 调 proxy_completed/ed_complete，并收集 _jobindex
     probe_expr = ("JSON.stringify((() => { const o={}; try{ o.proxy=typeof proxy_completed; o.ec=typeof ed_complete; "
                   "o.ji=(typeof window._jobindex==='number')?window._jobindex:null; o.jc=!!(window.JC&&typeof JC.completed==='function'); "
@@ -939,7 +942,7 @@ def _notify_audio_completed(cdp: CDP, account_id=None) -> int:
             raw = ((res.get("result") or {}).get("value") if isinstance(res, dict) else None)
             o = json.loads(raw) if isinstance(raw, str) else {}
         except Exception:
-            continue
+            logger.debug("ignored exception (best-effort)", exc_info=True); continue
         if isinstance(o.get("ji"), int):
             jobindices.append(int(o["ji"]))
         if o.get("called"):
@@ -947,7 +950,7 @@ def _notify_audio_completed(cdp: CDP, account_id=None) -> int:
             try:
                 emit_log("INFO", MODULE, f"音频完成回调已触发：{url[:70]}", account_id)
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
     # 第二遍：兜底直接在卡片 frame 调 JC.completed(jobindex)（防止音频 frame 内 ed_complete 找不到父 JC）
     if jobindices:
         ji = jobindices[0]
@@ -964,10 +967,10 @@ def _notify_audio_completed(cdp: CDP, account_id=None) -> int:
                     try:
                         emit_log("INFO", MODULE, f"音频完成回退 JC.completed({ji}) 已触发：{url[:60]}", account_id)
                     except Exception:
-                        pass
+                        logger.debug("ignored exception (best-effort)", exc_info=True)
                     break
             except Exception:
-                continue
+                logger.debug("ignored exception (best-effort)", exc_info=True); continue
     return called
 
 
@@ -1013,7 +1016,7 @@ class CdpPlaybackRunner:
             _paths.TEMP_DIR.mkdir(parents=True, exist_ok=True)
             base = _paths.TEMP_DIR
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
         d = base / f"cxedge_{self.port}_{uuid.uuid4().hex[:8]}"
         try:
             d.mkdir(parents=True, exist_ok=True)
@@ -1033,7 +1036,7 @@ class CdpPlaybackRunner:
         try:
             shutil.rmtree(d, ignore_errors=True)
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
 
     def _browser_path(self) -> str:
         return browser_path()
@@ -1126,7 +1129,7 @@ class CdpPlaybackRunner:
                              domain=".chaoxing.com", path="/")
                     injected += 1
                 except Exception:
-                    continue
+                    logger.debug("ignored exception (best-effort)", exc_info=True); continue
             self._ready = True
             emit_log("INFO", MODULE,
                      f"已启动浏览器（端口 {self.port}，Cookie {injected} 条）",
@@ -1142,20 +1145,20 @@ class CdpPlaybackRunner:
             try:
                 self._cdp.close()
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
             self._cdp = None
         if self._edge is not None:
             try:
                 terminate_process_tree(self._edge)
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
             self._edge = None
         fh = getattr(self, "_edge_fh", None)
         if fh:
             try:
                 fh.close()
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
             self._edge_fh = None
 
     def _launch_ready(self, executable: str) -> "CDP":
@@ -1183,7 +1186,7 @@ class CdpPlaybackRunner:
         try:
             _log_proxy_once(self.account_id)
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
         if self._stopping:
             raise RuntimeError("浏览器实例正在关闭，不再启动新进程")
         self._edge = subprocess.Popen(
@@ -1266,7 +1269,7 @@ class CdpPlaybackRunner:
             try:
                 fh.close()
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
             self._edge_fh = None
         # 浏览器彻底退出后删 profile，否则 dist 里会堆满 cxedge_*
         self._drop_profile_dir()
@@ -1291,7 +1294,7 @@ class CdpPlaybackRunner:
             try:
                 cdp.close()      # 打断播放循环里的 CDP 调用，让它尽快退出
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
 
         t = threading.Thread(target=self._close_bg,
                              name=f"cx-shutdown-{self.port}")
@@ -1344,7 +1347,7 @@ class CdpPlaybackRunner:
                     try:
                         self.close()
                     except Exception:
-                        pass
+                        logger.debug("ignored exception (best-effort)", exc_info=True)
                 return False
 
     def _click_video(self, target_object: str = "") -> bool:
@@ -1725,7 +1728,7 @@ class CdpPlaybackRunner:
                 if refreshed.get("qr_url"):
                     face = refreshed
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
         task["_face_verification_required"] = face
         emit_log(
             "ERROR", MODULE,
@@ -1754,12 +1757,12 @@ class CdpPlaybackRunner:
             before_pos = str(self._cdp.evaluate(SCROLL_POS_JS))[:300]
             emit_log("DEBUG", MODULE, f"滚动前位置：{before_pos}", self.account_id)
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
         # 先挂网络钩子，看看前端到底有没有发上报、以及状态码
         try:
             self._cdp.evaluate(NET_HOOK_JS)
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
         # 先点一下内容区，确保焦点在阅读器上。按下 buttons=1、松开必须
         # buttons=0（与 _click_video 同一约定），否则 click 不触发、页面
         # 残留鼠标按下态。
@@ -1769,7 +1772,7 @@ class CdpPlaybackRunner:
                                button="left", clickCount=1,
                                buttons=1 if kind == "mousePressed" else 0)
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
         done = 0
         for i in range(rounds):
             if should_stop and should_stop():
@@ -1787,7 +1790,7 @@ class CdpPlaybackRunner:
             after_pos = str(self._cdp.evaluate(SCROLL_POS_JS))[:300]
             emit_log("DEBUG", MODULE, f"滚动后位置：{after_pos}", self.account_id)
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
         # 如果滚轮没让页面动，退化成在文档内部直接滚 + 派发 scroll 事件
         # 把滚动期间发生的关键请求打出来（判断上报有没有发、成败如何）
         try:
@@ -1925,7 +1928,7 @@ class CdpPlaybackRunner:
                     cdp.call("Input.dispatchMouseEvent", type="mouseReleased",
                              x=x_end, y=y, button="left", buttons=0, clickCount=1)
                 except Exception:
-                    pass
+                    logger.debug("ignored exception (best-effort)", exc_info=True)
 
         time.sleep(1.5)
         # 看看实际落点，没跟手就再拖一次
@@ -1956,7 +1959,7 @@ class CdpPlaybackRunner:
                 pressed = False
                 time.sleep(1.5)
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
             finally:
                 # 同上：异常也要抬起左键
                 if pressed:
@@ -1964,7 +1967,7 @@ class CdpPlaybackRunner:
                         cdp.call("Input.dispatchMouseEvent", type="mouseReleased",
                                  x=x_end, y=y, button="left", buttons=0, clickCount=1)
                     except Exception:
-                        pass
+                        logger.debug("ignored exception (best-effort)", exc_info=True)
 
         # 等真的播到底（最多 30 秒）
         for i in range(15):
@@ -1975,7 +1978,7 @@ class CdpPlaybackRunner:
                 st = json.loads(cdp.evaluate(
                     PROBE_JS.replace("__TARGET__", json.dumps(target_object))))
             except Exception:
-                continue
+                logger.debug("ignored exception (best-effort)", exc_info=True); continue
             media = st.get("media") or {}
             ended = bool(media.get("ended"))
             cur = float(media.get("cur") or 0)
@@ -2141,14 +2144,14 @@ class CdpPlaybackRunner:
             try:
                 cdp.evaluate(f"location.href = {json.dumps(url)}")
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
             time.sleep(2)
         emit_log("INFO", MODULE,
                  f"打开章节：{task.get('title', '')[:30]}（{here[:60]}）", self.account_id)
         try:
             cdp.call("Page.bringToFront")
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
         self._select_task_card(task)
         if target_object:
             try:
@@ -2222,7 +2225,7 @@ class CdpPlaybackRunner:
             try:
                 cdp.evaluate(play_js)
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
             for _ in range(10):
                 if should_stop and should_stop() or getattr(self, "_stopping", False):
                     return False
@@ -2401,7 +2404,7 @@ class CdpPlaybackRunner:
                     try:
                         cdp.evaluate(play_js)
                     except Exception:
-                        pass
+                        logger.debug("ignored exception (best-effort)", exc_info=True)
             # 播放器可能把倍速改回去，定期重申
             if speed > 1.01:
                 speed_tick += 1
@@ -2448,7 +2451,7 @@ class CdpPlaybackRunner:
                         try:
                             cdp.evaluate(play_js)
                         except Exception:
-                            pass
+                            logger.debug("ignored exception (best-effort)", exc_info=True)
                 # 按「秒」判停滞：1x 时 tick=5s，原来的 60 次要等 5 分钟，
                 # 用户看到的就是「卡住不动」。90 秒无任何进展就放弃该任务点。
                 if time.time() - stall_since >= 90:
@@ -2531,7 +2534,7 @@ def close_for(uid: str) -> None:
             try:
                 r.shutdown()
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
 
 
 def cdp_executor_factory(session, gate=None, config: dict[str, str] | None = None):

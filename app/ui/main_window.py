@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
 import threading
 import time
 
@@ -342,7 +345,7 @@ class MainWindow(QMainWindow):
                     if not icon.isNull() and not icon.pixmap(32, 32).isNull():
                         return icon
             except Exception:
-                continue
+                logger.debug("ignored exception (best-effort)", exc_info=True); continue
         # 兜底：直接画（不依赖任何文件和系统主题）
         from PySide6.QtCore import QPointF, Qt
         from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
@@ -533,7 +536,7 @@ class MainWindow(QMainWindow):
                 self.tray.setIcon(self._tray_icon)
                 self.tray.show()
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
 
     def _verify_all(self) -> None:
         self.status_label.setText("正在校验会话…")
@@ -551,7 +554,7 @@ class MainWindow(QMainWindow):
                 try:
                     s.keep_alive()
                 except Exception:
-                    continue
+                    logger.debug("ignored exception (best-effort)", exc_info=True); continue
             return True
 
         run_async(_work)
@@ -1244,7 +1247,7 @@ class MainWindow(QMainWindow):
             PageRunnerService.instance(self.profiles()).shutdown()
             _close_cdp()
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
         for name in ("tray_watchdog", "keep_timer"):
             timer = getattr(self, name, None)
             if timer is not None:

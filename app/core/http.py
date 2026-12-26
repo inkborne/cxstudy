@@ -8,6 +8,9 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
 import random
 import time
 from typing import Any
@@ -78,7 +81,7 @@ class HttpClient:
             try:
                 self.session.cookies.set(k, str(v))
             except Exception:
-                continue
+                logger.debug("ignored exception (best-effort)", exc_info=True); continue
 
     def cookies_dict(self) -> dict[str, str]:
         out: dict[str, str] = {}
@@ -170,4 +173,4 @@ class HttpClient:
         try:
             self.session.close()
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)

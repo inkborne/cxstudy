@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
 import json
 
 from PySide6.QtCore import QTime, Qt, QUrl, Signal
@@ -558,7 +561,7 @@ class SettingsPage(QWidget):
                         try:
                             fn()
                         except Exception:
-                            pass
+                            logger.debug("ignored exception (best-effort)", exc_info=True)
             emit_log("INFO", "ui", f"界面主题已切换：{name}")
         except Exception as exc:
             emit_log("WARN", "ui", f"切换主题失败：{exc}")

@@ -12,6 +12,9 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
 import base64
 import json
 import re
@@ -51,7 +54,7 @@ def uid_from_cookies(cookies: dict) -> str:
             if uid.isdigit():
                 return uid
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
 
     stash = str((cookies or {}).get("DSSTASH_LOG") or "")
     match = re.search(r"(?:^|[-_])US_(\d+)(?:[-_]|$)", stash)
@@ -134,7 +137,7 @@ class LoginDialog(QDialog):
             try:
                 settings.setAttribute(attr, True)
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
         self.page.loadFinished.connect(self._on_load_finished)
 
         self.view = QWebEngineView(self)

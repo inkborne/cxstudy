@@ -9,6 +9,9 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
 from pathlib import Path
 from string import Template
 
@@ -632,7 +635,7 @@ def apply_theme(app, theme: str | None = None) -> str:
             try:
                 QFontDatabase.addApplicationFont(str(path))
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
     app.setStyle("Fusion")
     base_font = QFont("Microsoft YaHei UI")
     base_font.setPixelSize(12)   # 12 逻辑 px → 125% 屏 15 设备 px（整数，不走 13.33px 的分数像素）
@@ -644,5 +647,5 @@ def apply_theme(app, theme: str | None = None) -> str:
 
         install_menu_animation(app)   # 右键菜单/下拉菜单淡入（幂等）
     except Exception:
-        pass
+        logger.debug("ignored exception (best-effort)", exc_info=True)
     return name

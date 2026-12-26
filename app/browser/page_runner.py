@@ -14,6 +14,9 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
 import json
 import queue
 import threading
@@ -144,7 +147,7 @@ class _QuietPage(QWebEnginePage):
             try:
                 self._on_alert(str(msg))
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
 
     def javaScriptConfirm(self, origin, msg) -> bool:  # noqa: N802
         return True
@@ -315,7 +318,7 @@ class _PageJob(QObject):
         try:
             profile._cx_seeded = True   # type: ignore[attr-defined]
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
         emit_log("INFO", MODULE,
                  f"已向浏览器 Profile 提交 {count} 条 Cookie 写入（setCookie 异步，{uid}）",
                  account.get("id"))
@@ -831,7 +834,7 @@ class PageRunnerService(QObject):
             try:
                 profile._cx_seeded = False   # type: ignore[attr-defined]
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
 
     def shutdown(self) -> None:
         """取消当前页面任务和排队任务，供应用退出时调用。"""
@@ -866,7 +869,7 @@ class PageRunnerService(QObject):
             if PageRunnerService._instance is self:
                 PageRunnerService._instance = None
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
 
     # ---------------------------------------------------------- 主线程处理
     def _handle(self, _payload) -> None:

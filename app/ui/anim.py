@@ -10,6 +10,9 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
 from PySide6.QtCore import (
     QEasingCurve,
     QEvent,
@@ -95,7 +98,7 @@ class MotionButton(QPushButton):
                     old.stop()
                     old.deleteLater()
                 except Exception:
-                    pass
+                    logger.debug("ignored exception (best-effort)", exc_info=True)
                 self._glow_anim = None
             self._glow = float(target)
             self.update()
@@ -106,7 +109,7 @@ class MotionButton(QPushButton):
                 old.stop()
                 old.deleteLater()
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
         anim = QVariantAnimation(self)
         anim.setDuration(duration)
         anim.setStartValue(float(self._glow))
@@ -161,7 +164,7 @@ class CenteredComboBox(QComboBox):
             w = max((fm.horizontalAdvance(self.itemText(i)) for i in range(self.count())), default=0)
             s.setWidth(max(s.width(), w + 24 + 18 + 16))
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
         return s
 
     def paintEvent(self, event):  # noqa: N802
@@ -254,14 +257,14 @@ def polish_combo_popup(combo) -> None:
             container.setFrameShape(QFrame.NoFrame)   # 容器自带的 QFrame 边线也去掉（否则圆角外再套一圈框）
             container.setAutoFillBackground(False)
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
         # QComboBox 默认用老式 QComboBoxDelegate（QItemDelegate）：画选中项时直接用调色板
         # Highlight，忽略 QSS 的 ::item:selected / border-radius → 高亮是一条方角色块。
         # 换成 QStyledItemDelegate（并自绘居中文字）后 ::item 规则才生效（圆角高亮 + accentSoft 底色）。
         if not isinstance(view.itemDelegate(), _CenteredItemDelegate):
             view.setItemDelegate(_CenteredItemDelegate(view))
     except Exception:
-        pass
+        logger.debug("ignored exception (best-effort)", exc_info=True)
 
 
 class _MenuFade(QObject):
@@ -278,7 +281,7 @@ class _MenuFade(QObject):
             elif event.type() == QEvent.Show and isinstance(obj, QComboBox):
                 polish_combo_popup(obj)
         except Exception:
-            pass
+            logger.debug("ignored exception (best-effort)", exc_info=True)
         return False
 
     @staticmethod
@@ -288,7 +291,7 @@ class _MenuFade(QObject):
             try:
                 menu.setGraphicsEffect(None)
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
             return
         from PySide6.QtWidgets import QGraphicsOpacityEffect
 
@@ -306,7 +309,7 @@ class _MenuFade(QObject):
                 try:
                     menu.setGraphicsEffect(None)   # 动画结束撤掉特效，菜单恢复正常绘制
                 except Exception:
-                    pass
+                    logger.debug("ignored exception (best-effort)", exc_info=True)
 
         anim.finished.connect(_done)
         menu._menu_fade_anim = anim

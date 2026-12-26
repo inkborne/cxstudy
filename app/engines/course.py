@@ -10,6 +10,9 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from ..constants import DESKTOP_UA, TaskType
@@ -281,7 +284,7 @@ class CourseSync:
             try:
                 CourseRepo.set_counts(course_ref, 0, 0, "empty")
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
             node_done = int(server.get("node_done") or 0) if isinstance(server, dict) else 0
             node_total = int(server.get("node_total") or 0) if isinstance(server, dict) else 0
             marks = (f"，章节 {node_done}/{node_total} 已标记完成" if node_total else "")

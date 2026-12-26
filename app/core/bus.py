@@ -10,6 +10,9 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
 from collections import defaultdict
 from typing import Any, Callable
 
@@ -132,7 +135,7 @@ def emit_log(level: str, module: str, message: str, account_id: int | None = Non
     try:
         LogRepo.add(level, module, message, account_id, payload)
     except Exception:
-        pass
+        logger.debug("ignored exception (best-effort)", exc_info=True)
     bus.emit(EV_LOG, {
         "level": level, "module": module, "message": message,
         "account_id": account_id, "payload": payload,

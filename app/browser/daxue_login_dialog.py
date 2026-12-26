@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
 import io
 
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -112,7 +115,7 @@ class DaxueLoginDialog(QDialog):
             try:
                 self._stale_logins.pop().close()
             except Exception:
-                pass
+                logger.debug("ignored exception (best-effort)", exc_info=True)
 
     def refresh_qr(self) -> None:
         self._stop_qr()
