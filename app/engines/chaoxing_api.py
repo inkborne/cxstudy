@@ -601,6 +601,11 @@ class ChaoxingAPI:
         if (module == "insertimage" and not job_id
                 and att.get("job") is None and not att.get("jtoken")):
             return None
+        # insertflash（旧 Flash 动画/展示页）没有真实 job 时只是展示内容，不是任务点
+        if (module == "insertflash" and not job_id
+                and att.get("job") is None and not att.get("jtoken")
+                and att.get("has_job") is not True):
+            return None
 
         type_map = {
             "video": TaskType.VIDEO, "audio": TaskType.AUDIO,
