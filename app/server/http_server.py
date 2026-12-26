@@ -646,14 +646,20 @@ def _filtered_courses(account_id: int) -> list[dict]:
     with _running_lock:
         brushing = set(_running.keys())
     desktop = _desktop_running_map()
+    courses = CourseRepo.list_for_account(account_id, enabled_only=True)
+    # 只对 total==0 的课程做按索引 COUNT（idx_task_course），不再每次查课都全表 GROUP BY task，
+    # 避免大库查询占用 SQLite/GIL 拖慢桌面端 UI。
     local_tasks: dict[int, int] = {}
-    try:
-        for r in db.query("SELECT course_ref, COUNT(*) AS n FROM task GROUP BY course_ref"):
-            local_tasks[int(r["course_ref"])] = int(r["n"] or 0)
-    except Exception:  # noqa: BLE001
-        pass
+    for c in courses:
+        if int(c.get("total_points") or 0) <= 0:
+            ref0 = int(c["id"])
+            try:
+                rr = db.query_one("SELECT COUNT(*) AS n FROM task WHERE course_ref=?", (ref0,))
+                local_tasks[ref0] = int(rr["n"] or 0) if rr else 0
+            except Exception:  # noqa: BLE001
+                local_tasks[ref0] = 0
     out = []
-    for c in CourseRepo.list_for_account(account_id, enabled_only=True):
+    for c in courses:
         done = int(c.get("done_points") or 0)
         total = int(c.get("total_points") or 0)
         ref = int(c["id"])
@@ -713,19 +719,29 @@ def _lookup(account: str, *, reveal: bool = False) -> dict:
 
 
 def _chapters_payload(course_ref: int) -> list[dict]:
-    """章节级进度：复用 progress.chapter_progress（按章聚合任务点完成数）。"""
-    from ..engines.progress import chapter_progress  # noqa: PLC0415
-
-    return [
-        {
-            "chapter_ref": c.get("chapter_ref"),
-            "name": c.get("chapter_name"),
-            "done": c.get("done", 0),
-            "total": c.get("total", 0),
-            "percent": c.get("percent", 0),
-        }
-        for c in chapter_progress(course_ref)
-    ]
+    """章节级进度：直接 SQL 聚合（不加载 task.extra 大字段/不反序列化 JSON），
+    避免网页查课时占用大量 CPU/GIL 导致桌面端 UI 卡顿。"""
+    try:
+        rows = db.query(
+            "SELECT c.id AS chapter_ref, c.name AS chapter_name, c.idx AS chapter_idx, "
+            "COUNT(t.id) AS total, COALESCE(SUM(CASE WHEN t.status='done' THEN 1 ELSE 0 END),0) AS done "
+            "FROM chapter c LEFT JOIN task t ON t.chapter_ref=c.id "
+            "WHERE c.course_ref=? GROUP BY c.id ORDER BY c.idx, c.id",
+            (int(course_ref),))
+    except Exception:  # noqa: BLE001
+        rows = []
+    out = []
+    for r in rows:
+        total = int(r["total"] or 0)
+        done = min(int(r["done"] or 0), total)
+        out.append({
+            "chapter_ref": r["chapter_ref"],
+            "name": r["chapter_name"],
+            "done": done,
+            "total": total,
+            "percent": round(done / total * 100, 1) if total else 0.0,
+        })
+    return out
 
 
 def _account_name(account_id: int) -> str:
