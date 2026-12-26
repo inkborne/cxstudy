@@ -1250,14 +1250,43 @@ class StudyEngine:
         except Exception as exc:  # noqa: BLE001
             raise TaskFailed(f"讨论题页面请求异常：{str(exc)[:80]}")
         html = r.text or ""
+        title = str(task.get("title") or prop.get("title") or "").strip()
         m = _re.search(r'id=["\']topicMainDiv["\'][^>]*?data=["\']([^"\']+)["\']', html, _re.I)
-        if not m:
-            raise TaskFailed("skipped:讨论题未找到话题入口（可能需要人工查看）")
-        topic_url = _html.unescape(m.group(1)).strip()
+        topic_url = _html.unescape(m.group(1)).strip() if m else ""
         mm = _re.search(r'/bbs/([0-9a-zA-Z]+)/([0-9a-zA-Z]+)/', topic_url)
         if not mm:
-            raise TaskFailed("skipped:讨论题话题地址无法解析，需人工回复")
-        bbsid, topic_uuid = mm.group(1), mm.group(2)
+            # 旧版 bbscircle/chapter 的 data 为空（如《品牌策划》）：用该课程 groupweb 圈子的
+            # getTopicList 按标题检索出 topic uuid，再拼 groupweb 话题页 URL。
+            # bbsid 优先取任务 extra，其次取配置 study.bbs_bbsid.<course_id> / study.bbs_bbsid。
+            bbsid_cfg = ""
+            try:
+                bbsid_cfg = str(self.config.get(f"study.bbs_bbsid.{course.get('course_id')}", "")
+                                or self.config.get("study.bbs_bbsid", "") or "").strip()
+            except Exception:
+                bbsid_cfg = ""
+            _bbsid = str(extra.get("bbsid") or prop.get("bbsid") or bbsid_cfg or "").strip()
+            _uuid = ""
+            if _bbsid and title:
+                try:
+                    from urllib.parse import quote as _q  # noqa: PLC0415
+                    lu = (f"https://groupweb.chaoxing.com/pc/topic/topiclist/{_bbsid}/getTopicList?"
+                          f"folder_uuid=&page=1&pageSize=20&kw={_q(title)}&last_reply_time=null&searchType="
+                          "&authMappId=&isSetTop=&isAdminLogin=&selectedStartTime=&selectedEndTime=&selectedType=")
+                    lr = self.session.client.get(lu)
+                    ld = lr.json if isinstance(getattr(lr, "json", None), dict) else {}
+                    for it in (ld.get("datas") or []):
+                        if str(it.get("title") or "").strip() == title and it.get("uuid"):
+                            _uuid = str(it.get("uuid")); break
+                except Exception:
+                    _uuid = ""
+            if _bbsid and _uuid:
+                topic_url = (f"https://groupweb.chaoxing.com/course/topic/v3/bbs/{_bbsid}/{_uuid}/replysList"
+                             f"?courseId={course['course_id']}&classId={course['clazz_id']}")
+                bbsid, topic_uuid = _bbsid, _uuid
+            else:
+                raise TaskFailed("skipped:讨论题未找到话题入口（可能需要人工查看）")
+        else:
+            bbsid, topic_uuid = mm.group(1), mm.group(2)
         try:
             r2 = self.session.client.get(topic_url)
         except Exception as exc:  # noqa: BLE001
@@ -1267,7 +1296,6 @@ class StudyEngine:
         if not tm:
             raise TaskFailed("skipped:讨论题未取到 urlToken，需人工回复")
         url_token = tm.group(1)
-        title = str(task.get("title") or prop.get("title") or "").strip()
         tpl = str(self.config.get("study.bbs_reply", "") or "").strip() or (
             "通过学习本节内容，我对“{title}”有了更深入的理解：这一问题的核心在于坚持理论联系实际，"
             "把马克思主义基本原理同中国具体实际相结合、同中华优秀传统文化相结合，运用正确的立场观点方法"
