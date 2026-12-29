@@ -94,7 +94,7 @@ def _tool_get_server_status(_args: dict) -> dict:
     from ..engines.progress import global_progress  # noqa: PLC0415
     ports = {}
     for name, fn in (("student", http_server.get_port), ("admin", http_server.get_admin_port),
-                     ("notice", http_server.get_notice_port), ("order", http_server.get_order_port)):
+                     ("notice", http_server.get_notice_port)):
         try:
             ports[name] = int(fn() or 0)
         except Exception:  # noqa: BLE001

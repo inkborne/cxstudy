@@ -138,8 +138,6 @@ DEFAULT_CONFIG: dict[str, str] = {
     "schedule.enabled": "0",
     "schedule.start": "07:00",
     "schedule.end": "23:30",
-    # 自助下单端口（独立监听；学习通账号密码登录 → 仅同步课程列表 → 后台审核通过后刷课）
-    "web.order_port": "8888",
     # 消息推送（Server酱·Turbo，https://sct.ftqq.com/）：默认关闭；SendKey 不写日志
     "notify.enabled": "0",
     "notify.serverchan_key": "",
@@ -165,6 +163,8 @@ DEFAULT_CONFIG: dict[str, str] = {
     "answer.max_delay": "10",
     "answer.online_timeout": "12",
     "answer.ai_model": "deepseek-flash",
+    # AI 纠错：作答前额外调用 AI 还原字体混淆的形近错字（额外 AI 请求，默认关闭）
+    "answer.ai_correct": "0",
     "answer.ai_key": "",
     "answer.bank_threshold": "0.86",       # 本地题库模糊匹配命中阈值
     # 在线搜题**跳过**的题型：默认不跳过。填空题和简答题都没有唯一标准答案，
@@ -173,6 +173,8 @@ DEFAULT_CONFIG: dict[str, str] = {
     "answer.online_skip_types": "",
     "answer.auto_submit": "1",
     "sync.filter_finished": "1",
+    # 多账号同步：不同账号并行（每账号内部课程顺序、章节 4 线程）
+    "sync.account_concurrency": "4",
     # 界面主题：dark（默认，低眩光深色）/ light（明亮浅色）。配置页「外观」可切。
     "ui.theme": "dark",
     # 界面动效（按钮悬停 / 菜单淡入）：1=开启，0=减弱动效（即时切换，qt-ui-design §1.1 的 reduced-motion 开关）

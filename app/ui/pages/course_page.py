@@ -29,9 +29,9 @@ from ..theme import attach_empty_hint, color as theme_color, status_color
 
 from ...constants import TASK_TYPE_LABEL, TaskType
 from ...core.bus import EV_PROGRESS, EV_SYNC, EV_TASK, bus, emit_log
-from ...core.repo import ChapterRepo, ConfigRepo, CourseRepo, TaskRepo
+from ...core.repo import AccountRepo, ChapterRepo, ConfigRepo, CourseRepo, TaskRepo
 from ...engines.account import account_manager
-from ...engines.course import CourseSync
+from ...engines.course import CourseSync, sync_accounts_parallel
 from ...engines.progress import chapter_progress, course_progress
 from ..workers import run_async
 
@@ -92,6 +92,7 @@ class CoursePage(QWidget):
     start_requested = Signal(list)   # [course_ref, ...]
     # 启动模式：""=完整刷课，"quiz"=仅答题，"video"=仅视频，"ppt"=仅PPT
     only_mode_requested = Signal(str)
+    batch_progress = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -105,6 +106,7 @@ class CoursePage(QWidget):
         self._progress_timer.setInterval(300)
         self._progress_timer.timeout.connect(self._apply_progress)
         self._build()
+        self.batch_progress.connect(self._on_batch_progress)
         bus.on(EV_PROGRESS, self._on_progress)
         bus.on(EV_TASK, self._on_task)
         bus.on(EV_SYNC, self._on_sync_progress)
@@ -137,8 +139,14 @@ class CoursePage(QWidget):
         self.btn_more.setObjectName("ghost")
         menu = StyledMenu(self.btn_more)
         self.btn_sync = menu.addAction("同步选中课程")
-        self.btn_sync.setToolTip("拉取勾选课程的章节与任务点（单门约 1~2 分钟）")
+        self.btn_sync.setToolTip("拉取当前账号勾选课程的章节与任务点（已同步章节走增量缓存，单门约 1~2 分钟）")
         self.btn_sync.triggered.connect(self._sync_selected)
+        self.btn_sync_accounts = menu.addAction("多账号同步（并行）")
+        self.btn_sync_accounts.setToolTip("所有在线账号同时同步：不同账号并行，同一账号内部逐门同步课程")
+        self.btn_sync_accounts.triggered.connect(self._sync_accounts)
+        self.btn_sync_force = menu.addAction("强制刷新选中课程（全量）")
+        self.btn_sync_force.setToolTip("忽略增量缓存，重新抓取选中课程的全部章节与任务点（可发现教师新加附件，速度较慢）")
+        self.btn_sync_force.triggered.connect(lambda: self._sync_selected(force=True))
         self.btn_quiz_only = menu.addAction("仅答题")
         self.btn_quiz_only.setToolTip(
             "只做测验/作业，跳过所有视频和 PPT。\n"
@@ -160,6 +168,8 @@ class CoursePage(QWidget):
         self.btn_start.clicked.connect(self._start)
         self.btn_start.setEnabled(False)
         self.btn_sync.setEnabled(False)
+        self.btn_sync_accounts.setEnabled(False)
+        self.btn_sync_force.setEnabled(False)
         self._mode_actions = (self.btn_quiz_only, self.btn_video_only, self.btn_ppt_only)
         self._set_mode_enabled(False)
         bar.addWidget(self.btn_more)
@@ -338,6 +348,8 @@ class CoursePage(QWidget):
         # 「同步选中课程」菜单动作也要在有课程时启用——初始 setEnabled(False)，
         # 之前漏了这里，导致没同步过就一直灰（同步按钮无法点击）。
         self.btn_sync.setEnabled(bool(self._courses))
+        self.btn_sync_accounts.setEnabled(True)
+        self.btn_sync_force.setEnabled(bool(self._courses))
         self._set_mode_enabled(bool(self._courses))
         if signature == self._tree_signature:
             return
@@ -493,7 +505,7 @@ class CoursePage(QWidget):
         self._detail_hint.refresh()
 
     # ---------------------------------------------------------- 同步选中课程
-    def _sync_selected(self) -> None:
+    def _sync_selected(self, force: bool = False) -> None:
         if not self.account_id:
             QMessageBox.information(self, "提示", "请先在左侧选择一个账号")
             return
@@ -509,6 +521,8 @@ class CoursePage(QWidget):
         if not refs:
             return
         self.btn_sync.setEnabled(False)
+        self.btn_sync_accounts.setEnabled(False)
+        self.btn_sync_force.setEnabled(False)
         self.btn_start.setEnabled(False)
         self._set_mode_enabled(False)
         self._syncing = True
@@ -524,11 +538,15 @@ class CoursePage(QWidget):
             if not session:
                 raise RuntimeError("账号会话不存在")
             sync = CourseSync(session)
+            sync.incremental_sync = True   # 已成功同步的章节跳过；force=True 才全量重抓
             out = []
             for i, ref in enumerate(refs, 1):
                 emit_log("INFO", "sync", f"同步第 {i}/{len(refs)} 门课程（ref={ref}）…")
                 try:
-                    result = sync.sync_course_detail(int(ref))
+                    if force:
+                        result = sync.sync_course_detail(int(ref), force=True)
+                    else:
+                        result = sync.sync_course_detail(int(ref))
                 except Exception as exc:
                     result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
                 out.append((int(ref), result))
@@ -575,10 +593,82 @@ class CoursePage(QWidget):
     def _on_sync_error(self, msg: str) -> None:
         self._syncing = False
         self.btn_sync.setEnabled(True)
+        self.btn_sync_accounts.setEnabled(True)
+        self.btn_sync_force.setEnabled(True)
         self.btn_start.setEnabled(bool(self._courses))
         self._set_mode_enabled(bool(self._courses))
         self._set_title(f"同步失败：{msg}")
         QMessageBox.warning(self, "同步失败", msg)
+
+    def _on_batch_progress(self, text: str) -> None:
+        if getattr(self, "_syncing", False):
+            self._set_title(str(text or ""))
+
+    def _sync_accounts(self) -> None:
+        """多账号并行同步：所有在线账号同时开始，不同账号互不排队。"""
+        if getattr(self, "_syncing", False):
+            return
+        accounts = [a for a in AccountRepo.list_all()
+                    if str(a.get("state") or "") == "online"]
+        if not accounts:
+            QMessageBox.information(self, "提示", "当前没有在线账号可同步")
+            return
+        names = "、".join(str(a.get("remark") or a.get("uid") or f"账号{a.get('id')}")[:10]
+                          for a in accounts[:6])
+        more = f" 等 {len(accounts)} 个" if len(accounts) > 6 else ""
+        if QMessageBox.question(
+            self, "多账号同步",
+            f"将并行同步 {len(accounts)} 个在线账号的已启用未完成课程：\n"
+            f"{names}{more}\n\n"
+            "不同账号同时进行；同一账号内部逐门同步（每门课程章节 4 线程）。继续？",
+        ) != QMessageBox.Yes:
+            return
+        ids = [int(a["id"]) for a in accounts]
+        self._syncing = True
+        self.btn_sync.setEnabled(False)
+        self.btn_sync_accounts.setEnabled(False)
+        self.btn_sync_force.setEnabled(False)
+        self.btn_start.setEnabled(False)
+        self._set_mode_enabled(False)
+        self._set_title(f"多账号同步：{len(accounts)} 个账号并行同步中…")
+        emit_log("INFO", "sync", f"开始多账号并行同步：{len(accounts)} 个在线账号")
+        run_async(
+            lambda: sync_accounts_parallel(ids, on_progress=self.batch_progress.emit),
+            on_done=self._after_sync_accounts,
+            on_error=self._on_sync_accounts_error,
+        )
+
+    def _after_sync_accounts(self, result: dict) -> None:
+        self._syncing = False
+        rows = list((result or {}).get("accounts") or [])
+        self.reload()
+        ok_accounts = sum(1 for r in rows if r.get("ok"))
+        lines = []
+        for r in rows:
+            line = (f"{r.get('account_label') or ('账号#' + str(r.get('account_id')))}："
+                    f"成功 {r.get('courses_ok', 0)} 门 / 失败 {r.get('courses_failed', 0)} 门"
+                    f" / 任务点 {r.get('tasks', 0)}")
+            if r.get("error"):
+                line += f"（{str(r.get('error'))[:80]}）"
+            lines.append(line)
+        self._set_title(
+            f"多账号同步完成：{ok_accounts}/{len(rows)} 个账号正常，"
+            f"成功 {int((result or {}).get('courses_ok') or 0)} 门 / "
+            f"失败 {int((result or {}).get('courses_failed') or 0)} 门"
+        )
+        text = "\n".join(lines[:12])
+        if len(rows) > 12:
+            text += f"\n… 其余 {len(rows) - 12} 个账号略"
+        if not (result or {}).get("ok"):
+            QMessageBox.warning(self, "多账号同步部分失败", text or "有账号同步失败")
+        else:
+            QMessageBox.information(self, "多账号同步完成", text or "全部账号同步完成")
+
+    def _on_sync_accounts_error(self, msg: str) -> None:
+        self._syncing = False
+        self.reload()
+        self._set_title(f"多账号同步失败：{msg}")
+        QMessageBox.warning(self, "多账号同步失败", msg)
 
     def _on_sync_progress(self, payload: dict) -> None:
         """章节级进度反馈：没有这个，用户点完同步会以为卡死了。"""

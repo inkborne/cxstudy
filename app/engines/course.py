@@ -19,8 +19,8 @@ from ..constants import DESKTOP_UA, TaskType
 from ..core import db
 from ..core.http import HttpClient
 from ..core.bus import EV_COURSE, EV_PROGRESS, EV_SYNC, bus, emit_log
-from ..core.repo import ChapterRepo, ConfigRepo, CourseRepo, TaskRepo
-from .account import AccountSession
+from ..core.repo import AccountRepo, ChapterRepo, ConfigRepo, CourseRepo, TaskRepo
+from .account import AccountSession, account_manager
 from .chaoxing_api import ChaoxingAPI
 
 MODULE = "course"
@@ -34,6 +34,9 @@ class CourseSync:
     def __init__(self, session: AccountSession):
         self.session = session
         self.api: ChaoxingAPI = session.api
+        # 增量同步：已成功抓取过任务点的章节直接跳过（桌面批量同步启用；
+        # 直接调用 API 默认全量，force=True 可强制刷新）。
+        self.incremental_sync = False
 
     # ---------------------------------------------------------- 课程列表
     def sync_courses(self, include_finished: bool = False) -> list[dict]:
@@ -69,9 +72,9 @@ class CourseSync:
                            force: bool = False) -> dict:
         """同步章节与任务点。
 
-        ``force`` 保留用于调用方兼容；当前每次都会重新拉取选中课程的卡片，
-        但 ``TaskRepo.upsert`` 不覆盖本地 status/attempts。这样教师后加的
-        附件也能被发现。
+        默认每次都会重新拉取选中课程的卡片；启用 ``incremental_sync`` 后，
+        已完整抓取并成功落库的章节会跳过，``force=True`` 可强制全量刷新。
+        ``TaskRepo.upsert`` 不覆盖本地 status/attempts。
         """
         course = CourseRepo.get(course_ref)
         if not course:
@@ -104,18 +107,28 @@ class CourseSync:
         target = chapters[:limit_chapters] if limit_chapters else chapters
 
         # 章节 id → 本地 chapter_ref
-        existing = {c["chapter_id"]: c["id"] for c in ChapterRepo.list_for_course(course_ref)}
+        existing_rows = {c["chapter_id"]: c for c in ChapterRepo.list_for_course(course_ref)}
+        ex_ids = {k: int(v["id"]) for k, v in existing_rows.items()}
         # 先落章节（不含任务点），保证界面能看到结构。
-        # 存量章节也要 upsert：教师改名/重排后 name/idx 要跟着刷新
-        # （以前 existing 命中就跳过，改名的章节永远显示旧名字）。
+        # 存量章节也要 upsert：教师改名/重排后 name/idx 要跟着刷新。
         to_fetch: list[dict] = []
+        skipped_cached = 0
         for ch in target:
+            row = existing_rows.get(ch["chapter_id"])
+            cached = bool(self.incremental_sync and not force and row and row.get("synced_at"))
             ch_ref = ChapterRepo.upsert(course_ref, ch["chapter_id"],
                                         ch.get("knowledge_id", ""), ch["name"], ch["idx"])
-            existing[ch["chapter_id"]] = ch_ref
+            ex_ids[ch["chapter_id"]] = ch_ref
+            if cached:
+                skipped_cached += 1
+                continue
             item = dict(ch)
             item["_chapter_ref"] = ch_ref
             to_fetch.append(item)
+        if skipped_cached:
+            emit_log("INFO", MODULE,
+                     f"课程「{course['name']}」增量同步：跳过 {skipped_cached} 个已同步章节，"
+                     f"仅刷新 {len(to_fetch)} 章")
 
         total_tasks = 0
         empty_chapters: list[str] = []
@@ -166,6 +179,9 @@ class CourseSync:
                                 emit_log("INFO", MODULE,
                                          f"清理已删除附件残留 {removed} 条：{ch['name'][:20]}",
                                          self.session.account_id)
+                            # 只有抓取、任务写入与残留清理都成功后才能进入增量缓存；
+                            # 否则数据库临时写失败会把缺数据的章节永久标记为已同步。
+                            ChapterRepo.set_synced(ch["_chapter_ref"])
                     except Exception as exc:
                         emit_log("WARN", MODULE,
                                  f"任务点落库失败 {ch['name'][:20]}：{exc}",
@@ -340,6 +356,11 @@ class CourseSync:
                     num=0, cpi=course.get("cpi") or "",
                 )
                 tasks = cards.get("tasks") if cards.get("ok") else None
+                if cards.get("ok") and not tasks and not cards.get("truncated"):
+                    # 明确的空章节（卡片解析成功但没有任务点）：无需换连接重试，
+                    # 否则大量无任务点章节每轮都会白白多打一次请求，整门同步被拖慢。
+                    return {"ok": True, "tasks": [], "truncated": False,
+                            "error": str(cards.get("error") or "该章节没有任务点（空章节）")}
                 if cards.get("ok") and tasks:
                     for task in tasks:
                         # 视频/音频要补真实时长与 dtoken（cards 里不带）
@@ -429,6 +450,115 @@ def _is_explicit_empty_course(diag: dict) -> bool:
     if diag.get("expired"):
         return False
     return bool(diag.get("explicit_empty"))
+
+
+def sync_accounts_parallel(account_ids: list[int] | None = None,
+                           max_workers: int | None = None,
+                           on_progress=None) -> dict:
+    """多账号并行同步：每个账号一个工作线程、独立会话，账号内部逐门同步课程。
+
+    - 不同账号同时同步，互不共用 requests.Session；
+    - 同一账号的课程按顺序同步（该课程内部仍由 sync_course_detail 用 4 线程抓章节）；
+    - 默认只同步在线账号的已启用、未完成/非空课程；已完成和空课程跳过。
+    """
+    import concurrent.futures as _cf  # noqa: PLC0415
+
+    def _notify(msg: str) -> None:
+        if on_progress is not None:
+            try:
+                on_progress(msg)
+            except Exception:  # noqa: BLE001
+                pass
+
+    all_accounts = [a for a in AccountRepo.list_all()
+                    if str(a.get("state") or "") == "online"]
+    if account_ids is not None:
+        wanted = {int(x) for x in account_ids}
+        all_accounts = [a for a in all_accounts if int(a["id"]) in wanted]
+    if max_workers is None:
+        try:
+            max_workers = int(ConfigRepo.get("sync.account_concurrency", "4") or 4)
+        except (TypeError, ValueError):
+            max_workers = 4
+    max_workers = max(1, min(8, int(max_workers), len(all_accounts) or 1))
+
+    def _one_account(acc: dict) -> dict:
+        aid = int(acc["id"])
+        label = str(acc.get("remark") or (acc.get("extra") or {}).get("name")
+                    or acc.get("uid") or f"账号{aid}")
+        session = account_manager.worker_session(aid)
+        if session is None:
+            return {"account_id": aid, "account_label": label, "ok": False,
+                    "error": "账号会话不可用", "courses_total": 0, "courses_ok": 0,
+                    "courses_empty": 0, "courses_failed": 0, "tasks": 0, "errors": []}
+        sync = CourseSync(session)
+        sync.incremental_sync = True   # 多账号批量同步：已成功抓过的章节跳过，加速重复同步
+        try:
+            _notify(f"多账号同步：{label} 刷新课程列表…")
+            try:
+                sync.sync_courses()
+            except Exception as exc:  # noqa: BLE001
+                emit_log("WARN", MODULE, f"账号 {label} 刷新课程列表失败：{str(exc)[:100]}", aid)
+            courses = CourseRepo.list_for_account(aid, enabled_only=True)
+            refs = [int(c["id"]) for c in courses
+                    if str(c.get("status") or "") not in ("finished", "empty")]
+            ok = empty = failed = tasks = 0
+            errors: list[str] = []
+            for idx, ref in enumerate(refs, 1):
+                cname = str((CourseRepo.get(ref) or {}).get("name") or f"课程#{ref}")[:20]
+                _notify(f"多账号同步：{label} 第 {idx}/{len(refs)} 门 — {cname}")
+                try:
+                    r = sync.sync_course_detail(ref)
+                except Exception as exc:  # noqa: BLE001
+                    r = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+                if r.get("ok"):
+                    ok += 1
+                    tasks += int(r.get("tasks") or 0)
+                    if r.get("empty"):
+                        empty += 1
+                else:
+                    failed += 1
+                    errors.append(f"课程#{ref}：{str(r.get('error') or '同步失败')[:80]}")
+            return {"account_id": aid, "account_label": label, "ok": failed == 0,
+                    "error": "；".join(errors[:3]), "courses_total": len(refs),
+                    "courses_ok": ok, "courses_empty": empty, "courses_failed": failed,
+                    "tasks": tasks, "errors": errors}
+        except Exception as exc:  # noqa: BLE001
+            return {"account_id": aid, "account_label": label, "ok": False,
+                    "error": f"{type(exc).__name__}: {exc}", "courses_total": 0,
+                    "courses_ok": 0, "courses_empty": 0, "courses_failed": 0,
+                    "tasks": 0, "errors": []}
+        finally:
+            try:
+                session.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    results: list[dict] = []
+    if all_accounts:
+        emit_log("INFO", MODULE,
+                 f"多账号同步开始：{len(all_accounts)} 个账号并发上限 {max_workers}"
+                 f"（同一账号内部逐门同步）")
+        with _cf.ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = {pool.submit(_one_account, a): a for a in all_accounts}
+            for fut in _cf.as_completed(futures):
+                try:
+                    results.append(fut.result())
+                except Exception as exc:  # noqa: BLE001
+                    a = futures[fut]
+                    results.append({"account_id": int(a["id"]), "account_label": str(a.get("remark") or ""),
+                                    "ok": False, "error": f"{type(exc).__name__}: {exc}",
+                                    "courses_total": 0, "courses_ok": 0, "courses_empty": 0,
+                                    "courses_failed": 0, "tasks": 0, "errors": []})
+    results.sort(key=lambda r: int(r.get("account_id") or 0))
+    total_ok = sum(int(r.get("courses_ok") or 0) for r in results)
+    total_failed = sum(int(r.get("courses_failed") or 0) for r in results)
+    total_tasks = sum(int(r.get("tasks") or 0) for r in results)
+    emit_log("INFO" if not any(not r.get("ok") for r in results) else "WARN", MODULE,
+             f"多账号同步结束：{len(results)} 个账号 / 成功 {total_ok} 门 / 失败 {total_failed} 门 / 任务点 {total_tasks}")
+    return {"ok": all(r.get("ok") for r in results), "accounts_count": len(results),
+            "courses_ok": total_ok, "courses_failed": total_failed,
+            "tasks": total_tasks, "accounts": results}
 
 
 def classify_task_type(name: str, type_field: str) -> str:

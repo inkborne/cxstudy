@@ -394,6 +394,14 @@ class ChaoxingAPI:
             if data is None:
                 data = self.extract_marg(res.text or "")
             if not data:
+                # 越过最后一张卡后，服务端会返回 ``mArg = "";`` 的空壳模板。
+                # 已拿到有效卡时这是正常终止页，不是解析失败/截断。
+                if card_num > num and parsed_valid and re.search(
+                    r"\bmArg\s*=\s*(?:\"\"|''|null)\s*;",
+                    res.text or "",
+                    re.IGNORECASE,
+                ):
+                    break
                 last_error = "任务点数据解析失败（mArg 未找到）"
                 # 兜底：部分院系/归档课程的 knowledge/cards 只回空壳页，
                 # 但学生端章节页（studentstudy）正文里同样带 mArg。
@@ -415,16 +423,20 @@ class ChaoxingAPI:
             except (TypeError, ValueError):
                 _fp = repr(data)
             _cardid = str((data.get("defaults") or {}).get("cardid") or "")
+            raw_attachments = data.get("attachments")
+            if not isinstance(raw_attachments, list):
+                raw_attachments = []
             if _fp in _seen_fingerprints or (_cardid and _cardid in _seen_cardids):
+                # 最后一页之后的 num 通常持续返回同一张空卡。它是翻页终止信号，
+                # 不是截断；只有重复的非空页才意味着网关/接口可能没有推进序号。
+                if not raw_attachments:
+                    break
                 last_error = f"分页返回重复卡片（num={card_num}），结果可能不完整"
                 break
             _seen_fingerprints.add(_fp)
             if _cardid:
                 _seen_cardids.add(_cardid)
             parsed_valid = True
-            raw_attachments = data.get("attachments")
-            if not isinstance(raw_attachments, list):
-                raw_attachments = []
             page_defaults = data.get("defaults")
             if not isinstance(page_defaults, dict):
                 page_defaults = {}

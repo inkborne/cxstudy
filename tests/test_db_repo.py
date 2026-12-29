@@ -164,7 +164,7 @@ def test_v1_task_schema_migrates_without_losing_ids(tmp_path):
     raw.close()
 
     db.init_db(path)
-    assert db.query_one("PRAGMA user_version")[0] == 3
+    assert db.query_one("PRAGMA user_version")[0] == db.SCHEMA_VERSION
     # v3：task 增加 failed_at 列（旧数据为 NULL）
     assert db.has_column(db.conn(), "task", "failed_at")
     old = TaskRepo.get(77)

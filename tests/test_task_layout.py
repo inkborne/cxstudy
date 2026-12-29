@@ -17,9 +17,12 @@ class _Client:
     def get(self, _url, params=None):
         num = int((params or {}).get("num") or 0)
         self.calls.append(num)
+        page = self.pages.get(num, {"attachments": [], "defaults": {}})
+        if isinstance(page, str):
+            return SimpleNamespace(ok=True, status=200, error="", text=page, json=None)
         return SimpleNamespace(
             ok=True, status=200, error="", text="",
-            json=self.pages.get(num, {"attachments": [], "defaults": {}}),
+            json=page,
         )
 
 
@@ -74,6 +77,8 @@ def test_single_page_course_keeps_multiple_tasks_in_one_card():
     assert cards["cards"] == ["card-a"]
     assert [t["extra"]["card_num"] for t in cards["tasks"]] == [0, 0]
     assert all(t["extra"]["layout"] == "single" for t in cards["tasks"])
+    assert cards["truncated"] is False
+    assert cards["error"] == ""
 
 
 def test_multi_card_course_assigns_each_task_to_its_own_card():
@@ -101,3 +106,33 @@ def test_multi_card_course_assigns_each_task_to_its_own_card():
         ("d1.pdf", 2),
     ]
     assert all(t["extra"]["layout"] == "multi" for t in cards["tasks"])
+    assert cards["truncated"] is False
+    assert cards["error"] == ""
+
+
+def test_repeated_nonempty_page_is_still_marked_truncated():
+    page = {
+        "attachments": [_video("v1", "o1")],
+        "defaults": {"cardid": "same-card"},
+    }
+    client = _Client({0: page, 1: page, 2: page})
+    cards = ChaoxingAPI(client).get_cards("course", "class", "k")
+
+    assert cards["truncated"] is True
+    assert "重复卡片" in cards["error"]
+
+
+def test_empty_marg_terminal_shell_is_not_marked_truncated():
+    client = _Client({
+        0: {
+            "attachments": [_video("v1", "o1")],
+            "defaults": {"cardid": "card-a"},
+        },
+        1: 'try { mArg = ""; mArg = $mArg; } catch (e) {}',
+    })
+    cards = ChaoxingAPI(client).get_cards("course", "class", "k")
+
+    assert [t["job_id"] for t in cards["tasks"]] == ["v1"]
+    assert cards["truncated"] is False
+    assert cards["error"] == ""
+    assert client.calls == [0, 1]

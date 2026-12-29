@@ -372,6 +372,28 @@ def test_precheck_failure_returns_failed_course(env):
     assert "进度查询失败" in result["error"]
 
 
+def test_run_course_with_normal_pending_queue_reaches_summary(env, monkeypatch):
+    """正常预检路径必须能初始化统计并走到课程小结，不能被局部变量错误中断。"""
+    _aid, cref, _tid = env
+    session = FakeSession()
+    engine = StudyEngine(session, config=CFG, gate=PauseGate())
+    engine._precheck = lambda _course: {
+        "pending_task_ids": set(),
+        "pending_by_kid": {},
+        "done": 0,
+        "total": 0,
+    }
+    engine._refresh_course_counts = lambda _ref: None
+    monkeypatch.setattr("app.engines.study.emit_log", lambda *_a, **_k: None)
+
+    result = engine.run_course(cref)
+
+    assert result["ok"] is True
+    assert result["total"] == 0
+    assert result["type_counts"] == {}
+    assert result["done_type_counts"] == {}
+
+
 def test_document_false_success_switches_to_page_fallback(env):
     _aid, cref, _tid = env
     session = FakeSession()

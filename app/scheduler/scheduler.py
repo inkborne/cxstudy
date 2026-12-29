@@ -351,14 +351,27 @@ class Scheduler(QObject if HAS_QT else object):  # type: ignore[misc]
         else:
             self._pump()
 
+    def _effective_limit_locked(self) -> int:
+        """并发上限：按不同账号计数，同一账号永远只占一个槽位。
+
+        配置项 study.max_concurrency 只是下限兜底；实际待跑的不同账号超过它时，
+        上限自动扩展到账号数，避免不同账号因为配置偏小被无谓串行排队。
+        """
+        accounts = set(self._running_accounts)
+        accounts.update(u.account_id for u in self._queue)
+        return max(self.max_concurrency, len(accounts))
+
     def _pump(self) -> None:
         """取任务填满并发槽位。仅在主线程调用。"""
         while True:
             with self._lock:
-                if len(self._running) >= self.max_concurrency or not self._queue:
+                if not self._queue:
+                    break
+                limit = self._effective_limit_locked()
+                if len(self._running) >= limit:
                     break
                 # 同一账号共享 Cookie/Session/熔断状态，必须串行。
-                # 不同账号仍可并发，符合“并发账号数”的配置语义。
+                # 不同账号各占一个槽位，可同时运行。
                 next_index = self._next_eligible_index(self._queue, self._running_accounts)
                 if next_index is None:
                     break
@@ -369,6 +382,8 @@ class Scheduler(QObject if HAS_QT else object):  # type: ignore[misc]
                 )
                 # 状态迁移与出队在同一把锁内完成，避免锁外窗口被 pause/stop 穿插。
                 unit.mark(UnitState.RUNNING)
+            if self.pool and self.pool.maxThreadCount() < limit:
+                self.pool.setMaxThreadCount(limit)
             runnable = UnitRunnable(unit, self)
             try:
                 if self.pool:

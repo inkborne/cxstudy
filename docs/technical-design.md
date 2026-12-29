@@ -1,6 +1,6 @@
 # CxStudy 技术设计与工程说明
 
-> 适用版本：v0.1.2 ｜ 最后更新：2026-12-26 ｜ 关联：[README](../README.md)、[更新日志摘要](../CHANGELOG_SUMMARY.md)、[审计报告](audits/FIX_REPORT_2026-12-26_v0.1.2.md)
+> 适用版本：v0.1.3 ｜ 最后更新：2026-12-29 ｜ 关联：[README](../README.md)、[更新日志摘要](../CHANGELOG_SUMMARY.md)、[审计报告](audits/FIX_REPORT_2026-12-26_v0.1.2.md)
 
 ## 1. 系统定位与边界
 

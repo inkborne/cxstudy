@@ -91,19 +91,16 @@ class SettingsPage(QWidget):
         scroll.viewport().setAutoFillBackground(False)
 
         content = QWidget()
-        grid = QGridLayout(content)
-        grid.setContentsMargins(0, 2, 8, 16)
-        grid.setHorizontalSpacing(16)
-        grid.setVerticalSpacing(16)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 2, 8, 16)
+        content_layout.setSpacing(14)
 
         runtime, runtime_body = self._card(
             "运行控制",
             "控制账号并发、失败重试与会话保活。",
         )
         self._add_setting(
-            runtime_body, "最大并发账号", "不同账号可并行，同一账号始终串行。",
+            runtime_body, "最大并发账号", "不同账号各占一个并发槽位、同时运行；同一账号始终串行不并刷。",
             self._spin("study.max_concurrency", 1, 8),
         )
         self._add_setting(
@@ -269,6 +266,15 @@ class SettingsPage(QWidget):
             self.ai_key_container,
         )
         self.use_ai.toggled.connect(self._sync_ai_controls)
+        self.ai_correct = self._check("answer.ai_correct", "开启")
+        self.ai_correct.setToolTip(
+            "开启后会在作答前额外调用 AI 还原字体混淆产生的形近错字；"
+            "默认关闭。需要配置 DeepSeek API Key，会增加一次 AI 请求/费用。")
+        self._add_setting(
+            answer_body, "AI 纠错（形近字还原）",
+            "独立于「使用 AI 答题」，默认关闭；仅在配置 API Key 时生效，会增加 AI 调用。",
+            self.ai_correct,
+        )
         self._add_setting(
             answer_body, "题库命中阈值", "越高越保守；0.86 适合大多数同义题干。",
             self._double("answer.bank_threshold", 0.5, 1.0, 2),
@@ -358,12 +364,6 @@ class SettingsPage(QWidget):
             "按钮悬停高光、下拉菜单淡入。关闭后全部即时切换（减弱动效）。",
             self._check("ui.motion", "开启"), last=True,
         )
-        grid.addWidget(appearance, 0, 0, 1, 2)
-        grid.addWidget(runtime, 1, 0)
-        grid.addWidget(media, 1, 1)
-        grid.addWidget(answer, 2, 0)
-        grid.addWidget(sync, 2, 1)
-        grid.addWidget(daxue, 3, 0, 1, 2)
 
         schedule, schedule_body = self._card(
             "定时刷课",
@@ -390,7 +390,6 @@ class SettingsPage(QWidget):
         schedule_body.addWidget(self.schedule_state_label)
         schedule_body.addSpacing(4)
         self._widgets["schedule.enabled"].toggled.connect(lambda _c: self._refresh_schedule_state())
-        grid.addWidget(schedule, 4, 0, 1, 2)
 
         notify, notify_body = self._card(
             "消息推送（Server酱）",
@@ -444,16 +443,34 @@ class SettingsPage(QWidget):
         key_widget = self._widgets.get("notify.serverchan_key")
         if isinstance(key_widget, QLineEdit):
             key_widget.textChanged.connect(lambda _t: self._refresh_notify_state())
-        grid.addWidget(notify, 5, 0, 1, 2)
 
         self.hint = QLabel("当前展示的是本地数据库中的已保存配置。")
         self.hint.setObjectName("infoBanner")
         self.hint.setWordWrap(True)
-        grid.addWidget(self.hint, 6, 0, 1, 2)
-        grid.addWidget(mcp, 7, 0, 1, 2)
+
+        # 全宽单列卡片：每组设置一行到底，标题/说明在左、控件在右，符合宽屏阅读。
+        content_layout.addWidget(self._section_label("常用设置"))
+        content_layout.addWidget(runtime)
+        content_layout.addWidget(media)
+        content_layout.addWidget(sync)
+        content_layout.addWidget(answer)
+        content_layout.addWidget(self._section_label("自动化与扩展"))
+        content_layout.addWidget(schedule)
+        content_layout.addWidget(notify)
+        content_layout.addWidget(mcp)
+        content_layout.addWidget(self._section_label("其他设置"))
+        content_layout.addWidget(daxue)
+        content_layout.addWidget(appearance)
+        content_layout.addWidget(self.hint)
 
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
+
+    def _section_label(self, text: str) -> QLabel:
+        """配置分组标题：不占卡片，只做视觉分区。"""
+        lab = QLabel(text)
+        lab.setStyleSheet("font-weight:700; padding:6px 2px 0 2px;")
+        return lab
 
     def _card(self, title: str, subtitle: str) -> tuple[QFrame, QVBoxLayout]:
         card = QFrame()

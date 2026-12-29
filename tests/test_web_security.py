@@ -105,8 +105,9 @@ def test_web_settings_page_defaults_to_loopback(tmp_path):
     page = WebSettingsPage()
     try:
         assert page.host.text() == "127.0.0.1"
-        assert page.token.text() == ""
-        assert "自动生成" in page.token.placeholderText()
+        assert not hasattr(page, "token")
+        assert not hasattr(page, "admin_port")
+        assert not hasattr(page, "admin_url_label")
     finally:
         page.close()
         db.close_current()

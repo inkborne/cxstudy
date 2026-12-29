@@ -271,7 +271,7 @@ class IpManagePage(QWidget):
         label = {"blacklist_add": "加入黑名单", "blacklist_remove": "移出黑名单",
                  "whitelist_add": "加入白名单", "whitelist_remove": "移出白名单"}.get(action, action)
         text = {
-            "blacklist_add": f"确认将 IP {ip} 加入黑名单？加入后该 IP 访问查课端口会 302 跳转到黑名单提示页，重启仍生效；后台端口/其他系统不受影响。",
+            "blacklist_add": f"确认将 IP {ip} 加入黑名单？加入后该 IP 访问查课端口会 302 跳转到黑名单提示页，重启仍生效；其他系统不受影响。",
             "blacklist_remove": f"确认将 IP {ip} 移出黑名单？移出后立即恢复访问。",
             "whitelist_add": f"确认将 IP {ip} 加入白名单？白名单 IP 不受查课端口限速与自动封禁影响。",
             "whitelist_remove": f"确认将 IP {ip} 移出白名单？",

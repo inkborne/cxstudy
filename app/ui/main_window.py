@@ -55,21 +55,13 @@ from .pages import (
     HistoryPage,
     IpManagePage,
     MonitorPage,
-    OrderPage,
     SettingsPage,
-    WebAdminPage,
     WebSettingsPage,
 )
 from .theme import apply_theme, color as theme_color  # noqa: F401  (供 main 复用)
 from .workers import run_async
 
 from .anim import MotionButton, StyledMenu
-
-class _OrderSubmitSignal(QObject):
-    """后台审核通过 → 主线程提交刷课（工作线程 emit，Qt 自动排队到主线程槽）。"""
-
-    units = Signal(object)
-
 
 class _AccountDelegate(QStyledItemDelegate):
     """账号项自定义绘制：姓名（大·亮）+ 学号（小·灰）。
@@ -146,14 +138,6 @@ class MainWindow(QMainWindow):
             from ..scheduler.scheduler import set_live_scheduler
 
             set_live_scheduler(self.scheduler)
-        except Exception:  # noqa: BLE001
-            pass
-        try:  # 自助下单审核通过 → 主线程提交调度器开始刷课
-            from ..server.order_service import set_order_start_handler
-
-            self._order_signal = _OrderSubmitSignal(self)
-            self._order_signal.units.connect(self._on_order_submit_request)
-            set_order_start_handler(self._order_start_handler)
         except Exception:  # noqa: BLE001
             pass
 
@@ -302,9 +286,7 @@ class MainWindow(QMainWindow):
         self.history_page = HistoryPage()
         self.settings_page = SettingsPage()
         self.web_settings_page = WebSettingsPage()
-        self.order_page = OrderPage()
         self.ip_manage_page = IpManagePage()
-        self.web_admin_page = WebAdminPage()
         self.account_page = AccountPage(self.profiles())
         self.monitor_page.set_scheduler(self.scheduler)
 
@@ -315,9 +297,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.history_page, "历史日志")
         self.tabs.addTab(self.settings_page, "配置")
         self.tabs.addTab(self.web_settings_page, "查询系统设置")
-        self.tabs.addTab(self.order_page, "自助下单")
         self.tabs.addTab(self.ip_manage_page, "IP管理系统")
-        self.tabs.addTab(self.web_admin_page, "后台系统管理")
         self.tabs.tabBar().setExpanding(False)
         return self.tabs
 
@@ -767,84 +747,6 @@ class MainWindow(QMainWindow):
         if switch_tab:
             self.tabs.setCurrentWidget(self.monitor_page)
         return accepted
-
-    def _order_start_handler(self, units) -> dict:
-        """后台审核线程调用：排队到主线程提交，并等待明确回执（成功/失败）。
-
-        ⚠️ 不能用 QMetaObject.invokeMethod(self, lambda...)（PySide6 会抛 TypeError，
-        导致审核通过后总是「主线程不可用」）；改为 Qt Signal(queued) + threading.Event 等待主线程槽回执。
-        """
-        clean = [u for u in (units or []) if isinstance(u, dict)]
-        if not clean:
-            return {"ok": False, "error": "没有可提交的课程"}
-        # 已在主线程（例如测试/直接调用）→ 直接执行
-        try:
-            from PySide6.QtCore import QThread  # noqa: PLC0415
-            from PySide6.QtWidgets import QApplication  # noqa: PLC0415
-
-            app = QApplication.instance()
-            if app is not None and QThread.currentThread() == app.thread():
-                return self._submit_order_on_main(clean)
-        except Exception:  # noqa: BLE001
-            pass
-        holder = {"__order_req__": True, "units": clean, "result": {}, "event": threading.Event()}
-        try:
-            self._order_signal.units.emit(holder)
-        except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "error": f"主线程不可用：{type(exc).__name__}: {exc}"}
-        if not holder["event"].wait(20.0):
-            return {"ok": False, "error": "主线程提交超时（20 秒无响应）"}
-        res = holder.get("result") or {}
-        return res if isinstance(res, dict) else {"ok": False, "error": "主线程回执无效"}
-
-    def _on_order_submit_request(self, payload) -> None:
-        """主线程槽：处理审核线程的提交请求并把回执写回 holder；兼容直接传 units 列表。"""
-        if not (isinstance(payload, dict) and payload.get("__order_req__")):
-            self._on_order_units_approved(payload)
-            return
-        try:
-            res = self._submit_order_on_main(payload.get("units") or [])
-            payload["result"] = res
-        except Exception as exc:  # noqa: BLE001
-            payload["result"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-        finally:
-            ev = payload.get("event")
-            if ev is not None:
-                try:
-                    ev.set()
-                except Exception:  # noqa: BLE001
-                    pass
-
-    def _submit_order_on_main(self, clean: list[dict]) -> dict:
-        try:
-            self.reload_accounts()
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            accepted = int(self._submit_units(clean, switch_tab=True))
-        except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-        if accepted > 0:
-            self.status_label.setText(f"后台审核通过，已提交 {accepted} 个课程任务")
-            emit_log("INFO", "order", f"后台审核通过：已自动提交 {accepted} 个课程任务开始刷课")
-            return {"ok": True, "accepted": accepted, "error": ""}
-        return {"ok": False, "error": "调度器未接收任务（可能已在队列中）"}
-
-    def _on_order_units_approved(self, units) -> None:
-        """兼容旧调用：主线程直接接收 units 提交。"""
-        try:
-            clean = [u for u in (units or []) if isinstance(u, dict)]
-            if not clean:
-                return
-            try:
-                self.reload_accounts()
-            except Exception:  # noqa: BLE001
-                pass
-            accepted = self._submit_units(clean, switch_tab=True)
-            self.status_label.setText(f"后台审核通过，已提交 {accepted} 个课程任务")
-            emit_log("INFO", "order", f"后台审核通过：已自动提交 {accepted} 个课程任务开始刷课")
-        except Exception as exc:  # noqa: BLE001
-            emit_log("WARN", "order", f"后台审核订单提交刷课失败：{type(exc).__name__}: {exc}")
 
     # ============================================================== 定时刷课
     def _auto_start_scheduled(self) -> int:

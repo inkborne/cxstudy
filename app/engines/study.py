@@ -43,6 +43,10 @@ MODULE = "study"
 FINAL_SKIP_HINT = ("已提交", "stuStatus", "缺少 knowledge_id", "作业不可访问",
                    "含不支持作答", "内容展示页", "问卷", "非任务点")
 
+#: 仅由「本地已完成/卡片标记」快速判断得出、并未真正在本账号答题页确认过的
+#: 提交标记；历史版本曾跨账号误用它判定已交卷，导入/旧库需要识别并重查。
+_QUIZ_SUBMITTED_SENTINEL = "已提交（服务端确认已交卷）"
+
 #: 同一轮内重试没有意义的错误标记（缺少 workId、服务端状态未知/未确认、
 #: 漏题保护拒绝提交等结构性失败）。命中即 FAILED 收尾，等下一轮 precheck。
 _PERMANENT_ERRORS = ("缺少 workId", "remote_unknown", "remote_not_confirmed",
@@ -72,6 +76,42 @@ def _manual_skip_reason(task: dict) -> str:
     if ttype == TaskType.UNKNOWN.value:
         return "需人工处理：课程活动/讨论/思考题类任务，程序不支持自动作答/提交，请在学习通页面完成"
     return ""
+
+
+def _task_type_counts(items) -> dict[str, int]:
+    """统计任务列表中各任务类型的数量（用于日志输出）。"""
+    out: dict[str, int] = {}
+    for t in items or []:
+        k = str(t.get("task_type") or TaskType.UNKNOWN.value)
+        out[k] = out.get(k, 0) + 1
+    return out
+
+
+def _format_type_counts(counts: dict[str, int]) -> str:
+    """把任务类型统计格式化为固定顺序的中文日志片段。"""
+    labels = [
+        ("video", "视频"),
+        ("audio", "音频"),
+        ("discussion", "讨论"),
+        ("document", "文档"),
+        ("ppt", "课件"),
+        ("quiz", "测验"),
+        ("homework", "作业"),
+        ("read", "阅读"),
+        ("signin", "签到"),
+        ("unknown", "其他/未知"),
+    ]
+    parts = []
+    used = set()
+    for key, label in labels:
+        n = int(counts.get(key, 0) or 0)
+        if n:
+            parts.append(f"{label} {n}")
+            used.add(key)
+    for key, n in counts.items():
+        if key not in used and int(n or 0):
+            parts.append(f"{key} {int(n or 0)}")
+    return " / ".join(parts) if parts else "无"
 
 
 def _chapter_order(value) -> int:
@@ -358,7 +398,8 @@ class StudyEngine:
             todo_kids |= {
                 str(t.get("knowledge_id") or "") for t in tasks
                 if t.get("status") == TaskState.DONE.value
-                and t.get("task_type") not in (TaskType.QUIZ.value, TaskType.HOMEWORK.value)
+                and (t.get("task_type") not in (TaskType.QUIZ.value, TaskType.HOMEWORK.value)
+                     or str(t.get("last_error") or "") == _QUIZ_SUBMITTED_SENTINEL)
             }
         todo_kids -= complete_kids
         todo_kids.discard("")
@@ -389,6 +430,21 @@ class StudyEngine:
                     continue
                 remote = remote_by_key.get(str(t.get("task_key") or ""))
                 state = self.api.task_completion(remote)
+                # 旧版本跨账号误判留下的假“已提交”：本地 done 但服务端章节仍待完成，
+                # 且卡片没有明确已提交证据。退回 pending 让浏览器打开作业页真正核对：
+                # 真已交会由 stuStatus 再判 done，未交则正常作答提交。
+                if (t.get("task_type") in (TaskType.QUIZ.value, TaskType.HOMEWORK.value)
+                        and t.get("status") == TaskState.DONE.value
+                        and str(t.get("last_error") or "") == _QUIZ_SUBMITTED_SENTINEL
+                        and state is not True):
+                    TaskRepo.set_status(int(t["id"]), TaskState.PENDING.value,
+                                        "旧版本地“已提交”标记待复核，重新打开作业页确认")
+                    pending_task_ids.add(int(t["id"]))
+                    repaired += 1
+                    emit_log("WARN", MODULE,
+                             f"复核疑似假完成（跨账号已提交标记）：{str(t.get('title') or '')[:36]}",
+                             acc)
+                    continue
                 if t.get("status") != "done" and state is True:
                     TaskRepo.set_status(int(t["id"]), TaskState.DONE.value,
                                         "服务端已完成，本地校准")
@@ -459,14 +515,22 @@ class StudyEngine:
         # 否则会把根本没答过的测验直接跳过——用户看到的「假作答」。
         if workid:
             try:
-                ran = db.query_one(
-                    "SELECT COUNT(*) AS n FROM task WHERE id<>? AND status='done' "
-                    "AND task_type IN ('quiz','homework') AND extra LIKE ? "
-                    "AND (last_error IS NULL OR last_error='' "
-                    "     OR last_error LIKE '%已提交%' OR last_error LIKE '%已批阅%')",
-                    (int(task["id"]), f'%"{workid}"%'))
-                if ran and int(ran["n"]) > 0:
-                    return True
+                account_id = int(getattr(self.session, "account_id", 0) or 0)
+                course_ref = int(course.get("id") or course.get("course_ref") or 0)
+                if account_id and course_ref:
+                    # 必须限定在同一账号（且同一门课）：同一门课的 workid 对所有
+                    # 学生都一样，旧查询全表匹配会把别人的“已提交”当成自己已交，
+                    # 导致未作答的账号直接跳过测验、服务端章节永远差 1 个任务点。
+                    ran = db.query_one(
+                        "SELECT COUNT(*) AS n FROM task t JOIN course c ON c.id=t.course_ref "
+                        "WHERE t.id<>? AND c.account_id=? AND t.course_ref=? "
+                        "AND t.status='done' AND t.task_type IN ('quiz','homework') "
+                        "AND t.extra LIKE ? "
+                        "AND (t.last_error IS NULL OR t.last_error='' "
+                        "     OR t.last_error LIKE '%已提交%' OR t.last_error LIKE '%已批阅%')",
+                        (int(task["id"]), account_id, course_ref, f'%"{workid}"%'))
+                    if ran and int(ran["n"]) > 0:
+                        return True
             except Exception:  # noqa: BLE001
                 pass
         prop = extra.get("property") or {}
@@ -675,9 +739,11 @@ class StudyEngine:
             return _TYPE_RANK.get(str(task.get("task_type") or ""), 3)
 
         tasks.sort(key=lambda t: (_rank(t), _chapter_order(t.get("chapter_idx"))))
+        type_counts = _task_type_counts(tasks)
         stat = {"course_ref": course_ref, "name": course.get("name", ""),
                 "total": len(tasks), "done": 0, "failed": 0, "skipped": 0,
                 "aborted": False, "elapsed": 0.0,
+                "type_counts": type_counts, "done_type_counts": {},
                 "ok": not bool(precheck.get("error")),
                 "error": str(precheck.get("error") or "")}
         t0 = time.time()
@@ -689,7 +755,9 @@ class StudyEngine:
             queue_tasks=list(tasks),
             server=(precheck.get("done"), precheck.get("total")),
         )
-        emit_log("INFO", MODULE, f"开始刷课：{course['name']}（{len(tasks)} 个待完成任务点）",
+        emit_log("INFO", MODULE,
+                 f"开始刷课：{course['name']}（{len(tasks)} 个待完成任务点；"
+                 f"类型明细：{_format_type_counts(type_counts)}）",
                  self.session.account_id)
         # 先把总任务点数量告诉调度层，监控页才能显示 0/N 而不是「—」
         bus.emit(EV_TASK, {
@@ -715,6 +783,9 @@ class StudyEngine:
             title = str(task.get("title") or f"任务#{task.get('id')}")
             if ok:
                 stat["done"] += 1
+                tt = str(task.get("task_type") or TaskType.UNKNOWN.value)
+                dc = stat.setdefault("done_type_counts", {})
+                dc[tt] = int(dc.get(tt, 0)) + 1
             elif err == "aborted":
                 stat["aborted"] = True
                 processed -= 1            # 当前任务未执行完，不计入已处理
@@ -757,8 +828,10 @@ class StudyEngine:
         stat["elapsed"] = round(time.time() - t0, 1)
         bus.emit(EV_PROGRESS, progress_report(self.session.account_id))
         emit_log("INFO", MODULE,
-                 f"课程结束：{course['name']} 完成 {stat['done']} / 失败 {stat['failed']} "
-                 f"/ 跳过 {stat['skipped']}，耗时 {stat['elapsed']}s",
+                 f"课程结束：{course['name']} 待办 {stat['total']} / 完成 {stat['done']} "
+                 f"/ 失败 {stat['failed']} / 跳过 {stat['skipped']}，耗时 {stat['elapsed']}s；"
+                 f"类型总数：{_format_type_counts(stat.get('type_counts') or {})}；"
+                 f"类型完成：{_format_type_counts(stat.get('done_type_counts') or {})}",
                  self.session.account_id)
         self._emit_course_summary(course, stat, skipped_items, failed_items,
                                   unprocessed=(len(tasks) - processed if stat.get("aborted") else 0))
@@ -782,7 +855,9 @@ class StudyEngine:
         if unprocessed > 0:
             lines.append(f"本轮中止：剩余 {unprocessed} 个待完成任务点未执行（手动停止/风控熔断等）")
         head = (f"课程小结《{title}》：待办 {stat.get('total', 0)} / 完成 {stat.get('done', 0)} "
-                f"/ 失败 {stat.get('failed', 0)} / 跳过 {stat.get('skipped', 0)}")
+                f"/ 失败 {stat.get('failed', 0)} / 跳过 {stat.get('skipped', 0)}；"
+                f"类型总数：{_format_type_counts(stat.get('type_counts') or {})}；"
+                f"类型完成：{_format_type_counts(stat.get('done_type_counts') or {})}")
         if not lines:
             emit_log("INFO", MODULE, head + "；无跳过/失败任务点", self.session.account_id)
             return
@@ -1524,7 +1599,7 @@ class StudyEngine:
         # 防重复提交：先用 cards 判断是否已交过（上一轮浏览器提交成功但
         # 响应丢失时，重试会走到这里，别再交第二次）。
         if self._quiz_looks_submitted(course, task):
-            raise TaskFailed("skipped:已提交（服务端确认已交卷）")
+            raise TaskFailed("skipped:" + _QUIZ_SUBMITTED_SENTINEL)
 
         # 只答「测验/测试」，其他作业不碰——硬交上去要么被判异常，要么空着扣分。
         # 注意：不要按标题关键词（如「绘制」）拦，实测「绘制一下电机连续运转的

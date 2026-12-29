@@ -47,7 +47,12 @@ try {
         Remove-Item -LiteralPath $Zip -Force
     }
     Compress-Archive -Path (Join-Path $Stage "*") -DestinationPath $Zip -CompressionLevel Optimal
+    $ZipName = Split-Path -Leaf $Zip
+    $Hash = (Get-FileHash -LiteralPath $Zip -Algorithm SHA256).Hash.ToUpperInvariant()
+    $ShaFile = "$Zip.sha256.txt"
+    Set-Content -LiteralPath $ShaFile -Value "$Hash  $ZipName" -Encoding ascii
     Write-Host "Release package: $Zip"
+    Write-Host "SHA-256: $ShaFile"
 } finally {
     if (Test-Path -LiteralPath $Stage) {
         Remove-Item -LiteralPath $Stage -Recurse -Force

@@ -16,6 +16,23 @@ def test_same_account_is_serialized_but_other_account_can_run():
     assert Scheduler._next_eligible_index(queue[::2], {1: 1, 2: 1}) is None
 
 
+def test_effective_limit_expands_to_distinct_accounts():
+    sched = Scheduler(max_concurrency=1, config={})
+    try:
+        sched._queue.extend([
+            TaskUnit(account_id=1, course_ref=1),
+            TaskUnit(account_id=1, course_ref=2),
+            TaskUnit(account_id=2, course_ref=3),
+            TaskUnit(account_id=3, course_ref=4),
+        ])
+        assert sched._effective_limit_locked() == 3
+    finally:
+        try:
+            sched.shutdown()
+        except Exception:
+            pass
+
+
 def test_task_unit_forecasts_total_remaining_and_finish():
     unit = TaskUnit(account_id=1, course_ref=1)
     unit.started_at = 1000.0

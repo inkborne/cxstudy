@@ -313,8 +313,9 @@ class QuizSolver:
         )
 
         self._check_stop()
-        # 只有启用 AI 时才额外做语义纠错，避免本地/在线模式产生无关 AI 请求。
-        if "ai" in order:
+        # AI 纠错是独立开关，默认关闭；开启后即使不参与答题来源也会在作答前
+        # 额外调用一次 AI 还原字体混淆的形近错字（未配置 API Key 时自动跳过）。
+        if self._ai_correct_enabled():
             questions = self._restore_text(questions)
 
         self._check_stop()
@@ -1051,6 +1052,11 @@ class QuizSolver:
         return questions
 
     # ---------------------------------------------------------- AI 纠错
+    def _ai_correct_enabled(self) -> bool:
+        """是否开启 AI 纠错；默认关闭，只有显式配置为真值才调用。"""
+        return str(self._cfg("answer.ai_correct", "0") or "").strip().lower() in (
+            "1", "true", "yes", "on")
+
     def _restore_text(self, questions: list[dict]) -> list[dict]:
         """让 AI 按语义还原被形近字污染的文字。
 

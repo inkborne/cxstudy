@@ -3,7 +3,7 @@
 
 对应 `app/server/` 的 Web 服务：
 - 查课端口（默认 8600）：学员端，无需口令，按 IP 记录访问；
-- 后台端口（默认 8601）：只提供 /admin 管理后台，账号登录 + 可选口令；
+- 后台系统入口已移除：桌面端启动查课服务时不创建后台端口，/admin 不对外暴露。
 - 本页只读本机数据库 `portal_visit` 做访问统计（今日/累计访问量、独立 IP、封禁 IP、最近访问记录、
   IP 统计、每日访问量），不拉学习通数据。
 """
@@ -104,7 +104,6 @@ class WebSettingsPage(QWidget):
         self._httpd = None
         self._running_url = ""      # 查课地址（学员端，公开无口令）
         self._clean_url = ""        # 同 _running_url（兼容旧命名）
-        self._admin_url = ""        # 后台地址（独立端口，账号登录 + 可选口令；含 ?token=）
         self._build()
         self._load()
         self._refresh_visits()
@@ -229,7 +228,7 @@ class WebSettingsPage(QWidget):
         left.setSpacing(3)
         title = QLabel("查询系统设置")
         title.setObjectName("pageTitle")
-        subtitle = QLabel("内网查课服务 · 查课端免口令公开查询并记录访问 IP，后台端独立端口仅管理员可进。")
+        subtitle = QLabel("内网查课服务 · 查课端免口令公开查询并记录访问 IP。")
         subtitle.setObjectName("pageSubtitle")
         subtitle.setWordWrap(True)
         left.addWidget(title)
@@ -244,7 +243,7 @@ class WebSettingsPage(QWidget):
         row1 = QHBoxLayout()
         row1.setSpacing(16)
 
-        access, abody = self._card("访问入口", "查课地址 / 二维码发给学生；后台地址只发给管理员。")
+        access, abody = self._card("访问入口", "查课地址 / 二维码发给学生。")
         inner = QHBoxLayout()
         inner.setSpacing(16)
 
@@ -280,39 +279,6 @@ class WebSettingsPage(QWidget):
         pl.addWidget(self.btn_copy, 0, Qt.AlignVCenter)
         col.addWidget(portal_row)
 
-        # 后台入口
-        admin_row = QFrame()
-        admin_row.setObjectName("endpointRow")
-        al = QHBoxLayout(admin_row)
-        al.setContentsMargins(14, 10, 10, 10)
-        al.setSpacing(10)
-        av = QVBoxLayout()
-        av.setSpacing(2)
-        atag = QLabel("后台入口 · 管理端")
-        atag.setObjectName("endpointTag")
-        self.admin_url_label = QLabel("服务未启动")
-        self.admin_url_label.setObjectName("endpointUrlMuted")
-        self.admin_url_label.setWordWrap(True)
-        self.admin_url_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.admin_url_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        ahint = QLabel("仅管理员使用 · 账号登录 · 口令门槛只保护此端口")
-        ahint.setObjectName("endpointHint")
-        av.addWidget(atag)
-        av.addWidget(self.admin_url_label)
-        av.addWidget(ahint)
-        al.addLayout(av, 1)
-        self.btn_copy_admin = MotionButton("复制")
-        self.btn_copy_admin.setObjectName("ghost")
-        self.btn_copy_admin.setCursor(Qt.PointingHandCursor)
-        self.btn_copy_admin.setEnabled(False)
-        self.btn_copy_admin.clicked.connect(self._copy_admin)
-        al.addWidget(self.btn_copy_admin, 0, Qt.AlignVCenter)
-        col.addWidget(admin_row)
-
-        self.token_hint = QLabel("")
-        self.token_hint.setObjectName("dashHint")
-        self.token_hint.setWordWrap(True)
-        col.addWidget(self.token_hint)
         col.addStretch(1)
         inner.addLayout(col, 1)
 
@@ -352,36 +318,14 @@ class WebSettingsPage(QWidget):
         self.port.setRange(1024, 65535)
         self.port.setValue(8600)
         self.port.setAlignment(Qt.AlignCenter)
-        self.admin_port = QSpinBox()
-        self.admin_port.setRange(1024, 65535)
-        self.admin_port.setValue(8601)
-        self.admin_port.setAlignment(Qt.AlignCenter)
         self.notice_port = QSpinBox()
         self.notice_port.setRange(1024, 65535)
         self.notice_port.setValue(8602)
         self.notice_port.setAlignment(Qt.AlignCenter)
 
-        tok_wrap = QWidget()
-        tl = QHBoxLayout(tok_wrap)
-        tl.setContentsMargins(0, 0, 0, 0)
-        tl.setSpacing(2)
-        self.token = QLineEdit()
-        self.token.setEchoMode(QLineEdit.Password)
-        self.token.setPlaceholderText("留空自动生成")
-        self.token.setToolTip("后台访问口令：仅保护后台端口；非本机监听留空会自动生成随机口令。")
-        self.btn_token_eye = MotionButton("显示")
-        self.btn_token_eye.setObjectName("tokenEye")
-        self.btn_token_eye.setCursor(Qt.PointingHandCursor)
-        self.btn_token_eye.setFixedWidth(46)
-        self.btn_token_eye.setToolTip("显示 / 隐藏后台访问口令")
-        self.btn_token_eye.clicked.connect(self._toggle_token_visible)
-        tl.addWidget(self.token, 1)
-        tl.addWidget(self.btn_token_eye, 0)
-
         self._row(body, "监听地址", "127.0.0.1 仅本机；0.0.0.0 同网可访问。", self.host)
         self._row(body, "查课端口", "学员端，无需口令，记录访问 IP。", self.port)
-        self._row(body, "后台端口", "只提供 /admin 管理后台。", self.admin_port)
-        self._row(body, "后台访问口令", "仅保护后台端口；非本机留空自动生成。", tok_wrap, last=True)
+        self._row(body, "黑名单提示端口", "被拉黑的 IP 访问查课端口时跳转到此提示页。", self.notice_port, last=True)
         row1.addWidget(svc, 2)
         outer.addLayout(row1)
 
@@ -399,15 +343,11 @@ class WebSettingsPage(QWidget):
         self.btn_open.setObjectName("ghost")
         self.btn_open.setEnabled(False)
         self.btn_open.clicked.connect(self._open)
-        self.btn_open_admin = MotionButton("打开后台")
-        self.btn_open_admin.setObjectName("ghost")
-        self.btn_open_admin.setEnabled(False)
-        self.btn_open_admin.clicked.connect(self._open_admin)
         self.btn_fw = MotionButton("开放防火墙端口")
         self.btn_fw.setObjectName("ghost")
-        self.btn_fw.setToolTip("同一网络下别的设备打不开？点这里：通过管理员权限为查课端口与后台端口加入站放行规则")
+        self.btn_fw.setToolTip("同一网络下别的设备打不开？点这里：通过管理员权限为查课端口与黑名单提示端口加入站放行规则")
         self.btn_fw.clicked.connect(self._open_firewall)
-        for b in (self.btn_start, self.btn_stop, self.btn_open, self.btn_open_admin, self.btn_fw):
+        for b in (self.btn_start, self.btn_stop, self.btn_open, self.btn_fw):
             btns.addWidget(b)
         btns.addStretch(1)
         self.action_hint = QLabel("提示：修改监听地址 / 端口后请先停止再重新启动。")
@@ -578,16 +518,10 @@ class WebSettingsPage(QWidget):
             port = 8600
         self.port.setValue(port)
         try:
-            admin_port = int(ConfigRepo.get("web.admin_port", "8601") or 8601)
-        except (TypeError, ValueError):
-            admin_port = 8601
-        self.admin_port.setValue(admin_port)
-        try:
             notice_port = int(ConfigRepo.get("web.notice_port", "8602") or 8602)
         except (TypeError, ValueError):
             notice_port = 8602
         self.notice_port.setValue(notice_port)
-        self.token.setText(ConfigRepo.get("web.token", "") or "")
 
     def _lan_ip(self) -> str:
         """取本机内网 IP（用于把 0.0.0.0 换成可访问的真实地址）。"""
@@ -605,14 +539,6 @@ class WebSettingsPage(QWidget):
         from ...server import http_server  # noqa: PLC0415
 
         return self._httpd is not None and http_server.is_running()
-
-    def _toggle_token_visible(self) -> None:
-        if self.token.echoMode() == QLineEdit.Password:
-            self.token.setEchoMode(QLineEdit.Normal)
-            self.btn_token_eye.setText("隐藏")
-        else:
-            self.token.setEchoMode(QLineEdit.Password)
-            self.btn_token_eye.setText("显示")
 
     # ---------------------------------------------------------- 访问数据
     def showEvent(self, event) -> None:  # noqa: N802
@@ -731,64 +657,43 @@ class WebSettingsPage(QWidget):
             return
         host = self.host.text().strip() or "127.0.0.1"
         port = int(self.port.value())
-        admin_port = int(self.admin_port.value())
         notice_port = int(self.notice_port.value())
-        token = self.token.text().strip()
-        if len({port, admin_port, notice_port}) != 3:
-            QMessageBox.warning(self, "启动失败", "查课端口、后台端口与内部 IP 管理端口必须互不相同。")
+        if port == notice_port:
+            QMessageBox.warning(self, "启动失败", "查课端口与黑名单提示端口必须互不相同。")
             return
         try:
             from ...server import http_server  # noqa: PLC0415
 
-            self._httpd = http_server.start(host, port, token, admin_port=admin_port, notice_port=notice_port)
-            # 监听非回环地址且未填口令时，服务端会强制生成随机口令（仅保护后台端口）：取回生效值回填并持久化
-            effective = http_server.get_token()
-            real_admin_port = http_server.get_admin_port()
+            # 桌面端只启动查课端口与黑名单提示端口；后台系统及其 /admin 入口不启动。
+            self._httpd = http_server.start(
+                host, port, "", admin_port=0, notice_port=notice_port,
+                enable_admin=False,
+            )
             real_notice_port = http_server.get_notice_port()
         except (OSError, ValueError) as exc:
             QMessageBox.warning(
                 self, "启动失败",
-                f"端口 {port}（查课）/ {admin_port}（后台）可能被占用、地址不可用或互相冲突：\n{exc}")
+                f"端口 {port}（查课）/ {notice_port}（黑名单提示）可能被占用、地址不可用或互相冲突：\n{exc}")
             self._httpd = None
             return
-        token = effective
-        if self.token.text().strip() != token:
-            self.token.setText(token)
         ConfigRepo.set("web.host", host)
         ConfigRepo.set("web.port", str(port))
-        ConfigRepo.set("web.admin_port", str(real_admin_port))
         ConfigRepo.set("web.notice_port", str(real_notice_port))
-        ConfigRepo.set("web.token", token)
-        # 只有监听非回环地址时才需要入站放行（查课、后台与 IP 管理端口）；仅本机访问不弹 UAC。
         from ...server.http_server import _is_loopback  # noqa: PLC0415
 
         if not _is_loopback(host):
-            for p in (port, real_admin_port, real_notice_port):
+            for p in (port, real_notice_port):
                 if not firewall_rule_exists(p):
                     open_firewall(p)
         show_host = host if host not in ("0.0.0.0", "") else self._lan_ip()
         clean = f"http://{show_host}:{port}/"
         self._clean_url = clean
-        self._running_url = clean          # 查课页：无口令，公开地址
-        require_token = True
-        try:
-            require_token = ConfigRepo.get("web.admin_require_token", "1") != "0"
-        except Exception:  # noqa: BLE001
-            require_token = True
-        admin_display = f"http://{show_host}:{real_admin_port}/admin"
-        full_admin = admin_display + (f"?token={token}" if token and require_token else "")
-        self._admin_url = full_admin
+        self._running_url = clean
         self._set_status("● 运行中", True)
         self.url_label.setText(clean)
         self.url_label.setObjectName("endpointUrl")
         self._repolish(self.url_label)
-        self.admin_url_label.setText(admin_display)
-        self.admin_url_label.setObjectName("endpointUrl")
-        self._repolish(self.admin_url_label)
-        self.token_hint.setText(
-            "后台访问口令已生效：仅保护后台端口，点右侧「显示」可查看；请只发给管理员。"
-            if token else "未设置后台访问口令：后台仅凭账号登录（非本机监听会自动生成口令）。")
-        pm = qr_pixmap(clean, 140)         # 二维码只编码查课地址（干净、无口令）
+        pm = qr_pixmap(clean, 140)
         if pm is not None:
             self.qr_label.setPixmap(pm)
             self.qr_label.setHidden(False)
@@ -798,16 +703,10 @@ class WebSettingsPage(QWidget):
             self.qr_placeholder.setHidden(False)
         self.btn_start.setEnabled(False)
         self.btn_stop.setEnabled(True)
-        for b in (self.btn_open, self.btn_open_admin, self.btn_copy, self.btn_copy_admin):
+        for b in (self.btn_open, self.btn_copy):
             b.setEnabled(True)
-        self.action_hint.setText("服务运行中：查课地址可直接发给学生；后台地址只发给管理员。")
+        self.action_hint.setText("服务运行中：查课地址可直接发给学生。")
         self._refresh_visits()
-        bootstrap = http_server.get_bootstrap_password()
-        if bootstrap and self.isVisible():
-            QMessageBox.information(
-                self, "后台初始管理员",
-                "已创建网页后台管理员 admin。\n初始密码：" + bootstrap +
-                "\n请登录后立即修改。")
 
     def _stop(self) -> None:
         if not self._is_running():
@@ -818,19 +717,16 @@ class WebSettingsPage(QWidget):
         self._httpd = None
         self._running_url = ""
         self._clean_url = ""
-        self._admin_url = ""
         self.qr_label.clear()
         self.qr_label.setHidden(True)
         self.qr_placeholder.setHidden(False)
         self._set_status("● 未启动", False)
-        for lab in (self.url_label, self.admin_url_label):
-            lab.setText("服务未启动")
-            lab.setObjectName("endpointUrlMuted")
-            self._repolish(lab)
-        self.token_hint.setText("")
+        self.url_label.setText("服务未启动")
+        self.url_label.setObjectName("endpointUrlMuted")
+        self._repolish(self.url_label)
         self.btn_start.setEnabled(True)
         self.btn_stop.setEnabled(False)
-        for b in (self.btn_open, self.btn_open_admin, self.btn_copy, self.btn_copy_admin):
+        for b in (self.btn_open, self.btn_copy):
             b.setEnabled(False)
         self.action_hint.setText("服务已停止。历史访问记录仍保留在下方，随时可重新启动。")
         self._refresh_visits()
@@ -853,7 +749,7 @@ class WebSettingsPage(QWidget):
             return False
         port = http_server.get_notice_port()
         where = f"（提示端口 {port}）" if port else ""
-        self.action_hint.setText(f"已将 IP {res['ip']} 加入黑名单；该 IP 访问查课端口会直接跳转到黑名单提示页面{where}，后台端口不受影响。")
+        self.action_hint.setText(f"已将 IP {res['ip']} 加入黑名单；该 IP 访问查课端口会直接跳转到黑名单提示页面{where}。")
         self._refresh_visits()
         return True
 
@@ -889,7 +785,7 @@ class WebSettingsPage(QWidget):
                 return
             self._do_unban(ip)
         else:
-            if not self._ask("加入黑名单", f"确定将 IP {ip} 加入黑名单？\n加入后该 IP 访问查课端口会被直接跳转到黑名单提示页面，直至移出黑名单；后台端口不受影响。"):
+            if not self._ask("加入黑名单", f"确定将 IP {ip} 加入黑名单？\n加入后该 IP 访问查课端口会被直接跳转到黑名单提示页面，直至移出黑名单。"):
                 return
             self._do_ban(ip)
 
@@ -908,7 +804,7 @@ class WebSettingsPage(QWidget):
             QMessageBox.information(self, "提示", f"IP {ip} 当前已在黑名单中；如需解除请点「移出黑名单」。")
             return
         if not self._ask("加入黑名单", f"确定将 IP {ip} 加入黑名单？\n加入后该 IP 访问查课端口会被直接跳转到黑名单提示页面"
-                                       "「您的IP已被列入黑名单，如有问题请联系管理员」，直到你点击「移出黑名单」为止；后台端口不受影响。"):
+                                       "「您的IP已被列入黑名单，如有问题请联系管理员」，直到你点击「移出黑名单」为止。"):
             return
         if self._do_ban(ip):
             self.ban_ip_input.clear()
@@ -939,19 +835,13 @@ class WebSettingsPage(QWidget):
             return
         QDesktopServices.openUrl(QUrl(self._running_url))
 
-    def _open_admin(self) -> None:
-        if not self._is_running() or not self._admin_url:
-            QMessageBox.information(self, "提示", "请先启动网页服务")
-            return
-        QDesktopServices.openUrl(QUrl(self._admin_url))
-
     def _open_firewall(self) -> None:
-        ports = [int(self.port.value()), int(self.admin_port.value()), int(self.notice_port.value())]
+        ports = [int(self.port.value()), int(self.notice_port.value())]
         opened = [open_firewall(p) for p in ports if not firewall_rule_exists(p)]
         if all(opened) or not opened:
             QMessageBox.information(
                 self, "已请求开放",
-                f"已请求以管理员权限开放入站：查课端口 {ports[0]}、后台端口 {ports[1]}、IP 管理端口 {ports[2]}。\n"
+                f"已请求以管理员权限开放入站：查课端口 {ports[0]}、黑名单提示端口 {ports[1]}。\n"
                 "若弹出 UAC 请点「是」，之后同一网络下的其他设备即可访问查课页与 IP 访问管理系统。")
         else:
             QMessageBox.warning(
@@ -970,16 +860,6 @@ class WebSettingsPage(QWidget):
         # 查课地址永远不含口令（公开给学员）
         QApplication.clipboard().setText(self._clean_url)
         self.action_hint.setText("查课地址已复制到剪贴板，可直接发给学员。")
-
-    def _copy_admin(self) -> None:
-        if not self._is_running() or not self._admin_url:
-            QMessageBox.information(self, "提示", "请先启动网页服务")
-            return
-        from PySide6.QtWidgets import QApplication  # noqa: PLC0415
-
-        # 后台地址（含 ?token= 时）只复制给管理员
-        QApplication.clipboard().setText(self._admin_url)
-        self.action_hint.setText("后台地址已复制到剪贴板（含后台口令时请只发给管理员）。")
 
     def shutdown(self) -> None:
         """主窗口关闭时调用，避免服务线程挂着。"""

@@ -17,7 +17,7 @@ from typing import Any, Iterable
 
 from .. import paths
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS account (
@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS chapter (
     knowledge_id    TEXT,
     name            TEXT,
     idx             INTEGER NOT NULL DEFAULT 0,
+    synced_at       TEXT,                       -- 最近一次成功抓取章节任务点的时间（增量同步缓存）
     UNIQUE(course_ref, chapter_id)
 );
 CREATE INDEX IF NOT EXISTS idx_chapter_course ON chapter(course_ref);
@@ -164,27 +165,7 @@ CREATE TABLE IF NOT EXISTS portal_ban (
     updated_at   TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
--- 自助下单（学习通账号密码登录 → 仅同步课程列表，不下发进度 → 后台审核通过后进入刷课）
-CREATE TABLE IF NOT EXISTS study_order (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    order_no      TEXT    NOT NULL UNIQUE,
-    account_id    INTEGER NOT NULL REFERENCES account(id) ON DELETE CASCADE,
-    status        TEXT    NOT NULL DEFAULT 'pending',  -- pending / approved / rejected
-    courses       TEXT    NOT NULL DEFAULT '[]',       -- JSON：[{course_ref,course_id,clazz_id,name,teacher,status}]
-    course_count  INTEGER NOT NULL DEFAULT 0,
-    note          TEXT    NOT NULL DEFAULT '',
-    created_ip    TEXT    NOT NULL DEFAULT '',
-    created_at    TEXT    NOT NULL DEFAULT (datetime('now','localtime')),
-    updated_at    TEXT    NOT NULL DEFAULT (datetime('now','localtime')),
-    reviewed_by   TEXT    NOT NULL DEFAULT '',
-    reviewed_at   TEXT,
-    review_remark TEXT    NOT NULL DEFAULT '',
-    started_at    TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_order_status ON study_order(status, id DESC);
-CREATE INDEX IF NOT EXISTS idx_order_account ON study_order(account_id, id DESC);
-
--- IP 黑名单 / 白名单（替代原永久封禁）
+-- IP 黑名单 / 白名单
 CREATE TABLE IF NOT EXISTS ip_blacklist (
     ip         TEXT PRIMARY KEY,
     note       TEXT NOT NULL DEFAULT '',
@@ -299,6 +280,13 @@ def _migrate(c: sqlite3.Connection, from_version: int) -> None:
         try:
             if not has_column(c, "task", "failed_at"):
                 c.execute("ALTER TABLE task ADD COLUMN failed_at TEXT")
+            c.commit()
+        except sqlite3.Error:
+            pass
+    if from_version < 4:
+        try:
+            if not has_column(c, "chapter", "synced_at"):
+                c.execute("ALTER TABLE chapter ADD COLUMN synced_at TEXT")
             c.commit()
         except sqlite3.Error:
             pass

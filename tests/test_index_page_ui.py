@@ -104,10 +104,11 @@ def test_admin_page_console_and_light_theme_markers():
                    "sync-course", "/api/admin/courses/sync", "/api/admin/courses/sync-all",
                    "同步全部进度", "同步列表",
                    'id="logAccount"', "总学习进度（全部课程）", "account_name", "row.account_name",
-                   'id="noticePort"', "封禁提示端口", "永久封禁",
-                   'data-tab="orders"', "订单审核", 'id="orderPort"', "自助下单端口", "通过并开始刷课",
-                   "/api/admin/orders/approve", "/api/admin/orders/reject"):
+                   'id="noticePort"', "封禁提示端口", "永久封禁"):
         assert marker in html, marker
+    for gone in ('data-tab="orders"', "订单审核", 'id="orderPort"', "自助下单端口",
+                 "通过并开始刷课", "/api/admin/orders/approve", "/api/admin/orders/reject"):
+        assert gone not in html, gone
     code = html.split("<script>", 1)[1]
     assert "function withToken(" in code and "fetch(withToken(path)" in code
     # 后台页运行在后台端口上：查课端口输入框只能由概览数据（ov.port）回填，不能用 location.port

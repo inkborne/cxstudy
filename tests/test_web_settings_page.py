@@ -17,7 +17,7 @@ def test_web_settings_page_start_stop_and_config(tmp_path):
     db.close_current()
     db.init_db(tmp_path / "web_settings_page.db")
 
-    from PySide6.QtWidgets import QApplication, QLineEdit  # noqa: PLC0415
+    from PySide6.QtWidgets import QApplication  # noqa: PLC0415
 
     app = QApplication.instance() or QApplication([])
 
@@ -26,9 +26,11 @@ def test_web_settings_page_start_stop_and_config(tmp_path):
     page = WebSettingsPage()
     # ---- 初始（未启动）状态：运营面板结构齐全 ----
     assert "未启动" in page.status.text()
-    assert page.url_label.text() == "服务未启动" and page.admin_url_label.text() == "服务未启动"
+    assert page.url_label.text() == "服务未启动"
+    assert not hasattr(page, "admin_url_label") and not hasattr(page, "admin_port")
+    assert not hasattr(page, "token") and not hasattr(page, "btn_open_admin")
     assert page.qr_label.isHidden() and not page.qr_placeholder.isHidden()
-    assert not page.btn_copy.isEnabled() and not page.btn_open.isEnabled() and not page.btn_open_admin.isEnabled()
+    assert not page.btn_copy.isEnabled() and not page.btn_open.isEnabled()
     assert page.btn_start.isEnabled() and not page.btn_stop.isEnabled()
     # 访问数据卡片与三张表存在（空数据时显示提示）
     assert page.visit_table.columnCount() == 6 and page.ip_table.columnCount() == 7 and page.daily_table.columnCount() == 4
@@ -39,49 +41,41 @@ def test_web_settings_page_start_stop_and_config(tmp_path):
 
     page.host.setText("127.0.0.1")
     page.port.setValue(18622)
-    page.admin_port.setValue(18623)
     page.notice_port.setValue(18624)
-    page.token.setText("t1")
-    # 后台口令默认隐藏，点「显示 / 隐藏」切换
-    assert page.token.echoMode() == QLineEdit.Password and page.btn_token_eye.text() == "显示"
-    page.btn_token_eye.click()
-    assert page.token.echoMode() == QLineEdit.Normal and page.btn_token_eye.text() == "隐藏"
-    page.btn_token_eye.click()
-    assert page.token.echoMode() == QLineEdit.Password and page.btn_token_eye.text() == "显示"
 
     page._start()
     try:
         from app.server import http_server  # noqa: PLC0415
 
         assert "运行中" in page.status.text() and page.status.objectName() == "svcPillOn"
-        # 查课地址：干净无口令；后台地址显示不带 token，完整地址（含 ?token=）只用于打开/复制后台
+        # 查课地址：干净无口令；后台入口/口令控件已彻底移除
         assert page.url_label.text() == "http://127.0.0.1:18622/"
-        assert page.admin_url_label.text() == "http://127.0.0.1:18623/admin"
-        assert page._admin_url == "http://127.0.0.1:18623/admin?token=t1"
-        assert page.token.text() == "t1" and page.token.echoMode() == QLineEdit.Password
-        assert "后台访问口令已生效" in page.token_hint.text() and "t1" not in page.token_hint.text()
+        assert not hasattr(page, "_admin_url")
         assert not page.qr_label.isHidden() and page.qr_placeholder.isHidden()
         assert page.qr_label.pixmap() is not None and not page.qr_label.pixmap().isNull()
         assert page.btn_stop.isEnabled() and not page.btn_start.isEnabled()
-        for b in (page.btn_copy, page.btn_copy_admin, page.btn_open, page.btn_open_admin):
+        for b in (page.btn_copy, page.btn_open):
             assert b.isEnabled()
-        # 复制按钮：查课地址无口令；后台地址含后台口令
         page._copy()
         assert QApplication.clipboard().text() == "http://127.0.0.1:18622/"
-        page._copy_admin()
-        assert QApplication.clipboard().text() == "http://127.0.0.1:18623/admin?token=t1"
-        # 两个端口都真的监听着
+        # 查课 + 黑名单提示端口监听，后台端口不启动，/admin 在查课端口返回 404
         assert http_server.get_port() == 18622
-        assert http_server.get_admin_port() == 18623
         assert http_server.get_notice_port() == 18624
-        assert http_server.get_order_port() == 0   # 下单系统已独立，不在查课端口
-        assert http_server.is_split() is True
+        assert http_server.is_split() is False
+        assert http_server._admin_httpd is None
+        assert http_server.get_admin_port() == 0
+        assert http_server._admin_enabled() is False
+        import urllib.request, urllib.error
+        try:
+            urllib.request.urlopen("http://127.0.0.1:18622/admin", timeout=5)
+            raise AssertionError("admin route should be disabled")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 404
+        assert not hasattr(http_server, "get_order_port")   # 自助下单功能已移除
         # 配置已落库
         assert ConfigRepo.get("web.host") == "127.0.0.1"
         assert ConfigRepo.get("web.port") == "18622"
-        assert ConfigRepo.get("web.admin_port") == "18623"
         assert ConfigRepo.get("web.notice_port") == "18624"
-        assert ConfigRepo.get("web.token") == "t1"
         # 二次启动是幂等的（不会重复 bind）
         page._start()
     finally:
@@ -89,7 +83,7 @@ def test_web_settings_page_start_stop_and_config(tmp_path):
         page.close()
         db.close_current()
     assert "未启动" in page.status.text() and page.status.objectName() == "svcPillOff"
-    assert page.url_label.text() == "服务未启动" and page.admin_url_label.text() == "服务未启动"
+    assert page.url_label.text() == "服务未启动"
     assert page.qr_label.isHidden() and not page.qr_placeholder.isHidden()
     assert page.btn_start.isEnabled() and not page.btn_stop.isEnabled() and not page.btn_copy.isEnabled()
 
@@ -97,7 +91,7 @@ def test_web_settings_page_start_stop_and_config(tmp_path):
     db.init_db(tmp_path / "web_settings_page.db")
     page2 = WebSettingsPage()
     page2.port.setValue(19001)
-    page2.admin_port.setValue(19001)
+    page2.notice_port.setValue(19001)
     from unittest import mock
 
     with mock.patch("app.ui.pages.web_settings_page.QMessageBox.warning") as warn:

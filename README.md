@@ -1,346 +1,359 @@
+<div align="center">
+
+<img src="app_icon_256.png" alt="CxStudy" width="96" />
+
 # CxStudy
 
-<div align="center">
+**把多账号课程管理，整理成一条清晰、可控、可回查的本地工作流。**
+
+面向 Windows 的课程学习管理与自动化桌面工具，覆盖账号会话、课程同步、任务调度、执行引擎、进度追踪、内网查课与 AI 客户端接入。
 
 <a href="https://github.com/inkborne/cxstudy/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/inkborne/cxstudy?display_name=tag&label=release&style=flat-square"></a>
 <a href="https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml"><img alt="Windows CI" src="https://github.com/inkborne/cxstudy/actions/workflows/windows-ci.yml/badge.svg?branch=main"></a>
-<a href="LICENSE"><img alt="License: PolyForm Noncommercial 1.0.0" src="https://img.shields.io/github/license/inkborne/cxstudy?style=flat-square&color=16A34A"></a>
-<img alt="Version 0.1.2" src="https://img.shields.io/badge/version-0.1.2-2563EB?style=flat-square">
+<img alt="Version 0.1.3" src="https://img.shields.io/badge/version-0.1.3-2563EB?style=flat-square">
+<img alt="426 tests passed" src="https://img.shields.io/badge/tests-426_passed-16A34A?style=flat-square">
 <br>
 <img alt="Windows 10/11 x64" src="https://img.shields.io/badge/Windows-10%2F11_x64-0078D4?style=flat-square&logo=windows11&logoColor=white">
 <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white">
 <img alt="PySide6" src="https://img.shields.io/badge/PySide6-6.12-41CD52?style=flat-square&logo=qt&logoColor=white">
 <img alt="SQLite" src="https://img.shields.io/badge/SQLite-Local_DB-003B57?style=flat-square&logo=sqlite&logoColor=white">
-<img alt="MCP" src="https://img.shields.io/badge/MCP-Streamable_HTTP-7C3AED?style=flat-square">
-<br>
-<img alt="423 tests" src="https://img.shields.io/badge/tests-423_passed-16A34A?style=flat-square">
+<img alt="MCP 31 tools" src="https://img.shields.io/badge/MCP-31_tools-7C3AED?style=flat-square">
 <img alt="Single-file EXE" src="https://img.shields.io/badge/package-Single--File_EXE-475569?style=flat-square">
-<img alt="Multi-account" src="https://img.shields.io/badge/scheduling-Multi--Account-2563EB?style=flat-square">
-<img alt="Deployment" src="https://img.shields.io/badge/部署-Windows_桌面端_%2B_内网_Web-0284C7?style=flat-square">
-<a href="https://github.com/inkborne/cxstudy/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/inkborne/cxstudy/total?style=flat-square&label=downloads&color=2563EB"></a>
+
+[下载最新版本](https://github.com/inkborne/cxstudy/releases/latest) ·
+[功能全景](#功能全景) ·
+[界面预览](#界面预览) ·
+[快速开始](#快速开始) ·
+[架构说明](#架构说明) ·
+[常见问题](#常见问题)
 
 </div>
 
-**CxStudy 是一款面向 Windows 的桌面端课程学习管理与自动化刷课工具**：内置多账号调度、课程同步、视频/音频/文档/测验/讨论等任务处理、学习进度追踪、内网查课网页、自助下单系统、IP 访问控制，以及可供 AI 客户端接入的本地 **MCP Server**。单文件 EXE 开箱即用，数据全部保存在本机。
+<p align="center">
+  <img src="docs/screenshots/gui_0_course.png" alt="CxStudy 桌面端课程页" width="92%" />
+</p>
 
 > [!CAUTION]
-> **禁止商用 / 禁止未经授权的商业运营。** 本项目仅面向个人学习与技术研究，不得用于代刷、代考、收费刷课、向他人兜售课程进度或其他商业/营利用途；不得运营方以本项目托管陌生学生的账号密码。商业使用、机构部署或二次分发请先联系维护者取得书面授权。
->
-> **重要风险提示**：① `data/secret.key` 与 `data/cxstudy.db` 位于同一目录，拿到整个 `data/` 即可解密其中保存的账号密码与 Cookie，请务必保护本机与备份；② 学员查课端口默认无口令、后台口令通过 URL query 传递，默认仅适合可信内网，**禁止直接暴露到公网**；③ 自助下单会接收并保存学员账号凭据用于自动刷课，运营方须自行取得用户明确授权并承担个人信息保护责任；④ 自动化操作可能导致账号处罚或进度回滚，详见 [DISCLAIMER.md](DISCLAIMER.md)。
+> **本项目仅面向个人学习与技术研究，禁止商业运营、代刷、代考或向他人托管账号。** 自动化操作可能违反学习通平台规则、学校制度或适用法律，并可能导致账号处罚、进度回滚或学业处分。使用前请完整阅读 [DISCLAIMER.md](DISCLAIMER.md)，并自行评估与承担使用风险。
 
-> [!WARNING]
-> **使用前请务必阅读 [完整免责声明、风险提示与使用责任](DISCLAIMER.md)。**
-> 自动化操作可能违反学习通平台规则、学校制度或适用法律，并可能导致账号处罚、进度回滚或学业处分。程序不保证答案、完成状态或成绩的准确性，使用风险由使用者自行承担；首次运行必须勾选同意该声明。
+## 为什么是 CxStudy
 
-[**⬇️ 下载最新版本**](https://github.com/inkborne/cxstudy/releases/latest) ·
-[更新日志](CHANGELOG.md) ·
-[v0.1.2 发布说明](docs/release-notes/v0.1.2.md) ·
-[免责声明](DISCLAIMER.md) ·
-[安全审计与修复报告](docs/audits/FIX_REPORT_2026-12-26_v0.1.2.md)
+CxStudy 把分散的账号登录、课程核对、任务执行、失败恢复和进度展示收进同一个桌面应用，让每一步的状态、原因和服务端确认结果都能看见。
 
----
+| 设计原则 | 实际体验 |
+| --- | --- |
+| **账号之间并行，账号内部串行** | 多个账号可以独立推进；同一账号的课程任务保持串行，减少会话与进度互相干扰 |
+| **API 优先，页面兜底** | 能直连的上报优先直连；受限或依赖真实运行时的任务回退无窗口浏览器执行 |
+| **服务端结果为准** | 媒体、文档和测验完成后回查任务点状态，避免“本地显示完成、服务端仍欠进度” |
+| **配置和状态都能追溯** | 运行监控、历史日志、章节清单、跳过原因、失败原因、课程小结统一呈现 |
+| **数据留在本机** | SQLite 本地存储，凭据加密，浏览器 Profile 按账号隔离，默认服务只监听回环地址 |
+| **AI 接入有边界** | 本地 MCP 默认关闭；写入和删除分别授权，危险能力需要明确开启 |
 
-## ✨ 核心亮点
+## 界面预览
+
+<table>
+  <tr>
+    <td width="50%"><strong>课程与章节</strong><br/>同步课程列表、章节树和任务点，支持增量刷新与强制全量刷新。</td>
+    <td width="50%"><strong>运行监控</strong><br/>查看当前账号、课程、任务点、耗时、完成数和队列状态。</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/gui_0_course.png" alt="课程页" /></td>
+    <td><img src="docs/screenshots/gui_1_monitor.png" alt="运行监控页" /></td>
+  </tr>
+  <tr>
+    <td><strong>配置中心</strong><br/>集中管理调度、媒体、答题来源、同步、通知和 MCP。</td>
+    <td><strong>浅色主题</strong><br/>深色与浅色主题共用设计 token，适配不同桌面环境。</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/gui_5_settings.png" alt="配置中心" /></td>
+    <td><img src="docs/screenshots/light/gui_0_course.png" alt="浅色主题课程页" /></td>
+  </tr>
+</table>
+
+<p align="center">
+  <strong>内网查课页</strong><br/>
+  展示账号摘要、课程进度、章节详情、下一章提示、实时运行状态与最近更新时间。
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/web_student_live_preview.png" alt="内网查课页预览" width="360" />
+</p>
+
+## 功能全景
+
+### 桌面工作台
 
 | 模块 | 能力 |
 | --- | --- |
-| **多账号与调度** | 账号密码 / 内置浏览器登录、Cookie 会话保活、多账号并发队列、暂停/继续/停止、失败重试与账号熔断、定时刷课（支持跨夜） |
-| **课程同步与筛选** | 课程列表 → 章节树 → 任务点全链路同步；关键词/状态/未完成筛选；批量勾选参刷课程 |
-| **全类型任务处理** | 视频、音频、文档/PPT/PDF、电子书、章节测验/作业、讨论题、问卷/投票、签到 |
-| **页面级真实自动化** | 随包 Chromium + CDP 控制真实播放器：倍速播放、进度上报、播放完成回调、失败回退，全程回查学习通服务端确认 |
-| **智能答题引擎** | 本地题库、通用在线搜题、AI 答题、大学搜题酱多来源可配置，逐级降级并至少保留一个来源 |
-| **内网查课系统** | 学员免口令查进度（默认 8600）；独立管理后台（默认 8601）；查课页带运行状态、章节详情、二维码分享与自动刷新 |
-| **自助下单系统** | 独立学员下单页（默认 8888）与审核后台 `/review`；审核通过后通过 Qt Signal 自动进入刷课队列 |
-| **IP 访问控制** | 黑名单 / 白名单、令牌桶限速、自动封禁 10 分钟、访问记录与统计；黑名单提示页（默认 8602） |
-| **MCP Server** | 本机 Streamable HTTP MCP（默认 `127.0.0.1:8765/mcp`），30 个查询/写入/删除工具，AI 客户端可安全受控接入 |
-| **可观测与通知** | 运行监控实时显示当前任务点、耗时与进度；历史日志、CSV 导出、课程小结、Server酱微信推送 |
-| **稳定性与安全** | 本地 SQLite + AES-256-GCM 加密存储、Profile 隔离、管理员分权、会话落库、审计日志、并发与请求体边界防护 |
+| **账号管理** | 账号密码登录、内置浏览器登录/扫码、Cookie 加密保存、会话校验与保活、多账号 Profile 隔离 |
+| **课程管理** | 同步课程列表、章节和任务点；按关键词、状态、未完成筛选；查看每章进度和下一章提示 |
+| **并行同步** | 不同账号并行同步、同一账号内部逐门处理；普通同步使用章节增量缓存，也可强制全量刷新 |
+| **任务调度** | 多账号队列、提交/暂停/继续/停止、失败重试、连续失败熔断、跨夜定时任务 |
+| **运行监控** | 实时显示当前任务点、耗时、完成数、课程与全局进度，提供队列状态和预计完成时间 |
+| **题库与答题** | 本地题库、错题本、在线接口、大学搜题酱、AI 答题与独立 AI 纠错开关 |
+| **历史与诊断** | 按账号、模块、级别检索日志，导出 CSV，查看课程级跳过/失败原因和类型统计 |
+| **配置中心** | 统一配置并发、媒体模式、同步策略、答题来源、浏览器、定时任务、Server酱与 MCP |
 
----
+### 任务类型
 
-## 🖼️ 界面预览
-
-**桌面端 · 深色主题**
-
-![CxStudy 桌面端课程页](docs/screenshots/gui_0_course.png)
-
-**桌面端 · 浅色主题**
-
-![CxStudy 浅色主题](docs/screenshots/light/gui_0_course.png)
-
-**学员查课页 · 运行状态与章节进度**（演示数据预览）
-
-<p align="center">
-  <img src="docs/screenshots/web_student_live_preview.png" alt="学员查课页预览" width="360">
-</p>
-
-**查询系统设置 / 后台管理**
-
-| 内网查课系统设置 | 后台管理控制台 |
+| 类型 | 处理方式 |
 | --- | --- |
-| ![查询系统设置](docs/screenshots/gui_6_web_settings.png) | ![后台系统管理](docs/screenshots/gui_7_web_admin.png) |
+| **视频** | 随包无窗口 Chromium 真实播放与进度上报；可选 HTTP 上报，失败可按开关回退页面 |
+| **音频** | 在音频 iframe 上下文触发模块完成链，并回查服务端任务点 |
+| **文档 / PPT / PDF / 阅读** | 优先调用完成接口，失败回退文档阅读器页面；区分真实 job 与纯展示附件 |
+| **章节测验 / 作业** | 读取题目、字体解码、多来源答案链路作答；提交后校验业务结果 |
+| **讨论题** | 自动寻找主题入口并回复，兼容标准流程与旧版 groupweb 话题入口 |
+| **问卷 / 投票** | 无窗口浏览器逐题填写并提交，再确认服务端状态 |
+| **签到** | 获取当前活动并提交签到 |
+| **非任务点内容** | 自动识别 `insertimage`、`insertflash` 等展示内容，避免产生无效待办 |
 
-> 界面支持深色 / 浅色双主题跟随系统，统一语义 token 生成配色、间距、圆角与字号。
+### 从同步到完成
 
----
+```mermaid
+flowchart LR
+    A[账号会话] --> B[同步课程与章节]
+    B --> C[增量抓取任务点]
+    C --> D[服务端预检]
+    D --> E[按类型调度执行]
+    E --> F[回查任务点状态]
+    F -->|已完成| G[更新本地进度]
+    F -->|未确认| H[重试 / 回退页面 / 记录原因]
+```
 
-## 🧩 功能全景
+同步层会记录章节最近一次完整抓取时间。普通同步优先使用缓存；教师新增附件、章节结构异常或需要重新核验时，可使用「强制刷新选中课程」忽略缓存。任务点抓取失败、分页截断或落库异常时不会覆盖原有进度，也不会错误写入增量缓存。
 
-### 1. 桌面端
+### 内网查课与访问控制
 
-- **账号管理**：账号密码登录、内置浏览器登录/扫码、多账号 Profile 隔离、Cookie 加密保存、自动重登、会话有效性校验、定时保活、账号备注编辑。
-- **课程管理**：同步学习通课程列表、章节与任务点；支持单课同步与批量并发同步；按关键词、状态、未完成筛选；显示每章进度与「下一章」提示。
-- **刷课调度**：桌面端任务队列、最大并发账号数、暂停/继续/停止/全部停止、任务重试、连续失败熔断、失败原因与跳过原因小结。
-- **运行监控**：实时展示正在运行的账号/课程/当前任务点/耗时/完成数；全局课程进度与任务点进度统计。
-- **题库与答题**：本地题库导入/导出、错题本、通用在线接口、AI 模型配置、大学搜题酱登录态管理。
-- **配置中心**：运行参数、媒体播放与秒刷、答题来源、同步策略、浏览器 UA、主题外观、定时刷课、Server酱通知、MCP 服务一站式配置；开关类设置即时生效。
-- **历史与导出**：历史日志检索、按账号/模块/级别筛选、CSV 导出、课程级与账号级进度摘要。
+桌面端「查询系统设置」可直接启动学员查课页和黑名单提示页，适合可信局域网使用。
 
-### 2. 任务类型支持
-
-| 类型 | 模块标识 | 处理策略 |
+| 服务 | 默认端口 | 说明 |
 | --- | --- | --- |
-| **视频** | `insertvideo` | 真实页面播放（CDP 控制/倍速）或 HTTP 秒刷 / API 上报；失败自动回退页面；服务端确认后完成 |
-| **音频** | `insertaudio` / `.wav .mp3 .m4a` | 页面播放并在音频 iframe 执行上下文触发 `proxy_completed → ed_complete → JC.completed(jobindex)`，解决播完不记账 |
-| **文档 / PPT / PDF** | `insertdoc`、`document`、`ppt`、`.pdf` | 优先 HTTP `finishJob/document` 秒刷，失败回退 PDF/文档阅读器页面完成 |
-| **电子书 / 阅读** | `insertbook`、`insertreadv2` | 归入文档/阅读完成链路 |
-| **章节测验 / 作业** | `quiz`、`homework`、`work` | 答题引擎自动作答并提交：本地题库 / 在线接口 / AI / 大学搜题酱按配置降级 |
-| **讨论题** | `insertbbs` | 自动回复：标准 `bbscircle` 流程；旧版 `topicMainDiv data` 为空的课程通过 groupweb `getTopicList` 精确匹配 topic UUID 后回复 |
-| **问卷 / 投票** | `insertvote` | 无头浏览器打开问卷页，逐题选择并提交 |
-| **签到** | `signin` | 自动签到 |
-| **纯展示内容** | `insertimage` / `insertflash`（无真实 job） | 自动识别为非任务点并清理历史残留，不再误报人工处理 |
+| 学员查课页 | `8600` | 输入学号/账号查询绑定账号的课程与章节进度；姓名脱敏；访问记录留存 |
+| 黑名单提示页 | `8602` | 黑名单 IP 访问查课页时跳转到提示页；不暴露账号数据 |
+| MCP Server | `8765` | 默认关闭；仅回环监听；可选 Bearer Token |
+| Web 管理后台 | `8601` | 命令行服务器模式启用后台时使用；桌面端查课设置默认不开放后台路由 |
 
-> **完成判定**：媒体任务完成后统一回查学习通服务端任务点状态；对 `video/audio` 且 `has_job=true` 的任务，即使本地显示已播放也按未完成重新排队，避免「本地 done 但服务端差 1 个任务点」。
+学员查课页包含：
 
-### 3. 内网查课系统
+- 账号摘要、课程完成/进行中统计、更新时间与干净分享地址；
+- 课程百分比、任务点进度、章节列表和「下一章」提示；
+- 当前运行课程、任务点、已运行时间和本次完成数；
+- 手动回源刷新与冷却保护，以及低频静默回源；
+- 短期只读 scope，仅能访问本次查询绑定的账号。
 
-| 端口 | 服务 | 默认地址 | 说明 |
-| --- | --- | --- | --- |
-| `web.port` | 学员查课页 | `http://127.0.0.1:8600/` | 免口令，输入学号/账号查进度；记录访问 IP；短期只读 scope 仅可查看绑定账号 |
-| `web.admin_port` | 后台管理 | `http://127.0.0.1:8601/admin` | 管理员登录 + 可选访问口令；账号/课程/运行/用户/日志/访问/服务设置 |
-| `web.notice_port` | IP 管理系统 | `http://127.0.0.1:8602/`（管理后台 `/admin`） | 黑名单提示页、黑/白名单、访问记录、IP 统计 |
-| `web.order_port` | 自助下单 | `http://127.0.0.1:8888/` | 独立学员下单页 + `/review` 审核后台 |
-| `mcp.port` | MCP Server | `http://127.0.0.1:8765/mcp` | 默认关闭，仅回环监听，可选 Bearer Token |
+IP 访问控制包含黑名单、白名单、持久化记录、令牌桶限速、自动封禁和访问统计。黑名单与白名单互相排斥，白名单不受限速和自动封禁影响。桌面端「IP管理系统」可完成日常维护；命令行服务器模式还可启用独立管理页面。
 
-- **默认只监听 `127.0.0.1`**。需要同网段设备访问时在设置中改为 `0.0.0.0`，并仅在内网使用；桌面端可自动放行防火墙端口。
-- 各端口职责隔离：查课端口不提供后台/下单接口，下单端口不暴露查课/后台数据，四个 Web 端口必须互不相同。
+### MCP Server：让 AI 客户端受控接入
 
-#### 学员查课页特性
+内置本机 **Streamable HTTP MCP**，协议版本 `2025-03-26`，支持 `initialize`、`tools/list`、`tools/call` 与资源读取。服务默认关闭，默认地址为 `http://127.0.0.1:8765/mcp`。
 
-- 账号卡片显示完成/进行中统计、数据更新时间与「复制摘要」；学号姓名脱敏展示；
-- 课程卡片展示 `百分比 · done/total 任务点`；展开后显示各章节进度及高亮的「下一章」；
-- **运行状态框**位于账号卡片下方：显示「空闲」或 `课程名 · 正在刷：当前任务点`，第二行显示 `已运行分钟/小时 · done/total 任务点`，不暴露账号名；
-- **刷新策略**：保留「刷新进度」按钮（立即向学习通回源刷新，60 秒冷却）；默认每 5 分钟静默自动回源一次；不进行高频本地轮询；
-- 支持扫码分享二维码、复制不含口令的干净地址、记住上次查询学号、本地快照对比新增任务点；
-- 查课接口已针对桌面端并发做 SQL 聚合优化，避免查课拖慢桌面 UI。
-
-#### 后台管理控制台
-
-- 概览（失败任务告警、题库命中、服务信息、最近备份）；
-- 账号与课程管理（添加/同步/删除、课程进度与章节、重刷/同步全部进度）；
-- 运行状态（网页重刷任务 + 桌面端调度器活动单元）；
-- 用户管理（管理员/普通用户分权，查看/重刷权限，批量启停/授权/重置/删除；密码错 5 次锁定并逐级加倍，首次登录强制改密，会话落库）；
-- 日志与审计（按模块/级别/关键词检索、CSV 导出、操作审计）；
-- 访问记录（IP、行为、学号/账号、状态码、UA，60 秒同类合并，不保存口令/Cookie）；
-- 服务设置（端口修改、后台口令、在线备份数据库、服务重启）。
-
-### 4. 自助下单系统
-
-- 独立服务 `app/orders/server.py`，桌面端「自助下单」页签可启停、查看内网地址与内置审核表；
-- 学员页仅支持**学习通账号密码登录**，登录后仅同步课程列表（不读取进度），课程默认不启用，避免审核前被误刷；
-- 提交订单后同一账号仅允许一笔待审核订单；学员可查看订单状态与审核备注；
-- 管理员在桌面端审核表或 `/review` 后台「通过并开始刷课 / 拒绝」；通过后后台线程重新登录、仅启用所选课程、同步章节详情并通过 Qt Signal 提交桌面端调度器；
-- 登录/提交按 IP 滑动窗口限速；票据随机生成 30 分钟过期；订单表不保存密码。
-
-### 5. IP 管理系统（黑名单 / 白名单）
-
-- 位于独立 8602 端口，桌面端提供「IP管理系统」独立页签；
-- **黑名单**：命中 IP 访问查课端口任意路径统一 302 至 8602 提示页「您的IP已被列入黑名单，如有问题请联系管理员」，持久化、重启仍生效；
-- **白名单**：命中 IP 不受限速与自动封禁影响；黑/白名单互斥；历史永久封禁数据启动时自动迁移入黑名单；
-- **自动限速**：查课端口令牌桶限流，额度耗尽后 120 秒内连续 5 次高强度访问 → 自动封禁 10 分钟；
-- **管理界面**：桌面端与 8602 后台均支持黑/白名单增删；访问记录每行「加入白名单 / 拉入黑名单 / 删除」，IP 统计「删除记录」；操作写审计日志；
-- **细节**：移出黑名单后刷新不跳 `/admin`（302 禁缓存 + 提示端口回查课页）；桌面端双击 IP 自动填入上方输入框；表格列宽/按钮/文字完整显示。
-
-### 6. MCP Server（AI 客户端接入）
-
-内置本机 **Streamable HTTP MCP** 服务，默认关闭，仅监听 `127.0.0.1`，协议 `2025-03-26`，支持 `initialize / tools/list / tools/call / resources/list / resources/read`，可选 Bearer Token 鉴权。配置中心「MCP 服务（AI 客户端接入）」卡片可控制：
-
-| 配置 | 默认 | 说明 |
+| 配置 | 默认 | 作用 |
 | --- | --- | --- |
-| `mcp.enabled` | `0` | 勾选立即启动，取消立即停止；应用启动时按配置自动启动 |
-| `mcp.allow_write` | `0` | 允许写入：登录、同步/筛选/勾选课程、开始/暂停/继续/停止任务、IP 名单增删 |
-| `mcp.allow_delete` | `0` | 允许删除：必须同时开启允许写入；控制账号/课程/日志/访问记录删除 |
-| `mcp.port` | `8765` | 保存后重启 MCP 服务 |
-| `mcp.token` | 空 | 非空时需 `Authorization: Bearer <token>` 或 `?token=` |
+| `mcp.enabled` | `0` | 启用 MCP 服务 |
+| `mcp.allow_write` | `0` | 允许登录、同步、筛选课程和调度任务等写操作 |
+| `mcp.allow_delete` | `0` | 允许删除本地数据；必须同时开启 `allow_write` |
+| `mcp.port` | `8765` | 本机监听端口 |
+| `mcp.token` | 空 | 配置后通过 `Authorization: Bearer <token>` 鉴权 |
 
-**工具总览（30 个）：**
+当前提供 **31 个工具**：
 
-- **查询**：`get_server_status`、`list_accounts`、`lookup_account`、`list_courses`（不传账号返回全部账号课程）、`filter_courses`、`get_task_summary`、`get_running`、`get_queue`、`get_recent_logs`、`get_logs`、`get_ip_lists`
-- **写入**：`login_account`（仅账号密码）、`sync_courses`、`sync_course`、`sync_courses_detail`（内部并发批量）、`select_courses`、`set_course_enabled`、`start_brushing`（自动补拉候选详情、跳过空课程）、`start_course`、`pause_unit`、`resume_unit`、`stop_unit`、`stop_all_tasks`、`ip_blacklist_add/remove`、`ip_whitelist_add/remove`
-- **删除**：`delete_account`、`delete_course`、`delete_logs`、`delete_ip_visit_logs`
-- **资源**：`cxstudy://status`、`cxstudy://courses`、`cxstudy://running`
-
-> 写工具标注 `annotations.readOnlyHint=false`，危险操作标注 `destructiveHint=true`；未授权时分别返回 `write_disabled` / `delete_disabled`。请求体上限 1MB，非法/负 `Content-Length` 返回 400/413。
-
-**MCP 客户端配置示例（Streamable HTTP）：**
+- **查询（11）**：`get_server_status`、`list_accounts`、`lookup_account`、`list_courses`、`filter_courses`、`get_task_summary`、`get_running`、`get_queue`、`get_recent_logs`、`get_logs`、`get_ip_lists`
+- **写入（16）**：`login_account`、`sync_courses`、`sync_course`、`sync_courses_detail`、`select_courses`、`set_course_enabled`、`start_brushing`、`start_course`、`pause_unit`、`resume_unit`、`stop_unit`、`stop_all_tasks`、`ip_blacklist_add/remove`、`ip_whitelist_add/remove`
+- **删除（4）**：`delete_account`、`delete_course`、`delete_logs`、`delete_ip_visit_logs`
+- **资源（3）**：`cxstudy://status`、`cxstudy://courses`、`cxstudy://running`
 
 ```json
 {
   "mcpServers": {
     "cxstudy": {
       "url": "http://127.0.0.1:8765/mcp",
-      "headers": { "Authorization": "Bearer <mcp.token>" }
+      "headers": {
+        "Authorization": "Bearer <mcp.token>"
+      }
     }
   }
 }
 ```
 
-### 7. 消息推送
+写工具带有只读/危险操作标注；未授权时分别返回 `write_disabled` 和 `delete_disabled`。请求体限制为 1 MB，并校验 `Content-Length`。
 
-- 支持 **Server酱 · Turbo** 微信推送（`notify.serverchan_key` 仅保存在本机加密配置，不写入日志/发布包）；
-- 事件可独立开关：任务完成、任务失败/异常、账号异常（需重登/风控/人脸验证）、定时刷课、安全告警（IP 自动/黑名单等）；
-- 配置页提供「发送测试推送」，失败不影响主流程，同事件 30 秒去重。
+### 通知与可观测性
 
----
+- **Server酱 · Turbo**：任务完成、任务失败、账号异常、定时任务和安全事件可分别开关；
+- **课程小结**：汇总待办、完成、失败、跳过及任务类型明细；
+- **运行日志**：支持账号、模块、级别筛选和 CSV 导出；
+- **队列快照**：查看运行、暂停、排队和最近完成单元；
+- **自动恢复**：会话保活、失败重试、风控冷却、媒体回退与分页完整性保护。
 
-## 🚀 快速开始
+## 快速开始
 
-### 使用发行版（推荐）
+### 使用发行版
 
-1. 从 [Releases](https://github.com/inkborne/cxstudy/releases/latest) 下载 `CxStudy-v0.1.2-win64.zip` 并校验 `.sha256.txt`；
+1. 从 [Releases](https://github.com/inkborne/cxstudy/releases/latest) 下载 `CxStudy-0.1.3-win64.zip`，并核对随附的 `.sha256.txt`；
 2. 解压后运行 `CxStudy.exe`；
-3. 首次启动阅读并同意免责声明；
-4. 在「账号管理」登录学习通账号，在「课程」同步课程，在「配置中心」按需设置并发、答题来源、MCP 等参数。
+3. 阅读并确认首次启动声明；
+4. 在「账号管理」登录账号；
+5. 在「课程」同步课程列表与选中课程的章节任务点；
+6. 在「配置」中按需设置任务类型、答题来源、并发、通知和 MCP；
+7. 勾选课程并提交到调度器，在「运行监控」查看执行状态。
 
-运行时会在 exe 同级生成：
+发行版为单文件 EXE，数据保存在 EXE 同级目录。首次启动会创建：
 
 | 路径 | 用途 |
 | --- | --- |
-| `data/cxstudy.db` | SQLite 主库（账号/课程/任务/订单/配置/日志/题库） |
-| `data/secret.key` | AES-256-GCM 本地加密密钥，**勿删勿外传** |
-| `data/profiles/` | 按账号 `uid` 哈希隔离的浏览器 Profile（Cookie/Cache/LocalStorage） |
-| `data/logs/`、`data/export/`、`data/backup/` | 运行日志、导出与在线备份 |
+| `data/cxstudy.db` | SQLite 主数据库：账号、课程、任务、配置、日志、题库与访问记录 |
+| `data/secret.key` | AES-256-GCM 本地加密密钥 |
+| `data/profiles/` | 按账号 UID 哈希隔离的浏览器 Profile |
+| `data/logs/` | 运行日志 |
+| `data/export/`、`data/backup/` | 导出文件与数据库备份 |
+
+> [!IMPORTANT]
+> 备份或迁移时请退出程序并整体复制 `data/`。不要只复制 `cxstudy.db` 而遗漏 `secret.key`，否则加密字段无法恢复；也不要把整个 `data/` 发送给他人。
 
 ### 从源码运行
 
-```bash
+环境要求：Windows 10/11 x64、Python 3.12。
+
+```powershell
 pip install -r requirements.txt
 py main.py
 ```
 
-### 测试与构建
+## 配置建议
 
-```bash
-pip install -r requirements-dev.txt
+| 场景 | 建议 |
+| --- | --- |
+| 首次同步 | 先同步课程列表，再同步目标课程详情；显示 `0/0` 通常表示尚未抓取任务点 |
+| 日常刷新 | 使用普通同步，已完整抓取并落库的章节会走增量缓存 |
+| 教师新增内容 | 使用「强制刷新选中课程（全量）」重新核对章节与附件 |
+| 多个在线账号 | 使用「多账号同步（并行）」；同一账号内部仍保持串行 |
+| 默认媒体执行 | 保持页面模式，由随包无窗口 Chromium 走真实播放器链路 |
+| HTTP 上报失败 | 开启页面回退，并关注日志中的签名刷新、限流或风控原因 |
+| 答题来源 | 按“本地题库 → 在线接口 → 大学搜题酱 → AI”配置优先级 |
+| AI 纠错 | 它是独立开关，仅在需要还原字体混淆造成的形近错字时开启 |
+| 内网访问 | 仅在可信内网把监听地址改为 `0.0.0.0`，并为所需端口放行防火墙 |
 
-# 全量测试（离屏、不联网）
-$env:QT_QPA_PLATFORM="offscreen"; $env:PYTHONIOENCODING="utf-8"
-py -m pytest
+## 架构说明
 
-# 安全/稳定性审计复现
-py -m pytest docs/audits/repro_audit_2026-12-26.py tests/test_audit_fixes_2026_12_26.py
-
-# 单文件 EXE 构建与发布打包
-cmd /c "build.bat < nul"
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/package_release.ps1
-```
-
-- 当前版本：**v0.1.2**
-- 全量测试：**423 passed / 0 failed / 0 skipped**
-- 构建产物：`dist/CxStudy.exe`、`release/CxStudy-v0.1.2-win64.zip` 及 `.sha256.txt`
-- 发布校验：解压后执行 `CxStudy.exe --smoke` 可做冻结环境自检（数据库、WebEngine、字体、二维码）
-
----
-
-## 🏗️ 架构概览
-
-```text
-┌──────────────────────────── CxStudy.exe（PySide6 桌面端）────────────────────────────┐
-│  账号管理  │  课程同步  │  调度器 Scheduler  │  运行监控  │  配置中心  │  题库/答题        │
-│                                     │                                               │
-│            StudyEngine（视频/音频/文档/测验/讨论/问卷/签到）                          │
-│                 │ CDP Page Runner（内置 Chromium）  │ HTTP API 直标/秒刷              │
-│                 ▼                                   ▼                               │
-│                    SQLite（WAL，账号/课程/任务/订单/日志/题库/配置）                    │
-│                                     │                                               │
-│  内网 Web：8600 学员查课  8601 后台  8602 IP管理  8888 自助下单（独立）  8765 MCP      │
-└─────────────────────────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+    UI[PySide6 桌面端] --> SCH[Scheduler 多账号调度]
+    UI --> DB[(SQLite / WAL)]
+    SCH --> ENG[StudyEngine]
+    ENG --> API[学习通 API]
+    ENG --> BRW[无窗口 Chromium / CDP]
+    ENG --> QZ[题库与答题链路]
+    ENG --> DB
+    WEB[内网查课 / IP 访问控制] --> DB
+    WEB --> SCH
+    MCP[MCP Server] --> DB
+    MCP --> SCH
 ```
 
 | 目录 | 内容 |
 | --- | --- |
-| `app/core/` | 数据库、仓储、配置、加密、HTTP、事件总线、通知 |
-| `app/engines/` | 账号会话、学习通 API、课程同步、学习引擎、进度、答题/题库 |
-| `app/browser/` | CDP 浏览器控制、页面播放器、登录/验证码辅助 |
-| `app/scheduler/` | 多账号任务队列、暂停/继续/停止、并发与状态快照 |
-| `app/server/` | 内网 Web 服务、管理后台、学员查课页、IP 管理、MCP Server |
-| `app/orders/` | 独立自助下单服务（学员端 + 审核后台） |
-| `app/ui/` | PySide6 桌面界面（页面、主题 token、动效组件） |
-| `tests/` | 单元/集成/HTTP 端到端/离屏 GUI 测试（423 项） |
-| `docs/` | 发布说明、更新日志、安全审计与修复报告、界面截图 |
+| `app/core/` | SQLite、仓储、配置、加密、HTTP、事件总线、通知 |
+| `app/engines/` | 账号会话、学习通 API、课程同步、学习引擎、进度、答题与媒体上报 |
+| `app/browser/` | CDP 浏览器控制、页面执行器、登录与验证码辅助 |
+| `app/scheduler/` | 多账号队列、暂停/继续/停止、并发和状态快照 |
+| `app/server/` | 学员查课、IP 访问控制、管理后台与 MCP Server |
+| `app/ui/` | PySide6 桌面页面、主题 token 和动效组件 |
+| `tests/` | 单元、集成、HTTP 端到端与离屏 GUI 测试 |
+| `docs/` | 技术设计、审计报告、发布说明、更新记录和截图 |
 
-技术栈：Python 3.12 · PySide6 6.12 · Qt WebEngine · SQLite（WAL）· Chromium（CDP）· cryptography · requests · stdlib `http.server`。
+技术栈：**Python 3.12 · PySide6 6.12 · SQLite WAL · Chromium CDP · cryptography · requests**。
+
+## 安全与隐私
+
+- **本地优先**：账号、课程、日志、题库、访问记录和加密密钥全部保存在本机 `data/`；
+- **凭据保护**：账号密码、账号 Cookie、AI Key 和大学搜题酱 Cookie 使用本地 AES-256-GCM 加密；MCP Token、Server酱 SendKey 等配置也保存在本机 `data/`，请像保护数据库一样保护整个目录；日志不输出明文凭据；
+- **Profile 隔离**：浏览器 Profile 目录由 UID 前缀与稳定哈希组成，避免不同账号共享 Cookie/LocalStorage；
+- **学员端隔离**：匿名查询后签发绑定账号的短期只读 scope，不接受裸课程自增 ID 遍历；姓名脱敏；
+- **最小暴露面**：查课、提示页和 MCP 默认只监听 `127.0.0.1`；MCP Token 可选；Web 页面使用 CSP、`no-store` 与安全响应头；
+- **授权分层**：MCP 写入和删除分别授权；删除必须同时开启写入；
+- **发布包洁净**：发布流程不包含 `data/`、数据库、日志、`secret.key` 或真实账号配置。
+
+发现安全问题时，请不要在公开 Issue 中粘贴账号、Cookie、Token、数据库或密钥。
+
+## 开发与测试
+
+```powershell
+pip install -r requirements-dev.txt
+
+# 离屏运行全量测试
+$env:QT_QPA_PLATFORM = "offscreen"
+$env:PYTHONIOENCODING = "utf-8"
+py -m pytest
+
+# 静态检查与编译
+py -m ruff check app main.py --select F821
+py -m compileall -q app main.py
+
+# 单文件 EXE 构建
+cmd /c "build.bat < nul"
+
+# 发布打包
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/package_release.ps1
+```
+
+当前基线：
+
+- 版本：`v0.1.3`
+- 自动化测试：**426 passed**
+- 冻结环境自检：`CxStudy.exe --smoke`
+- 构建产物：`dist/CxStudy.exe`、`release/CxStudy-0.1.3-win64.zip` 与 `.sha256.txt`
+
+相关文档：[技术设计](docs/technical-design.md) · [v0.1.3 发布说明](docs/release-notes/v0.1.3.md) · [安全审计与修复报告](docs/audits/FIX_REPORT_2026-12-26_v0.1.2.md) · [完整更新日志](CHANGELOG.md)
+
+## 常见问题
+
+**Q：课程进度一直是 `0/0`？**
+
+A：课程列表同步只会写入课程信息。还需要同步课程详情（桌面端「同步选中课程」、自动预检或 MCP 的 `sync_course` / `sync_courses_detail`），抓到章节任务点后才会显示真实进度。
+
+**Q：普通同步为什么没有重新抓全部章节？**
+
+A：普通同步使用增量缓存，已完整抓取并成功落库的章节会被跳过。需要发现教师新增附件时，请使用「强制刷新选中课程（全量）」。
+
+**Q：为什么桌面端查课设置没有 8601 后台？**
+
+A：桌面端查课设置默认只提供学员查课页和黑名单提示页，后台路由由命令行服务器模式按需启用。账号与 IP 的日常管理仍可在桌面端完成。
+
+**Q：黑名单/白名单在哪里管理？**
+
+A：优先使用桌面端「IP管理系统」。命令行服务器模式可在启用的管理后台中维护；黑名单 IP 访问查课页时会跳转到黑名单提示页。
+
+**Q：为什么账号登录要求验证码？**
+
+A：验证码/滑块需要在桌面端内置浏览器中人工完成。仅账号密码的 MCP 登录遇到验证码时会返回提示，不会绕过验证。
+
+**Q：MCP 已开启，为什么写操作仍返回 `write_disabled`？**
+
+A：请同时开启 `mcp.allow_write`。删除还需开启 `mcp.allow_delete`。若配置了 Token，客户端必须发送 `Authorization: Bearer <token>`。
+
+**Q：网页能打开，但其他设备无法访问？**
+
+A：默认监听 `127.0.0.1` 仅允许本机访问。确认只在可信内网使用后，改为 `0.0.0.0` 并放行对应端口；不要直接暴露到公网。
+
+**Q：如何备份或迁移数据？**
+
+A：退出程序后整体复制 `data/`，或使用数据库在线备份功能。迁移后仍需同时保留 `cxstudy.db` 与 `secret.key`。
+
+## 贡献与反馈
+
+- 提交 Issue 前请先搜索已有问题，并附上版本号、最小复现步骤和脱敏日志；
+- 修复缺陷时请补充能覆盖真实失败路径的回归测试；
+- 提交 PR 前运行全量测试、编译检查和静态检查；
+- 请勿在 Issue、PR 或截图中包含真实密码、Cookie、Token、SendKey、数据库或 `secret.key`。
+
+## 许可证与声明
+
+- 项目采用 [PolyForm Noncommercial License 1.0.0](LICENSE)，仅限非商业用途；
+- 第三方组件许可见 [NOTICE](NOTICE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；
+- 使用前请完整阅读 [DISCLAIMER.md](DISCLAIMER.md)。本项目仅用于个人学习与技术研究，使用者应自行评估并承担相关后果。
 
 ---
 
-## 🔐 安全与隐私
-
-- **本地优先**：所有账号、课程、订单、日志、加密密钥均保存在本机 `data/`；默认服务仅监听 `127.0.0.1`；
-- **凭据保护**：学习通密码、Server酱 SendKey 使用 AES-256-GCM 本地加密；日志与页面不输出明文密码/Cookie/Token；
-- **学员端隔离**：查询后签发仅绑定该账号的短期只读 scope，`/api/courses`、`/api/chapters` 不接受裸自增 ID 遍历；姓名脱敏；`pwd_enc`/Cookie 永不外泄；
-- **后台防护**：管理员分权、首次登录强制改密、密码失败逐级锁定倍投、会话落库可吊销、操作审计；
-- **MCP 分级授权**：默认关闭；`allow_write`/`allow_delete` 双重闸门；仅回环监听；可选 Bearer Token；请求体 1MB 上限与长度校验；
-- **发布安全**：发布包仅含 exe/文档/许可证；不包含 `data/`、`secret.key`、数据库或日志。
-
-如发现安全问题，请勿在公开 Issue 中披露账号或密钥，先通过仓库私密渠道联系维护者。
-
----
-
-## 🩺 v0.1.2 稳定性更新摘要
-
-完整条目见 [CHANGELOG.md](CHANGELOG.md) 与 [v0.1.2 发布说明](docs/release-notes/v0.1.2.md)，审计修复见 [FIX_REPORT_2026-12-26_v0.1.2.md](docs/audits/FIX_REPORT_2026-12-26_v0.1.2.md)。
-
-- 媒体上报严格校验（HTTP 2xx + 布尔字段），拒绝错误页文本误判；
-- 空课程判定收紧；章节/卡片抓取全部失败时保留原进度；
-- precheck 在无 `pending_by_kid` 时仍回查本地 done 任务并纠正假完成；
-- 任务类型拆分：`audio`、`discussion` 独立统计，清理 `insertimage/insertflash` 非任务点；
-- 音频完成回调链 + 视频 `has_job` 假完成重排 + 讨论旧版 groupweb 兜底回复；
-- 学员查课页章节缓存同步刷新、SQL 聚合性能优化、运行状态框与分钟/小时显示；
-- IP 永久封禁改为黑名单/白名单并修复移出后刷新跳转；
-- 内置本机 MCP Server（30 工具、读写/删除开关、账号密码登录、批量同步、筛选开刷）；
-- `profile_dir` 哈希防碰撞、节点统计与任务点口径分离、MCP 请求体边界等安全修复。
-
----
-
-## ❓常见问题
-
-**Q：为什么账号登录提示需要验证码？**  
-A：学习通触发验证码/滑块时，请在桌面端使用内置浏览器登录（可人工完成验证）；MCP 与自助下单仅支持账号密码直接登录，遇验证码会返回提示。
-
-**Q：课程列表显示 0/0 是没同步吗？**  
-A：是。`sync_courses` 只拉课程列表；需执行课程详情同步（桌面端同步 / 自动预检、MCP `sync_course` 或 `sync_courses_detail`），同步后才会出现真实任务点进度。
-
-**Q：为什么网页端能查课但打不开后台？**  
-A：查课（8600）与后台（8601）为独立端口；后台只提供 `/admin`，需要管理员登录与可选访问口令；请使用桌面端显示的完整后台地址。
-
-**Q：黑名单/白名单在哪里管理？**  
-A：桌面端「IP管理系统」页签，或直接访问 `http://主机:8602/admin`；访问记录表每行有「加入白名单 / 拉入黑名单 / 删除」。
-
-**Q：MCP 开启了但 AI 客户端不能用写操作？**  
-A：在配置中心 MCP 卡片同时开启「启用 MCP 服务」和「允许写入」；删除还需开启「允许删除」。检查客户端请求地址是否为 `http://127.0.0.1:8765/mcp`，设置了 Token 时需带 `Authorization: Bearer <token>`。
-
-**Q：数据如何备份/迁移？**  
-A：退出程序后整体复制 `data/` 目录；后台「服务设置」也支持 SQLite 在线备份。请勿只复制 `cxstudy.db` 而遗漏 `secret.key`，否则加密字段无法解密。
-
----
-
-## 🤝 贡献与反馈
-
-- 提交 Issue 前请先搜索是否已有相同问题，并附上版本号、复现步骤与脱敏日志；
-- 提交 PR 前请确保 `py -m pytest` 全量通过，并为修复补充回归测试；
-- 请勿在 Issue/PR/截图中包含真实密码、Cookie、Token、SendKey、数据库或 `secret.key`。
-
-## 📄 许可证与声明
-
-- 本项目基于 [PolyForm Noncommercial License 1.0.0](LICENSE) 授权，仅限非商业用途；第三方组件许可见 [NOTICE](NOTICE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；
-- 使用本工具前请仔细阅读 [DISCLAIMER.md](DISCLAIMER.md)。本项目仅供学习与技术研究，使用者应自行评估并承担因使用本工具产生的一切后果。
+<div align="center">
+  <sub>CxStudy · 本地优先 · 结果可回查 · AI 接入受控</sub>
+</div>
